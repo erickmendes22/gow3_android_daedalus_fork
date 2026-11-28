@@ -2348,7 +2348,8 @@ void Rasterizer::ResetBindings(bool is_compute) {
         const auto write_flag =
             is_written ? vk::AccessFlagBits2::eShaderWrite : vk::AccessFlagBits2::eNone;
         runtime.AccessBuffer(buffer, offset, size, dst_stage,
-                             vk::AccessFlagBits2::eShaderRead | write_flag);
+                             vk::AccessFlagBits2::eShaderRead |
+                                 vk::AccessFlagBits2::eUniformRead | write_flag);
     }
     // Raw physical-address reads/writes and fault bitmap atomics are not
     // represented by bound_buffers. Close their actual execution dependency
@@ -2753,7 +2754,32 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
                               bool& barrier, bool on_helper) {
     const u32 first_image_idx = image_infos.size();
     TextureSet* set_slot = nullptr;
-    if (!on_helper && BindTexturesFromSet(stage, prepared, first_image_idx, barrier, set_slot)) {
+    // UB2: reuse the same serial read-only SHARP snapshot on a memo miss.
+    std::array<AmdGpu::Image, TextureSet::MaxImages> serial_sharps;
+    std::array<u64, TextureSet::MaxImages> serial_hashes;
+    PreparedStage serial_images{};
+    const PreparedStage* image_prepared = prepared;
+    static const bool inline_sets = [] {
+        const char* flag = std::getenv("GOW3_MALI_INLINE_TEXTURE_SETS");
+        return flag && flag[0] == '1';
+    }();
+    if (inline_sets && !on_helper && !prepared && !stage.images.empty() &&
+        stage.images.size() <= TextureSet::MaxImages &&
+        !Gow3Toggle::Disabled(Gow3Toggle::TextureSetMemo) && !FrameCapture::Active() &&
+        std::ranges::none_of(stage.images, [](const auto& image) {
+            return image.is_written ||
+                image.mip_fallback_mode != Shader::MipStorageFallbackMode::None;
+        })) {
+        for (u32 i = 0; i < stage.images.size(); ++i) {
+            serial_sharps[i] = stage.images[i].GetSharp(stage);
+            serial_hashes[i] = ImageDescHash(serial_sharps[i], stage.images[i]);
+        }
+        serial_images.image_sharps = serial_sharps.data();
+        serial_images.image_hashes = serial_hashes.data();
+        serial_images.num_images = static_cast<u32>(stage.images.size());
+        image_prepared = &serial_images;
+    }
+    if (!on_helper && BindTexturesFromSet(stage, image_prepared, first_image_idx, barrier, set_slot)) {
         // Descriptor writes: one per image (no mip arrays in a memoized set).
         for (u32 i = 0; i < stage.images.size(); ++i) {
             auto& set_write = set_writes[write_index++];
@@ -2786,7 +2812,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
     for (u32 image_index = 0; image_index < stage.images.size(); ++image_index) {
         const auto& image_desc = stage.images[image_index];
         const auto tsharp =
-            prepared ? prepared->image_sharps[image_index] : image_desc.GetSharp(stage);
+            image_prepared ? image_prepared->image_sharps[image_index] : image_desc.GetSharp(stage);
         // gow3: a hash lookup per texture per draw for a diagnostic only.
         static const bool warn_meta = std::getenv("GOW3_WARN_META_TEXTURE") != nullptr;
         if (warn_meta && texture_cache.IsMeta(tsharp.Address())) {
@@ -2844,8 +2870,9 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
                                      mip_fallback_mode == Shader::MipStorageFallbackMode::None;
 
         auto& desc_entry =
-            prepared ? CachedImageDescEntry(tsharp, image_desc, prepared->image_hashes[image_index])
-                     : CachedImageDescEntry(tsharp, image_desc);
+            image_prepared
+                ? CachedImageDescEntry(tsharp, image_desc, image_prepared->image_hashes[image_index])
+                : CachedImageDescEntry(tsharp, image_desc);
         // GOW3_SCENE_DEBUG: proxied scene targets this binding reads at the native size, and why.
         const auto debug_native = [&](const VideoCore::Image& image) {
             if (!scene_debug_frame || proxy_candidate || !image.scene_proxy) return;

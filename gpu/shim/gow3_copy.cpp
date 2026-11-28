@@ -59,6 +59,7 @@ public:
             async_tasks.push_back({std::move(task), epoch});
         }
         cv.notify_one();
+        done_cv.notify_all();
     }
 
     void AsyncItems(std::span<const Item> items) {
@@ -74,6 +75,7 @@ public:
         }
         // All chunks are independent; let every existing copy worker help.
         cv.notify_all();
+        done_cv.notify_all();
     }
 
     void AfterCopies(std::function<void()> callback) {
@@ -90,25 +92,20 @@ public:
     }
 
     void WaitAll() {
-        // Original policy retained as default; the candidate must NOT
-        // change behavior until real Mali waits show a meaningful cost.
+        // UB2/TLOU: retain task helping and callback completion ordering.
         while (true) {
             Task task;
             {
-                std::scoped_lock lk{mutex};
-                if (pending == 0 && epochs.size() == 1 && !draining) {
-                    return;
-                }
-                if (!async_tasks.empty()) {
-                    task = std::move(async_tasks.front());
-                    async_tasks.pop_front();
-                }
+                std::unique_lock lk{mutex};
+                done_cv.wait(lk, [&] {
+                    return (pending == 0 && epochs.size() == 1 && !draining) ||
+                           !async_tasks.empty();
+                });
+                if (pending == 0 && epochs.size() == 1 && !draining) return;
+                task = std::move(async_tasks.front());
+                async_tasks.pop_front();
             }
-            if (task.run) {
-                RunAsync(task);
-            } else {
-                std::this_thread::yield();
-            }
+            RunAsync(task);
         }
     }
 
@@ -227,6 +224,7 @@ private:
         // Release after all callback side effects and all preceding copies.
         // A barrier awaiting the retired prefix must not see it earlier.
         retired_epoch.store(epoch_base, std::memory_order_release);
+        done_cv.notify_all();
     }
 
     static void Work(Job& job) {
@@ -269,6 +267,7 @@ private:
     std::vector<std::thread> threads;
     std::mutex mutex;
     std::condition_variable cv;
+    std::condition_variable done_cv;
     std::shared_ptr<Job> current;
     u64 generation = 0;
     bool stop = false;
