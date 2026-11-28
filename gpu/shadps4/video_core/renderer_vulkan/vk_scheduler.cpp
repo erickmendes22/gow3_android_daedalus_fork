@@ -96,8 +96,11 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
     // additional fragments. Keep attachment-backed passes completely intact.
     static const bool mali = std::getenv("GOW3_ANDROID_PORT") &&
         instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5;
-    const char* disable = std::getenv("GOW3_MALI_ATTACHMENTLESS_SCISSOR_AREA");
-    if (mali && (!disable || disable[0] != '0') &&
+    static const bool attachmentless_scissor = [] {
+        const char* disable = std::getenv("GOW3_MALI_ATTACHMENTLESS_SCISSOR_AREA");
+        return !disable || disable[0] != '0';
+    }();
+    if (mali && attachmentless_scissor &&
         !new_state.depth_stencil_attachment.has_depth &&
         !new_state.depth_stencil_attachment.has_stencil) {
         bool has_color_attachment = false;
@@ -143,6 +146,9 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
         const char* value = std::getenv("GOW3_MALI_MERGE_LOAD_PASSES");
         return !value || value[0] != '0';
     }();
+    // Exact equality already follows the existing no-split path below.
+    // Avoid normalizing two full attachment arrays on unchanged draws.
+    if (is_rendering && render_state == effective_state) return;
     if (mali && merge_load && is_rendering) {
         auto previous = render_state;
         auto incoming = effective_state;

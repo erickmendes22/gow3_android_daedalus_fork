@@ -192,6 +192,27 @@ void BufferCache::RunResolvedImageCopy(const Gow3Copy::Item& item) {
 // Small guest copies run on the recording thread (it spins for work: no wakeup, and it is
 // idle most of the time); PoolSmallCopies (toggle 524288) batches them for the copy threads.
 void BufferCache::SmallGuestCopy(const Gow3Copy::Item& item) {
+    // These stream destinations are freshly reserved and disjoint. Their
+    // CPU backing was resolved by ObtainBuffer before reserving the offset.
+    // No guest fault or Vulkan command is required, so short copies need not
+    // queue a closure and later stall the guest fence on the recorder.
+    // Preserve all general sparse/arena uploads on the original ordered path.
+    static const bool inline_resolved = [] {
+        const char* opt = std::getenv("GOW3_MALI_INLINE_RESOLVED_SMALL_COPY");
+        return opt && opt[0] == '1';
+    }();
+    if (inline_resolved && item.run == &RunResolvedImageCopy &&
+        item.size && item.size <= 4096 &&
+        item.extra == reinterpret_cast<u64>(static_cast<Buffer*>(&stream_buffer))) {
+        item.run(item);
+        static thread_local u64 inline_copies = 0, inline_bytes = 0;
+        inline_bytes += item.size;
+        if ((++inline_copies & 65535u) == 1)
+            std::printf("GOW3_MALI_INLINE_RESOLVED_COPY count=%llu bytes=%llu\n",
+                        (unsigned long long)inline_copies,
+                        (unsigned long long)inline_bytes);
+        return;
+    }
     if (scheduler.IsRecordingDeferred() && !Gow3Toggle::Disabled(Gow3Toggle::PoolSmallCopies)) {
         scheduler.RecordHostCopy([item] { item.run(item); },
                                  item.run == &RunResolvedImageCopy);
@@ -382,26 +403,38 @@ u64 BufferCache::CopyImmutableConstants(const void* data, u32 size, u64 alignmen
     if (!enabled || !size || size > 256)
         return stream_buffer.Copy(data, size, alignment);
     const u64 hash = XXH3_64bits(data, size);
-    auto& entry = immutable_constants[hash % immutable_constants.size()];
+    auto& set = immutable_constants[hash % immutable_constants.size()];
     const u64 tick = scheduler.CurrentTick();
     ++immutable_constant_calls;
-    if (entry.tick == tick && entry.size == size &&
-        (!alignment || entry.offset % alignment == 0) &&
-        std::memcmp(entry.bytes.data(), data, size) == 0) {
-        ++immutable_constant_hits;
+    const auto report = [&] {
         if ((immutable_constant_calls & 65535u) == 0)
             std::printf("GOW3_MALI_IMMUTABLE_UBO calls=%llu hits=%llu\n",
                         (unsigned long long)immutable_constant_calls,
                         (unsigned long long)immutable_constant_hits);
-        return entry.offset;
+    };
+    for (auto& entry : set) {
+        if (entry.tick == tick && entry.hash == hash && entry.size == size &&
+            (!alignment || entry.offset % alignment == 0) &&
+            std::memcmp(entry.bytes.data(), data, size) == 0) {
+            entry.last_use = immutable_constant_calls;
+            ++immutable_constant_hits;
+            report();
+            return entry.offset;
+        }
     }
+    auto& entry = set[0].tick != tick ? set[0] :
+                  set[1].tick != tick ? set[1] :
+                  set[0].last_use <= set[1].last_use ? set[0] : set[1];
     const u64 offset = stream_buffer.Copy(data, size, alignment);
     // Copy() may submit while wrapping; use the tick of the actual allocation.
     // The stream allocator cannot overwrite this offset before that tick retires.
     entry.tick = scheduler.CurrentTick();
     entry.offset = offset;
+    entry.hash = hash;
+    entry.last_use = immutable_constant_calls;
     entry.size = size;
     std::memcpy(entry.bytes.data(), data, size);
+    report();
     return offset;
 }
 
@@ -415,7 +448,9 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBuffer(VAddr device_addr, u32 s
     }
     // For read-only buffers use device local stream buffer to reduce renderpass breaks.
     if (!is_written && size <= STREAM_THRESHOLD && !IsRegionGpuModified(device_addr, size)) {
-        const bool resolved_backing = std::getenv("GOW3_ANDROID_PORT") &&
+        // Device and environment are immutable for this process; avoid a
+        // physical-device properties query for every guest buffer binding.
+        static const bool resolved_backing = std::getenv("GOW3_ANDROID_PORT") &&
             instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5;
         if (stats) {
             auto& region = Stats().regions[RegionKey(device_addr)];

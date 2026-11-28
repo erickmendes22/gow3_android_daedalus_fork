@@ -177,11 +177,13 @@ private:
 
     StreamBuffer stream_buffer;
     struct ImmutableConstant {
-        u64 tick{}, offset{};
+        u64 tick{}, offset{}, hash{}, last_use{};
         u32 size{};
         std::array<u8, 256> bytes{};
     };
-    std::array<ImmutableConstant, 128> immutable_constants{};
+    // Two ways preserve colliding constant snapshots in the same submission.
+    // Still require exact bytes, alignment and current tick before reuse.
+    std::array<std::array<ImmutableConstant, 2>, 128> immutable_constants{};
     u64 immutable_constant_hits{}, immutable_constant_calls{};
     Buffer gds_buffer;
     RangeSet gpu_modified_ranges;
