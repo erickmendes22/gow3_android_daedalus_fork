@@ -18,6 +18,18 @@ class DmaPrecise(unittest.TestCase):
         after = s.split("void Runtime::CompleteUntrackedShaderAccess", 1)[1].split("void Runtime::FlushBarriers", 1)[0]
         self.assertIn("FlushBarriers(true)", after)
         self.assertEqual((VK / "vk_rasterizer.cpp").read_text().count("runtime.PrepareUntrackedShaderAccess();"), 5)
+    def test_deferred_dma_epoch_retires_before_writes_or_fault_processing(self):
+        runtime = (VK / "vk_runtime.cpp").read_text()
+        raster = (VK / "vk_rasterizer.cpp").read_text()
+        self.assertIn("check_read_access && bool(dma_pending_stages)", runtime)
+        self.assertIn("bool(memory_barrier.srcStageMask) || bool(dma_pending_stages)", runtime)
+        self.assertIn("dma_pending_stages |= stages", runtime)
+        self.assertIn("!dma_pending_stages && decision.emit_memory", runtime)
+        self.assertIn("dma_pending_stages = {};", runtime)
+        self.assertIn("IsBufferAccessed(buffer, offset, copy_size, true)", runtime)
+        self.assertIn("if (runtime.CanBatchDmaReads()) runtime.FlushBarriers(true);", raster)
+        self.assertIn("stage->uses_dma && !runtime.CanBatchDmaReads()", raster)
+        self.assertIn("b.buffer_type != Shader::BufferType::FaultBuffer", raster)
     def test_host_only_eop_does_not_flush_draws(self):
         s = (VK / "vk_scheduler.cpp").read_text()
         callback = s.split("void Scheduler::SignalAfterHostCopies", 1)[1].split("void Scheduler::WaitDeferredSignals", 1)[0]

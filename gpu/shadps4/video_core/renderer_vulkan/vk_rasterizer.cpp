@@ -1368,10 +1368,17 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     if (native_batch) {
         for (const auto* stage : pipeline->GetStages()) {
             if (!stage) continue;
-            if (stage->uses_dma ||
+            if ((stage->uses_dma && !runtime.CanBatchDmaReads()) ||
                 (stage->sw_stage != Shader::SwStage::Vertex &&
                  stage->sw_stage != Shader::SwStage::Fragment) ||
-                std::ranges::any_of(stage->buffers, [](const auto& b) { return b.is_written; }) ||
+                std::ranges::any_of(stage->buffers, [&](const auto& b) {
+                    if (!b.is_written) return false;
+                    // Only the two compiler-injected DMA descriptors are
+                    // exempt: page-table reads and atomic fault-bit OR.
+                    return !runtime.CanBatchDmaReads() || !stage->uses_dma ||
+                        (b.buffer_type != Shader::BufferType::BdaPagetable &&
+                         b.buffer_type != Shader::BufferType::FaultBuffer);
+                }) ||
                 std::ranges::any_of(stage->images, [](const auto& im) { return im.is_written || im.is_atomic; })) {
                 native_batch = false;
                 break;
@@ -1833,6 +1840,9 @@ void Rasterizer::OnSubmit() {
     buffer_cache.DrainCompletedFaults();
     if (fault_process_pending) {
         fault_process_pending = false;
+        // The raw fault compute shader reads and clears the bitmap. End
+        // the deferred DMA read/atomic epoch before it runs.
+        if (runtime.CanBatchDmaReads()) runtime.FlushBarriers(true);
         buffer_cache.ProcessFaultBuffer();
     }
     texture_cache.ProcessDownloadImages();

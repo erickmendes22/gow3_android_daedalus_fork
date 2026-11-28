@@ -107,6 +107,7 @@ public:
     // force_buffer_barrier is used at queue submission to retire accumulated ranges.
     void FlushBarriers(bool force_buffer_barrier = false);
     void PrepareUntrackedShaderAccess();
+    [[nodiscard]] bool CanBatchDmaReads() const noexcept { return mali_dma_deferred; }
     void CompleteUntrackedShaderAccess(bool is_compute);
 
     /// gow3: runs before this thread changes image state (layouts, pending image
@@ -140,6 +141,10 @@ private:
     bool buffer_hazard_pending = false;
     bool split_image_buffer_barriers = false;
     bool mali_local_buffer_barriers = false;
+    // All dynamic ReadConst BDA accesses are reads; the separate fault
+    // bitmap uses device-scope atomic OR. Retire at real hazards/submit.
+    bool mali_dma_deferred = false;
+    vk::PipelineStageFlags2 dma_pending_stages{};
     MaliBufferBarrierRegions pending_mali_buffer_barriers;
     // gow3: ranges inserted into barrier_tracker since its last Clear(); re-inserting a
     // contained range is a no-op, and draws re-bind the same ranges constantly.

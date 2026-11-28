@@ -687,6 +687,8 @@ Runtime::Runtime(const Instance& instance_, Scheduler& scheduler_)
     // the original global memory barrier (no weakened dependencies).
     const char* local = std::getenv("GOW3_MALI_LOCAL_BUFFER_BARRIERS");
     mali_local_buffer_barriers = split_image_buffer_barriers && local && local[0] == '1';
+    const char* dma = std::getenv("GOW3_MALI_DMA_DEFERRED");
+    mali_dma_deferred = split_image_buffer_barriers && dma && dma[0] == '1';
     // These pipelines are already required by the exact PanVK BC/ETC2
     // and SNORM10 fallback paths. Compile before the first streamed scene.
     const char* warm = std::getenv("GOW3_MALI_PREWARM_TRANSCODE");
@@ -1290,7 +1292,8 @@ void Runtime::CopyImageWithBuffer(VideoCore::Image* src, VideoCore::Image* dst,
                 vk::AccessFlagBits2::eTransferRead);
     needs_flush |= Transit(dst, vk::ImageLayout::eTransferDstOptimal,
                            vk::PipelineStageFlagBits2::eCopy, vk::AccessFlagBits2::eTransferWrite);
-    needs_flush |= IsBufferAccessed(buffer, offset, copy_size);
+    // This bridge writes the intermediate buffer before reading it.
+    needs_flush |= IsBufferAccessed(buffer, offset, copy_size, true);
     if (needs_flush) {
         FlushBarriers();
     }
@@ -1317,6 +1320,8 @@ void Runtime::CopyImageWithBuffer(VideoCore::Image* src, VideoCore::Image* dst,
                                  upload_copy);
     });
 
+    AccessBuffer(buffer, offset, copy_size, vk::PipelineStageFlagBits2::eCopy,
+                 vk::AccessFlagBits2::eTransferRead | vk::AccessFlagBits2::eTransferWrite);
     dst->flags |= (src->flags & VideoCore::ImageFlagBits::GpuModified);
     dst->flags &= ~VideoCore::ImageFlagBits::Dirty;
 }
@@ -1638,7 +1643,10 @@ bool Runtime::IsBufferAccessed(const VideoCore::Buffer* handle, u64 offset, u64 
         .range_start = offset,
         .range_end = offset + size - 1,
     };
-    bool has_access = barrier_tracker.FindRange(range, Access::Write);
+    // Physical-address shaders may have read any resident arena or the
+    // page table. Any subsequent buffer write must wait for those readers.
+    bool has_access = (check_read_access && bool(dma_pending_stages)) ||
+                      barrier_tracker.FindRange(range, Access::Write);
     if (check_read_access && !has_access) {
         has_access |= barrier_tracker.FindRange(range, Access::Read);
     }
@@ -1727,7 +1735,8 @@ void Runtime::PrepareUntrackedShaderAccess() {
     // is needed for prior writes and real tracked hazards, not for ordinary
     // reads alone. Keep the conservative post-DMA dependency unchanged.
     const char* flag = std::getenv("GOW3_MALI_DMA_READ_PRECISE");
-    const bool precise = instance.GetVendorID() == 0x13B5 && flag && flag[0] == '1';
+    const bool precise = mali_dma_deferred ||
+        (instance.GetVendorID() == 0x13B5 && flag && flag[0] == '1');
     const bool force = !precise || bool(memory_barrier.srcAccessMask) ||
                        buffer_hazard_pending;
     FlushBarriers(force);
@@ -1737,8 +1746,17 @@ void Runtime::CompleteUntrackedShaderAccess(bool is_compute) {
     // BDA may touch any resident VkBuffer, and atomic fault writes are not
     // tracked by descriptor ranges. No local-buffer barrier can prove their
     // completion. Include WAR execution ordering and RAW/WAW availability.
-    memory_barrier.srcStageMask |= is_compute ? vk::PipelineStageFlagBits2::eComputeShader
-                                             : vk::PipelineStageFlagBits2::eAllGraphics;
+    const auto stages = is_compute ? vk::PipelineStageFlagBits2::eComputeShader
+                                   : vk::PipelineStageFlagBits2::eAllGraphics;
+    if (mali_dma_deferred) {
+        // ReadConst can read arbitrary arena addresses, but only atomically
+        // ORs the dedicated fault bitmap. Consecutive readers/atomic ORs
+        // need no per-draw barrier. Never retire this epoch on image-only
+        // transitions. All buffer writes and fault processing are boundaries.
+        dma_pending_stages |= stages;
+        return;
+    }
+    memory_barrier.srcStageMask |= stages;
     memory_barrier.srcAccessMask |= vk::AccessFlagBits2::eShaderWrite;
     FlushBarriers(true);
 }
@@ -1770,7 +1788,7 @@ void Runtime::FlushBarriers(bool force_buffer_barrier) {
     }
     const auto decision = DecideBarrierFlush(
         split_image_buffer_barriers, buffer_hazard_pending, force_buffer_barrier,
-        bool(memory_barrier.srcStageMask), !image_barriers.empty());
+        bool(memory_barrier.srcStageMask) || bool(dma_pending_stages), !image_barriers.empty());
     if (!decision.has_work()) {
         return;
     }
@@ -1780,7 +1798,13 @@ void Runtime::FlushBarriers(bool force_buffer_barrier) {
     // dependency to the exact VkBuffer objects/ranges that conflicted.
     // No range is dropped: overflow, invalid offsets, and queue-submit
     // force the original global VkMemoryBarrier2 instead.
-    const bool local_buffers = mali_local_buffer_barriers && decision.emit_memory &&
+    if (decision.emit_memory && dma_pending_stages) {
+        memory_barrier.srcStageMask |= dma_pending_stages;
+        // Atomic OR fault writes become visible; the stage dependency also
+        // orders the physical-buffer reads before subsequent writers.
+        memory_barrier.srcAccessMask |= vk::AccessFlagBits2::eShaderWrite;
+    }
+    const bool local_buffers = mali_local_buffer_barriers && !dma_pending_stages && decision.emit_memory &&
         buffer_hazard_pending && !force_buffer_barrier &&
         !pending_mali_buffer_barriers.Overflow() &&
         pending_mali_buffer_barriers.Count() > 0;
@@ -1840,6 +1864,7 @@ void Runtime::FlushBarriers(bool force_buffer_barrier) {
     image_barriers.clear();
     if (decision.retire_buffer_ranges) {
         pending_mali_buffer_barriers.Clear();
+        dma_pending_stages = {};
         memory_barrier.srcStageMask = vk::PipelineStageFlagBits2::eNone;
         memory_barrier.srcAccessMask = vk::AccessFlagBits2::eNone;
         barrier_tracker.Clear();
