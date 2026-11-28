@@ -176,10 +176,11 @@ private:
     std::unique_ptr<MemoryTracker> memory_tracker;
 
     StreamBuffer stream_buffer;
+    static constexpr u32 ImmutableConstantMaxBytes = 1024;
     struct ImmutableConstant {
         u64 tick{}, offset{}, hash{}, last_use{};
         u32 size{};
-        std::array<u8, 256> bytes{};
+        std::array<u8, ImmutableConstantMaxBytes> bytes{};
     };
     // Two ways preserve colliding constant snapshots in the same submission.
     // Still require exact bytes, alignment and current tick before reuse.

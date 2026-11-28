@@ -2039,8 +2039,11 @@ void TextureCache::MaybeSubmitTextureBatch() {
     }();
     const bool command_limit = mali_exact_readback_ranges && command_budget &&
         mali_batch_commands >= command_budget;
-    if (upload_bytes < budget && !command_limit) return;
-    if (command_limit) {
+    // Prefer a completed natural pass boundary near the cap, without extending it.
+    const bool natural_boundary = mali_exact_readback_ranges && command_budget &&
+        !scheduler.IsRendering() && mali_batch_commands >= command_budget - 64;
+    if (upload_bytes < budget && !command_limit && !natural_boundary) return;
+    if (command_limit || natural_boundary) {
         static u64 command_batches = 0;
         if (++command_batches <= 8 || (command_batches & 63u) == 0)
             std::printf("GOW3_MALI_COMMAND_BATCH submit=%llu tick=%llu commands=%llu\n",

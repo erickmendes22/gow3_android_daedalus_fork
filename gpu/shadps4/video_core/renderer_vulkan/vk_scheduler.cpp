@@ -205,11 +205,20 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
     }
 
     const auto& db = render_state.depth_stencil_attachment;
+    static const bool mali_readonly_depth = [] {
+        const char* opt = std::getenv("GOW3_MALI_READONLY_DEPTH");
+        return opt && opt[0] == '1';
+    }();
+    const bool readonly_store = mali_readonly_depth &&
+        instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5 &&
+        instance.GetPhysicalDevice().getProperties().apiVersion >= VK_API_VERSION_1_3 &&
+        db.image_layout == vk::ImageLayout::eDepthStencilReadOnlyOptimal &&
+        !db.depth_clear && !db.stencil_clear;
     const vk::RenderingAttachmentInfo depth_attachment = {
         .imageView = db.image_view,
         .imageLayout = db.image_layout,
         .loadOp = db.depth_clear ? vk::AttachmentLoadOp::eClear : vk::AttachmentLoadOp::eLoad,
-        .storeOp = vk::AttachmentStoreOp::eStore,
+        .storeOp = readonly_store ? vk::AttachmentStoreOp::eNone : vk::AttachmentStoreOp::eStore,
         .clearValue =
             vk::ClearValue{.depthStencil = vk::ClearDepthStencilValue{.depth = std::bit_cast<float>(
                                                                           db.clear_value[0])}},
@@ -218,7 +227,7 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
         .imageView = db.image_view,
         .imageLayout = db.image_layout,
         .loadOp = db.stencil_clear ? vk::AttachmentLoadOp::eClear : vk::AttachmentLoadOp::eLoad,
-        .storeOp = vk::AttachmentStoreOp::eStore,
+        .storeOp = readonly_store ? vk::AttachmentStoreOp::eNone : vk::AttachmentStoreOp::eStore,
         .clearValue = vk::ClearValue{.depthStencil =
                                          vk::ClearDepthStencilValue{.stencil = db.clear_value[1]}},
     };

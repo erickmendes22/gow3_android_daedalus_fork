@@ -400,7 +400,7 @@ void PrintBufferStats() {
 u64 BufferCache::CopyImmutableConstants(const void* data, u32 size, u64 alignment) {
     static const bool enabled = std::getenv("GOW3_ANDROID_PORT") &&
         instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5;
-    if (!enabled || !size || size > 256)
+    if (!enabled || !size || size > ImmutableConstantMaxBytes)
         return stream_buffer.Copy(data, size, alignment);
     const u64 hash = XXH3_64bits(data, size);
     auto& set = immutable_constants[hash % immutable_constants.size()];
@@ -459,9 +459,9 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBuffer(VAddr device_addr, u32 s
         }
         // Use a fresh, CPU-authoritative snapshot, not guest address identity.
         // Limit to small, non-texel read-only buffers; preserve all GPU-written paths.
-        if (resolved_backing && size && size <= 256 && !is_texel_buffer &&
+        if (resolved_backing && size && size <= ImmutableConstantMaxBytes && !is_texel_buffer &&
             !stream_buffer.mapped_data.empty()) {
-            std::array<u8, 256> snapshot;
+            std::array<u8, ImmutableConstantMaxBytes> snapshot;
             memory->CopyResolvedImageBacking(device_addr, snapshot.data(), size);
             return {&stream_buffer, CopyImmutableConstants(snapshot.data(), size,
                                                            instance.UniformMinAlignment())};
