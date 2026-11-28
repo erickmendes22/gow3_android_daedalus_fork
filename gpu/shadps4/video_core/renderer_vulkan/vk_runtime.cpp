@@ -1649,10 +1649,12 @@ bool Runtime::IsBufferAccessed(const VideoCore::Buffer* handle, u64 offset, u64 
         .range_start = offset,
         .range_end = offset + size - 1,
     };
-    // Physical-address shaders may have read any resident arena or the
-    // page table. Any subsequent buffer write must wait for those readers.
-    bool has_access = (check_read_access && bool(dma_pending_stages)) ||
-                      barrier_tracker.FindRange(range, Access::Write);
+    // Physical-address resources are the published guest arenas, page table
+    // and fault bitmap. A write to unrelated scratch does not conflict.
+    const bool dma_hazard = check_read_access && bool(dma_pending_stages) &&
+                            handle->dma_visible;
+    dma_hazard_pending |= dma_hazard;
+    bool has_access = dma_hazard || barrier_tracker.FindRange(range, Access::Write);
     if (check_read_access && !has_access) {
         has_access |= barrier_tracker.FindRange(range, Access::Read);
     }
@@ -1725,6 +1727,7 @@ void Runtime::AccessBuffer(const VideoCore::Buffer* handle, u64 offset, u64 size
     };
     if (src_access & WRITE_MASK) {
         insert(Access::Write);
+        dma_writer_pending |= handle->dma_visible;
     }
     if (src_access & READ_MASK) {
         insert(Access::Read);
@@ -1743,8 +1746,9 @@ void Runtime::PrepareUntrackedShaderAccess() {
     const char* flag = std::getenv("GOW3_MALI_DMA_READ_PRECISE");
     const bool precise = mali_dma_deferred ||
         (instance.GetVendorID() == 0x13B5 && flag && flag[0] == '1');
-    const bool force = !precise || bool(memory_barrier.srcAccessMask) ||
-                       buffer_hazard_pending;
+    const bool force = mali_dma_deferred
+        ? dma_writer_pending || dma_hazard_pending
+        : !precise || bool(memory_barrier.srcAccessMask) || buffer_hazard_pending;
     FlushBarriers(force);
 }
 
@@ -1831,16 +1835,16 @@ void Runtime::FlushBarriers(bool force_buffer_barrier) {
     // dependency to the exact VkBuffer objects/ranges that conflicted.
     // No range is dropped: overflow, invalid offsets, and queue-submit
     // force the original global VkMemoryBarrier2 instead.
-    if (decision.emit_memory && dma_pending_stages) {
-        memory_barrier.srcStageMask |= dma_pending_stages;
-        // Atomic OR fault writes become visible; the stage dependency also
-        // orders the physical-buffer reads before subsequent writers.
-        memory_barrier.srcAccessMask |= vk::AccessFlagBits2::eShaderWrite;
-    }
-    const bool local_buffers = mali_local_buffer_barriers && !dma_pending_stages && decision.emit_memory &&
-        buffer_hazard_pending && !force_buffer_barrier &&
+    const bool local_buffers = mali_local_buffer_barriers && !dma_hazard_pending &&
+        decision.emit_memory && buffer_hazard_pending && !force_buffer_barrier &&
         !pending_mali_buffer_barriers.Overflow() &&
         pending_mali_buffer_barriers.Count() > 0;
+    // An unrelated local barrier cannot retire untracked DMA accesses.
+    const bool retire_dma = decision.emit_memory && !local_buffers;
+    if (retire_dma && dma_pending_stages) {
+        memory_barrier.srcStageMask |= dma_pending_stages;
+        memory_barrier.srcAccessMask |= vk::AccessFlagBits2::eShaderWrite;
+    }
     std::array<vk::BufferMemoryBarrier2, MaliBufferBarrierRegions::Max> local_buffer_info{};
     u32 local_buffer_count = 0;
     if (local_buffers) {
@@ -1908,7 +1912,9 @@ void Runtime::FlushBarriers(bool force_buffer_barrier) {
     image_barriers.clear();
     if (decision.retire_buffer_ranges) {
         pending_mali_buffer_barriers.Clear();
-        dma_pending_stages = {};
+        if (retire_dma) dma_pending_stages = {};
+        dma_hazard_pending = false;
+        dma_writer_pending = false;
         memory_barrier.srcStageMask = vk::PipelineStageFlagBits2::eNone;
         memory_barrier.srcAccessMask = vk::AccessFlagBits2::eNone;
         barrier_tracker.Clear();

@@ -145,6 +145,8 @@ private:
     // bitmap uses device-scope atomic OR. Retire at real hazards/submit.
     bool mali_dma_deferred = false;
     vk::PipelineStageFlags2 dma_pending_stages{};
+    bool dma_hazard_pending{};
+    bool dma_writer_pending{};
     MaliBufferBarrierRegions pending_mali_buffer_barriers;
     // gow3: ranges inserted into barrier_tracker since its last Clear(); re-inserting a
     // contained range is a no-op, and draws re-bind the same ranges constantly.

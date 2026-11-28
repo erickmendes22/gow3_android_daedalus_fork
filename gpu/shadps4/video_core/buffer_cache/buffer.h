@@ -126,6 +126,10 @@ struct Buffer {
     size_t size_bytes = 0;
     std::span<u8> mapped_data{};
     bool is_coherent{};
+    // Only arenas published in the BDA page table and DMA metadata can be
+    // accessed through dynamic ReadConst. Staging/constant scratch buffers
+    // are not implicitly addressable by guest shaders.
+    bool dma_visible{};
     MemoryType mem_type{MemoryType::DeviceLocal};
     UniqueBuffer buffer;
 };

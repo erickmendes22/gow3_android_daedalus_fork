@@ -24,7 +24,11 @@ class DmaPrecise(unittest.TestCase):
         self.assertIn("check_read_access && bool(dma_pending_stages)", runtime)
         self.assertIn("bool(memory_barrier.srcStageMask) || bool(dma_pending_stages)", runtime)
         self.assertIn("dma_pending_stages |= stages", runtime)
-        self.assertIn("!dma_pending_stages && decision.emit_memory", runtime)
+        self.assertIn("!dma_hazard_pending", runtime)
+        self.assertIn("const bool retire_dma = decision.emit_memory && !local_buffers", runtime)
+        self.assertIn("if (retire_dma) dma_pending_stages = {};", runtime)
+        self.assertIn("handle->dma_visible", runtime)
+        self.assertIn("dma_writer_pending |= handle->dma_visible", runtime)
         self.assertIn("dma_pending_stages = {};", runtime)
         self.assertIn("mali_dma_deferred && scheduler.IsRendering()", runtime)
         body = runtime.split("void Runtime::FlushBarriers(", 1)[1]

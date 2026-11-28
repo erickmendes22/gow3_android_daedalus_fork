@@ -176,7 +176,8 @@ private:
     std::unique_ptr<MemoryTracker> memory_tracker;
 
     StreamBuffer stream_buffer;
-    static constexpr u32 ImmutableConstantMaxBytes = 1024;
+    // Cover the repeated 1-4 KiB copies observed in the R19 logs.
+    static constexpr u32 ImmutableConstantMaxBytes = 4096;
     struct ImmutableConstant {
         u64 tick{}, offset{}, hash{}, last_use{};
         u32 size{};

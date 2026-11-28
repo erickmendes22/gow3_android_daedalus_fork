@@ -125,12 +125,14 @@ BufferCache::BufferCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& s
                                                    blocks_per_arena_page * num_arena_pages);
     // Device-local memory has undefined initial contents. A random bit in
     // the GPU fault bitmap is interpreted as a guest address.
+    fault_manager->GetFaultBuffer()->dma_visible = true;
     if (non_sparse_arenas) {
         auto* fault_buffer = fault_manager->GetFaultBuffer();
         runtime.FillBuffer(fault_buffer, 0, fault_buffer->SizeBytes(), 0u);
     }
     bda_pagetable_buffer = std::make_unique<Buffer>(
         instance, 0, bda_pagetable_size, MemoryType::DeviceLocal, "BDA Page Table Buffer");
+    bda_pagetable_buffer->dma_visible = true;
     runtime.FillBuffer(bda_pagetable_buffer.get(), 0u, bda_pagetable_size, 0u);
 }
 
@@ -138,7 +140,9 @@ BufferCache::~BufferCache() = default;
 
 const Buffer* BufferCache::AllocateArena(VAddr base, u64 bytes) {
     if (!non_sparse_arenas) {
-        return &arenas.emplace_back(instance, base, bytes, MemoryType::Sparse);
+        auto& arena = arenas.emplace_back(instance, base, bytes, MemoryType::Sparse);
+        arena.dma_visible = true;
+        return &arena;
     }
 
     // Full, dedicated VkBuffer allocations stay alive until shutdown, including
@@ -149,7 +153,8 @@ const Buffer* BufferCache::AllocateArena(VAddr base, u64 bytes) {
                "Non-sparse arena memory budget exceeded: current={} MiB new={} MiB cap={} MiB",
                backed_arena_bytes >> 20, bytes >> 20, MaxBackedArenaBytes >> 20);
 
-    const auto* arena = &arenas.emplace_back(instance, base, bytes, MemoryType::DeviceLocal);
+    auto* arena = &arenas.emplace_back(instance, base, bytes, MemoryType::DeviceLocal);
+    arena->dma_visible = true;
     backed_arena_bytes += bytes;
     // A sparse arena returns zeros for unbound blocks. An ordinary VkBuffer does
     // not: leaving untouched shader inputs uninitialized risks invalid guest data
