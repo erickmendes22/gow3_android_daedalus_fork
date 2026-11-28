@@ -150,6 +150,7 @@ private:
     void ApplyLsfgOutputMode();
     void ApplyFramesCap();
     bool PresentWithLsfg(Frame* frame);
+    void PresentMaliLsfg(Frame* frame);
     void WriteLsfgStats();
 #endif
     void SetExpectedGameSize(s32 width, s32 height);

@@ -87,8 +87,7 @@ def validate_payload(payload, expected_hash):
         if identity.get('application_id') not in (
                 'com.gow3.android.bionic', 'com.gow3.android.bionic.malitest'):
             raise ValueError('Wrong Bionic application identity')
-        if identity.get('application_id') == 'com.gow3.android.bionic.malitest' and bloodframe_bundled:
-            raise ValueError('Standalone Mali tester must not require Bloodframe')
+        # Optional Bloodframe is permitted in the separate Mali diagnostic app.
         for key, directory in [('driver', 'gen8'), ('adreno7xx_driver', 'adreno7xx')]:
             spec = identity[key]
             driver = archive.extractfile('gow3port/arm64/drivers/'+directory+'/'+spec['library']).read()

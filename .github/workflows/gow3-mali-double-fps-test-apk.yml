@@ -32,6 +32,8 @@ jobs:
       GOW3_BUILD_TOOLS: '36.0.0'
       GOW3_MALI_TEST_APK: '1'
       GOW3_MALI_ONLY_BUILD: '1'
+      GOW3_MALI_BLOODFRAME_BUILD: '1'
+      GOW3_MALI_BLOODFRAME_SPIRV_ONLY: '1'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -193,8 +195,11 @@ jobs:
           bash tools/android/bionic/build_runtime.sh
           test -s out/bionic/lib/libgow3gpu.so
           test -s out/bionic/lib/libgow3cpu.so
-      # Mali-only packaging excludes Bloodframe; its private DXBC submodule is
-      # not needed, and trying to fetch it would make this build fail.
+      - name: Build optional native SPIR-V Bloodframe for Mali
+        shell: bash -el {0}
+        run: |
+          bash tools/android/build_framegen.sh
+          test -s out/bionic/lib/libbloodframe.so
       - name: Build Android PKG extractor
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"

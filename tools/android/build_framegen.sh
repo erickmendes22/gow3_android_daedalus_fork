@@ -45,6 +45,9 @@ git -C "$src" -c advice.detachedHead=false checkout -q "$BLOODFRAME_COMMIT"
 # temporal warmup. Provide a bounded CPU-sync path for the Adreno 830 compatibility
 # mode without modifying the pinned header, API, shaders or non-Gen8 fast path.
 python3 tools/android/bionic/patch_bloodframe_host_sync.py "$src/android/bb_lsfg.cpp"
+if [[ ${GOW3_MALI_BLOODFRAME_SPIRV_ONLY:-0} == 1 ]]; then
+    python3 tools/android/bionic/patch_bloodframe_spirv_only.py "$src"
+fi
 # 上游 build-android.sh 硬编码 linux-x86_64 工具链目录：按宿主替换（macOS=darwin-x86_64）。
 if [[ "$(uname -s)" == Darwin ]]; then
     perl -pi -e 's/linux-x86_64/darwin-x86_64/g' "$src/build-android.sh"

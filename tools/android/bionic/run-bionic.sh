@@ -150,6 +150,8 @@ case "${GOW3_VULKAN_DRIVER:-}" in
       # a worker reads completed per-frame buffers and delivers AHB frames.
       # =0 retains the synchronous CPU presentation behavior.
       export GOW3_MALI_ASYNC_PRESENT=${GOW3_MALI_ASYNC_PRESENT:-1}
+      export GOW3_MALI_BLOODFRAME=${GOW3_MALI_BLOODFRAME:-1}
+      export GOW3_MALI_READONLY_DEPTH=${GOW3_MALI_READONLY_DEPTH:-1}
       # Exact PanVK V3 Mali CSF defaults from Bachata 0.2.5.
       # The Kbase driver itself implements these, not the GoW3 Vulkan backend.
       # R5 still returns VK_ERROR_DEVICE_LOST after readback wait elimination.

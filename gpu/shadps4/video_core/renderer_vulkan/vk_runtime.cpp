@@ -1755,7 +1755,7 @@ void Runtime::FlushBarriers(bool force_buffer_barrier) {
                 return opt && opt[0] == '1';
             }();
             const bool readonly_store = mali_readonly_depth &&
-                instance.GetPhysicalDevice().getProperties().apiVersion >= VK_API_VERSION_1_3 &&
+                instance.IsMaliReadonlyDepthSupported() &&
                 db.image_layout == vk::ImageLayout::eDepthStencilReadOnlyOptimal &&
                 !db.depth_clear && !db.stencil_clear;
             if (!readonly_store)

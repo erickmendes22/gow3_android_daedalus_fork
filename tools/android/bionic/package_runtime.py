@@ -17,6 +17,7 @@ def main():
     p.add_argument('--ndk', type=Path, required=True)
     p.add_argument('--mali-only', action='store_true',
                    help='Minimal PanVK graphics runtime; omit optional frame generator')
+    p.add_argument('--mali-bloodframe', action='store_true', help='Bundle optional SPIR-V Bloodframe for PanVK')
     p.add_argument('--mali-test', action='store_true',
                    help='Standalone signed diagnostic APK; never replaces normal installation')
     a = p.parse_args()
@@ -34,7 +35,7 @@ def main():
         (base/'user').mkdir(parents=True)
         (base/'logs').mkdir()
         libs = ['libgow3cpu.so','libgow3gpu.so','libgow3present.so','libc++_shared.so']
-        if not a.mali_only:
+        if not a.mali_only or a.mali_bloodframe:
             libs.append('libbloodframe.so')
         for directory,names in {
             'bin':['gow3-probe','gow3-prepare','kgsl-chip-id','orbis-pkg-util'],
@@ -90,7 +91,7 @@ def main():
                   'java_package':'ro.cobrabm.fexdroid','runtime_name':'daedalus-gow3-bionic-2.1.8',
                   'version':('2.1.8-bionic-malitest' if a.mali_test else '2.1.8-bionic'),
                   'min_api':30,
-                  'bloodframe_bundled': not a.mali_only,
+                  'bloodframe_bundled': not a.mali_only or a.mali_bloodframe,
                   'driver':json.loads((ROOT/'tools/android/bionic/driver.json').read_text()),
                   'adreno7xx_driver':json.loads((ROOT/'tools/android/bionic/driver-adreno7xx.json').read_text())}
         (stage/'runtime-manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')

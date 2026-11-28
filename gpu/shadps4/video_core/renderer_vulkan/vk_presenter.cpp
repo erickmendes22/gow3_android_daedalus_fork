@@ -146,10 +146,9 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
       draw_scheduler{instance, true}, present_scheduler{instance}, flip_scheduler{instance},
 #ifdef __ANDROID__
       lsfg_requested{Gow3LsfgState::Initial()}, lsfg_watch{lsfg_requested},
-      lsfg{(std::getenv("GOW3_MALI_CPU_PRESENT") &&
-            std::getenv("GOW3_MALI_CPU_PRESENT")[0] == '1')
-               ? nullptr : Lsfg::Create(instance, lsfg_requested)},
-      swapchain{instance, window, lsfg ? lsfg->Multiplier() : 0},
+      lsfg{Lsfg::Create(instance, lsfg_requested)},
+      swapchain{instance, window, (std::getenv("GOW3_MALI_CPU_PRESENT") &&
+            std::getenv("GOW3_MALI_CPU_PRESENT")[0] == '1') ? 0 : (lsfg ? lsfg->Multiplier() : 0)},
 #else
       swapchain{instance, window},
 #endif
@@ -1264,7 +1263,7 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
     }
 
 #ifdef __ANDROID__
-    if (lsfg && is_game_frame && !is_reusing_frame) {
+    if (lsfg && !swapchain.UsesCpuPresentation() && is_game_frame && !is_reusing_frame) {
         const vk::Extent2D extent = swapchain.GetExtent();
         SetExpectedGameSize(s32(extent.width), s32(extent.height));
         // Unlike Bloodborne, the GoW III guest can output a SHA-patched
@@ -1368,13 +1367,15 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
             frame->mali_cpu_readback_mapped = allocation_info.pMappedData;
             frame->mali_cpu_readback_size = required;
         }
+        Gow3Overlay::PollMenuShortcut();
+        if (lsfg && mali_cpu_async && is_game_frame && !is_reusing_frame && !Gow3Overlay::Visible())
+            PresentMaliLsfg(frame);
         auto& cpu_scheduler = present_scheduler;
         const auto cmdbuf = cpu_scheduler.CommandBuffer();
         const vk::ImageSubresourceRange range{
             .aspectMask = vk::ImageAspectFlagBits::eColor,
             .baseMipLevel = 0, .levelCount = 1, .baseArrayLayer = 0, .layerCount = 1,
         };
-        Gow3Overlay::PollMenuShortcut();
         const bool overlay = Gow3Overlay::Visible();
         vk::Image readback_image = frame->image;
         const auto transition = [&](vk::Image image, vk::ImageLayout old_layout,
@@ -1699,13 +1700,81 @@ void Presenter::ApplyLsfgState(const Gow3LsfgState::State& next) {
 }
 
 void Presenter::ApplyLsfgOutputMode() {
-    swapchain.SetFrameGeneration(lsfg ? lsfg->Multiplier() : 0);
+    if (!swapchain.UsesCpuPresentation())
+        swapchain.SetFrameGeneration(lsfg ? lsfg->Multiplier() : 0);
     ApplyFramesCap();
 }
 
 void Presenter::ApplyFramesCap() {
-    frames_cap.store(lsfg ? lsfg->FramesCap() : 0, std::memory_order_relaxed);
+    frames_cap.store(lsfg && !swapchain.UsesCpuPresentation() ? lsfg->FramesCap() : 0, std::memory_order_relaxed);
     free_cv.notify_all();
+}
+
+void Presenter::PresentMaliLsfg(Frame* frame) {
+    // Preserve the stable CPU-AHB path. No imported swapchain VkImage is used.
+    // Retire earlier real frames before inserting generated frames in display order.
+    {
+        std::unique_lock lock{mali_cpu_jobs_mutex};
+        mali_cpu_jobs_cv.wait(lock, [&] {
+            return std::all_of(mali_cpu_inflight.begin(), mali_cpu_inflight.end(),
+                               [](u32 n) { return n == 0; });
+        });
+    }
+    const int generated = lsfg->ProcessFrame(present_scheduler, frame->image, frame->width,
+        frame->height, frame->ready_semaphore, frame->ready_tick);
+    if (generated < 0) {
+        lsfg.reset();
+        ApplyLsfgOutputMode();
+        return; // The caller still submits the original frame.
+    }
+    const vk::ImageSubresourceRange range{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
+    const vk::BufferImageCopy region{
+        .imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+        .imageExtent = {frame->width, frame->height, 1},
+    };
+    for (int i = 0; i < generated; ++i) {
+        const auto& output = lsfg->GetOutput(i);
+        const auto cmd = present_scheduler.CommandBuffer();
+        const vk::ImageMemoryBarrier acquire{
+            .srcAccessMask = vk::AccessFlagBits::eNone,
+            .dstAccessMask = vk::AccessFlagBits::eTransferRead,
+            .oldLayout = vk::ImageLayout::eGeneral,
+            .newLayout = vk::ImageLayout::eTransferSrcOptimal,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL,
+            .dstQueueFamilyIndex = instance.GetGraphicsQueueFamilyIndex(),
+            .image = output.image, .subresourceRange = range,
+        };
+        cmd.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands,
+            vk::PipelineStageFlagBits::eTransfer, {}, {}, {}, acquire);
+        cmd.copyImageToBuffer(output.image, vk::ImageLayout::eTransferSrcOptimal,
+                              vk::Buffer{frame->mali_cpu_readback}, region);
+        const vk::ImageMemoryBarrier release{
+            .srcAccessMask = vk::AccessFlagBits::eTransferRead,
+            .dstAccessMask = vk::AccessFlagBits::eNone,
+            .oldLayout = vk::ImageLayout::eTransferSrcOptimal,
+            .newLayout = vk::ImageLayout::eGeneral,
+            .srcQueueFamilyIndex = instance.GetGraphicsQueueFamilyIndex(),
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL,
+            .image = output.image, .subresourceRange = range,
+        };
+        cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
+            vk::PipelineStageFlagBits::eBottomOfPipe, {}, {}, {}, release);
+        SubmitInfo info{};
+        if (output.wait) info.AddWait(output.wait);
+        // Host-synchronized RGBA8: do not reset the real frame fence.
+        const u64 tick = present_scheduler.CurrentTick();
+        present_scheduler.Flush(info);
+        present_scheduler.Wait(tick);
+        const VkDeviceSize bytes = VkDeviceSize(frame->width) * frame->height * 4;
+        if (vmaInvalidateAllocation(instance.GetAllocator(), frame->mali_cpu_readback_allocation,
+                                    0, bytes) != VK_SUCCESS) continue;
+        std::scoped_lock lock{mali_cpu_swapchain_mutex};
+        if (swapchain.AcquireNextImage() &&
+            swapchain.PresentCpuPixels(static_cast<const u8*>(frame->mali_cpu_readback_mapped),
+                                       frame->width, frame->height, 0, false, 0)) {
+            lsfg->RecordMaliPresented();
+        }
+    }
 }
 
 bool Presenter::PresentWithLsfg(Frame* frame) {

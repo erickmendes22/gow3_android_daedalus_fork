@@ -104,6 +104,12 @@ std::unique_ptr<Lsfg> Lsfg::Create(const Instance& instance, const Gow3LsfgState
     if (!state.On()) {
         return nullptr;
     }
+    if (EnvFlag("GOW3_MALI_CPU_PRESENT", false) &&
+        (!EnvFlag("GOW3_MALI_BLOODFRAME", false) || !EnvFlag("GOW3_MALI_ASYNC_PRESENT", true) ||
+         instance.GetPhysicalDevice().getProperties().vendorID != 0x13B5)) {
+        std::printf("Bloodframe: CPU presentation not enabled for this configuration\n");
+        return nullptr;
+    }
     // FSR 3.1 frame generation (BB_FRAME_GEN, set at start by run-bionic.sh) makes the frames in
     // the upscaler: the two never run together. The app keeps them exclusive; this is the last word.
     if (const char* fsr = std::getenv("BB_FRAME_GEN"); fsr && fsr[0] == '1') {
@@ -219,7 +225,8 @@ bool Lsfg::Initialize() {
     config.performance = settings.performance ? 1 : 0;
     config.fp16 = settings.fp16 ? 1 : 0;
     config.generation_count = static_cast<int32_t>(multiplier - 1);
-    shared_format = EnvString("GOW3_LSFG_FORMAT") == "rgba8" ? FormatRgba8 : FormatRgba16f;
+    const bool mali_cpu = EnvFlag("GOW3_MALI_CPU_PRESENT", false);
+    shared_format = mali_cpu || EnvString("GOW3_LSFG_FORMAT") == "rgba8" ? FormatRgba8 : FormatRgba16f;
     config.shared_format = static_cast<int32_t>(shared_format);
     config.hdr = 0;
     pace = EnvFlag("GOW3_LSFG_PACE", true);
@@ -260,7 +267,7 @@ bool Lsfg::Initialize() {
     const bool turnip_gen8_workaround = gpu_name.find("Adreno (TM) 830") != std::string::npos &&
                                         driver_path.find("/gen8") != std::string::npos &&
                                         sync_mode.empty();
-    sync_host = sync_mode == "host" || turnip_gen8_workaround;
+    sync_host = mali_cpu || sync_mode == "host" || turnip_gen8_workaround;
     if (turnip_gen8_workaround) {
         std::printf("Bloodframe: Adreno 830 compatibility: CPU fence handoff (avoid Gen8 external sync-fd import); override GOW3_LSFG_SYNC=fd for comparison\n");
         std::fflush(stdout);
@@ -305,7 +312,7 @@ bool Lsfg::Initialize() {
     };
     bool ok = make_fence(copy_done, true);
     for (auto& entry : input_ready) {
-        ok = ok && make_semaphore(entry.semaphore, &export_info);
+        ok = ok && make_semaphore(entry.semaphore, sync_host ? nullptr : &export_info);
     }
     for (auto& entry : batch_wait) {
         ok = ok && make_semaphore(entry.semaphore, nullptr);
@@ -809,7 +816,7 @@ int Lsfg::ProcessFrame(Scheduler& scheduler, vk::Image image, u32 width, u32 hei
     ++stats->real;
     stats->generated += count;
     ++stats->hud_real;
-    stats->hud_generated += count;
+    if (!EnvFlag("GOW3_MALI_CPU_PRESENT", false)) stats->hud_generated += count;
     static const bool print_stats = EnvFlag("GOW3_LSFG_STATS", false);
     const double window = std::chrono::duration<double>(Clock::now() - stats->window_start).count();
     if (print_stats && window >= 5.0 && stats->real) {
@@ -824,6 +831,8 @@ int Lsfg::ProcessFrame(Scheduler& scheduler, vk::Image image, u32 width, u32 hei
     }
     return static_cast<int>(count);
 }
+
+void Lsfg::RecordMaliPresented() { ++stats->hud_generated; }
 
 bool Lsfg::Rates(double* source_fps, double* presented_fps) {
     const auto now = std::chrono::steady_clock::now();

@@ -13,6 +13,7 @@ fi
 python3 tools/android/bionic/verify_bionic.py --ndk "$ndk" --api "${GOW3_BIONIC_API:-30}" --root out/bionic --complete
 package_args=()
 if [[ ${GOW3_MALI_ONLY_BUILD:-0} == 1 ]]; then package_args+=(--mali-only); fi
+if [[ ${GOW3_MALI_BLOODFRAME_BUILD:-0} == 1 ]]; then package_args+=(--mali-bloodframe); fi
 gradle_args=()
 if [[ ${GOW3_MALI_TEST_APK:-0} == 1 ]]; then
     package_args+=(--mali-test)

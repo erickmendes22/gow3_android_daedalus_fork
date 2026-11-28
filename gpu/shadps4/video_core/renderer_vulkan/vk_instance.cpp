@@ -417,6 +417,9 @@ bool Instance::CreateDevice() {
         add_extension(VK_KHR_PIPELINE_BINARY_EXTENSION_NAME);
     maintenance_8 = add_extension(VK_KHR_MAINTENANCE_8_EXTENSION_NAME) &&
         feature_chain.get<vk::PhysicalDeviceMaintenance8FeaturesKHR>().maintenance8;
+    // STORE_OP_NONE requires its enabled extension on the Vulkan 1.3 device.
+    mali_readonly_depth = physical_device.getProperties().vendorID == 0x13B5 &&
+        (add_extension("VK_EXT_load_store_op_none") || add_extension("VK_KHR_load_store_op_none"));
     attachment_feedback_loop = add_extension(VK_EXT_ATTACHMENT_FEEDBACK_LOOP_LAYOUT_EXTENSION_NAME);
     if (attachment_feedback_loop) {
         const bool has_dynamic_extension =

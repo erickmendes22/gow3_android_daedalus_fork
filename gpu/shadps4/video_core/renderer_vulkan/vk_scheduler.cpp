@@ -211,7 +211,7 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
     }();
     const bool readonly_store = mali_readonly_depth &&
         instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5 &&
-        instance.GetPhysicalDevice().getProperties().apiVersion >= VK_API_VERSION_1_3 &&
+        instance.IsMaliReadonlyDepthSupported() &&
         db.image_layout == vk::ImageLayout::eDepthStencilReadOnlyOptimal &&
         !db.depth_clear && !db.stencil_clear;
     const vk::RenderingAttachmentInfo depth_attachment = {

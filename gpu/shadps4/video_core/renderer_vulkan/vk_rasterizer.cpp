@@ -3548,7 +3548,7 @@ RenderState Rasterizer::BeginRenderingFull(const GraphicsPipeline* pipeline) {
         }();
         const bool readonly_depth = mali_readonly_depth && !reduced &&
             instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5 &&
-            instance.GetPhysicalDevice().getProperties().apiVersion >= VK_API_VERSION_1_3 &&
+            instance.IsMaliReadonlyDepthSupported() &&
             !desc.view_info.is_storage && !stencil_write && !is_depth_clear &&
             !is_stencil_clear && !regs.depth_control.depth_write_enable;
         const auto new_layout = readonly_depth ? vk::ImageLayout::eDepthStencilReadOnlyOptimal :

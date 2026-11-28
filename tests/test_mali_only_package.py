@@ -14,7 +14,7 @@ WORKFLOW = (ROOT / ".github/workflows/gow3-218-panvk-videoout-native.yml").read_
 class MaliOnlyPackage(unittest.TestCase):
     def test_optional_bloodframe_omitted_only_in_mali_profile(self):
         self.assertIn("p.add_argument('--mali-only'", PACK)
-        self.assertIn("if not a.mali_only:", PACK)
+        self.assertIn("if not a.mali_only or a.mali_bloodframe:", PACK)
         self.assertIn("libs.append('libbloodframe.so')", PACK)
         self.assertIn("'bloodframe_bundled': not a.mali_only", PACK)
         self.assertIn("GOW3_MALI_ONLY_BUILD", BUILD)
