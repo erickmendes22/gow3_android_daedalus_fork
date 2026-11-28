@@ -16,9 +16,11 @@ int main() {
     assert(Observe(c,a,4096,4));
     c.demoted=true;
     assert(!Observe(c,a,4096,5));
-    assert(!Observe(c,a,4096,300)); // retry only after a cooldown
-    assert(!Observe(c,a,4096,301));
-    assert(Observe(c,a,4096,302));
+    for (u64 tick=6; tick<=500; ++tick)
+        assert(!Observe(c,a,4096,tick)); // continuously rewritten data never retries
+    assert(!Observe(c,a,4096,800)); // real idle cooldown
+    assert(!Observe(c,a,4096,801));
+    assert(Observe(c,a,4096,802));
     assert(Eligible(a,16384) && !Eligible(a,16385));
     assert(!Eligible(GuestLimit-1024,4096));
     assert(Slot(a,4096)<SlotCount);

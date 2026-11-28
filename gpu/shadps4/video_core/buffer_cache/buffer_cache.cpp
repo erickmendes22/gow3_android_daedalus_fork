@@ -81,6 +81,7 @@ BufferCache::BufferCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& s
         !compat_opt && sysconf(_SC_PAGESIZE) == 4096) {
         static_candidates.resize(Ub2StaticRange::SlotCount);
         static_unsafe_windows = std::make_unique<std::atomic<u64>[]>(StaticWindowCount / 64);
+        static_published_windows.resize(StaticWindowCount / 64);
         std::printf("UB2_STATIC_BUFFERS enabled (3 submissions, 64 MiB/128 extra allocations)\n");
     }
 #endif
@@ -392,6 +393,55 @@ bool BufferCache::StaticUnsafe(VAddr address, u64 size) const {
     return false;
 }
 
+void BufferCache::RememberStaticPages(VAddr address, u32 size, u64 generation, u64 physical) {
+    const u64 begin = address & ~u64{4095};
+    const u64 end = Common::AlignUp<u64>(address + size, 4096);
+    for (u64 page = begin; page < end; page += 4096) {
+        static_published[page] = {generation, physical - (address - begin) + page - begin, false};
+        const u64 w = page >> Ub2StaticRange::WindowShift;
+        static_published_windows[w >> 6] |= u64{1} << (w & 63);
+    }
+}
+
+void BufferCache::RefreshFormerStaticPages(VAddr address, u64 size) {
+#ifdef __ANDROID__
+    if (static_published.empty() || !size || address >= Ub2StaticRange::GuestLimit ||
+        size > Ub2StaticRange::GuestLimit - address) return;
+    const u64 first_window = address >> Ub2StaticRange::WindowShift;
+    const u64 last_window = (address + size - 1) >> Ub2StaticRange::WindowShift;
+    if (first_window == last_window &&
+        !(static_published_windows[first_window >> 6] & (u64{1} << (first_window & 63)))) return;
+    const u64 end = address + size;
+    for (auto it = static_published.lower_bound(address & ~u64{4095});
+         it != static_published.end() && it->first < end; ++it) {
+        const u64 page = it->first;
+        auto& cert = it->second;
+        if (!cert.always_refresh &&
+            runtime_memory_static_validate(cert.generation, cert.physical, 4096)) continue;
+        // A promoted page may later be consumed by a normal large binding,
+        // a texel buffer or DMA rather than TryStaticBuffer. It must not
+        // observe an old arena snapshot after a backing write or remap.
+        // GPU-owned pages are still authoritative and must NOT be uploaded.
+        if (!memory_tracker->IsRegionGpuModified(page, 4096)) {
+            memory_tracker->MarkRegionAsCpuModified(page, 4096);
+            if (!cert.always_refresh) {
+                u64 generation{}, physical{};
+                if (runtime_memory_static_certify(page, 4096, &generation, &physical)) {
+                    cert = {generation, physical, false};
+                } else {
+                    // Aliases and bypass writes cannot be tracked by virtual
+                    // write protection alone. Keep refreshing CPU-owned data.
+                    cert.always_refresh = true;
+                    NoteStaticUnsafe(page, 4096);
+                }
+            }
+        }
+    }
+#else
+    (void)address; (void)size;
+#endif
+}
+
 std::optional<std::pair<const Buffer*, u64>> BufferCache::TryStaticBuffer(VAddr address, u32 size) {
 #ifdef __ANDROID__
     if (static_candidates.empty() || !Ub2StaticRange::Eligible(address, size)) return std::nullopt;
@@ -428,6 +478,18 @@ std::optional<std::pair<const Buffer*, u64>> BufferCache::TryStaticBuffer(VAddr 
         demote();
         return std::nullopt;
     }
+    // The history cannot be evicted while its data may survive in an arena.
+    // Bound it separately from new physical allocations (also covers reuse
+    // of pages already resident through other bindings).
+    const u64 lo = address & ~u64{4095};
+    const u64 hi = Common::AlignUp<u64>(address + size, 4096);
+    size_t additional_pages = 0;
+    for (u64 page = lo; page < hi; page += 4096)
+        additional_pages += !static_published.contains(page);
+    if (additional_pages > Ub2StaticRange::MaxTrackedPages - static_published.size()) {
+        demote();
+        return std::nullopt;
+    }
     // Extra physical backing is capped independently of the ordinary arena
     // allocator. Existing resident blocks do not consume the extra budget.
     u64 missing = 0;
@@ -444,6 +506,7 @@ std::optional<std::pair<const Buffer*, u64>> BufferCache::TryStaticBuffer(VAddr 
     // pages; never assume that a prior arena binding supplied the same data.
     memory_tracker->MarkRegionAsCpuModified(address, size);
     SynchronizeMemory(arena, address, size, false, false);
+    RememberStaticPages(address, size, c.generation, c.physical);
     c.promoted = true;
     if (Gow3Stats::enabled) {
         Gow3Stats::ub2_static_promoted.fetch_add(1, std::memory_order_relaxed);
@@ -521,9 +584,11 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBufferRanges(
     if (!normalized || normalized->empty()) {
         return ObtainBuffer(device_addr, size, is_written);
     }
-    // Resolve pending image downloads before acquiring any page-tracker locks.
+    // Resolve pending image downloads and stale promoted snapshots before
+    // acquiring any page-tracker locks.
     for (auto [offset, length] : *normalized) {
         texture_cache.ResolveReadbacks(device_addr + offset, length, true, ReadbackSource::BufferObtain);
+        RefreshFormerStaticPages(device_addr + offset, length);
     }
     const auto* arena = GetArena(device_addr >> block_shift, (device_addr + size - 1) >> block_shift);
     for (auto [offset, length] : *normalized) {
@@ -899,6 +964,7 @@ void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_
 
 bool BufferCache::SynchronizeMemory(const Buffer* arena, VAddr device_addr, u32 size,
                                     bool is_written, bool is_texel_buffer) {
+    RefreshFormerStaticPages(device_addr, size);
     boost::container::small_vector<vk::BufferCopy, 4> copies;
     size_t total_size_bytes{};
     const Buffer* src_buffer{};

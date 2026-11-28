@@ -12,6 +12,7 @@ constexpr u64 WindowShift = 16;
 constexpr u64 GuestLimit = u64{1} << 40;
 constexpr u64 MaxExtraBytes = u64{64} << 20;
 constexpr unsigned MaxExtraAllocations = 128;
+constexpr std::size_t MaxTrackedPages = 16384;
 
 struct Candidate {
     u64 address{}, last_tick{}, generation{}, physical{};
@@ -34,7 +35,12 @@ constexpr bool Observe(Candidate& c, u64 address, u32 size, u64 tick) {
         if (!same && c.promoted && !c.demoted && tick - c.last_tick < 256) return false;
         c = {.address = address, .size = size};
     }
-    if (c.demoted) return false;
+    if (c.demoted) {
+        // Continuous dynamic bindings must not be re-promoted periodically.
+        // Only a real idle interval permits another trial.
+        c.last_tick = tick;
+        return false;
+    }
     if (!c.visits || c.last_tick != tick) {
         if (c.visits < 3) ++c.visits;
         c.last_tick = tick;

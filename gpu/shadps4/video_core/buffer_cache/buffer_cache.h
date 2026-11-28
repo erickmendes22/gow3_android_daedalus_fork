@@ -11,6 +11,7 @@
 #include <deque>
 #include <chrono>
 #include <unordered_map>
+#include <map>
 #include <vector>
 #include <boost/container/small_vector.hpp>
 
@@ -147,6 +148,8 @@ private:
     std::optional<std::pair<const Buffer*, u64>> TryStaticBuffer(VAddr address, u32 size);
     void NoteStaticUnsafe(VAddr address, u64 size);
     bool StaticUnsafe(VAddr address, u64 size) const;
+    void RefreshFormerStaticPages(VAddr address, u64 size);
+    void RememberStaticPages(VAddr address, u32 size, u64 generation, u64 physical);
 
     void EnsureResident(const Buffer* arena, u64 first_block, u64 last_block);
 
@@ -218,6 +221,11 @@ private:
     std::vector<Ub2StaticRange::Candidate> static_candidates;
     static constexpr u64 StaticWindowCount = u64{1} << (ADDRESS_SPACE_BITS - Ub2StaticRange::WindowShift);
     std::unique_ptr<std::atomic<u64>[]> static_unsafe_windows;
+    // Exact 4 KiB page certificates for data ever introduced by promotion.
+    // A window bitmap avoids map lookups on unrelated arena bindings.
+    struct StaticPage { u64 generation; u64 physical; bool always_refresh{}; };
+    std::map<VAddr, StaticPage> static_published;
+    std::vector<u64> static_published_windows;
     Ub2StaticRange::Budget static_budget;
 
     u32 arena_memory_type_index{};
