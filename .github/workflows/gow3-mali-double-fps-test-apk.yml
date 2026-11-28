@@ -23,6 +23,8 @@ concurrency:
 
 jobs:
   build:
+    # Hold APK compilation until all high-priority fixes are consolidated.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
