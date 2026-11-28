@@ -97,6 +97,8 @@ public:
         return graphics_queue;
     }
 
+    bool SupportsSparseBuffers() const noexcept { return supports_sparse_buffers; }
+
     vk::Queue GetSparseQueue() const {
         return sparse_queue;
     }
@@ -573,6 +575,7 @@ private:
     vk::Queue present_queue;
     vk::Queue graphics_queue;
     vk::Queue sparse_queue;
+    bool supports_sparse_buffers{};
     std::vector<vk::PhysicalDevice> physical_devices;
     std::vector<std::string> available_extensions;
     std::unordered_map<vk::Format, vk::FormatProperties3> format_properties;

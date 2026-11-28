@@ -220,13 +220,14 @@ static bool ExecuteCopyShaderHLE(const Shader::Info& info, const AmdGpu::Compute
             source_ranges.emplace_back(u32(region.srcOffset - src_offset_min), u32(region.size));
             destination_ranges.emplace_back(u32(region.dstOffset - dst_offset_min), u32(region.size));
         }
-        const auto [src_buf, src_buf_offset] = buffer_cache.ObtainBufferRanges(
+        auto [src_buf, src_buf_offset] = buffer_cache.ObtainBufferRanges(
             src_buf_sharp.base_address + src_offset_min, u32(src_offset_max - src_offset_min),
             source_ranges, false);
         const auto [dst_buf, dst_buf_offset] = buffer_cache.ObtainBufferRanges(
             dst_buf_sharp.base_address + dst_offset_min, u32(dst_offset_max - dst_offset_min),
             destination_ranges, true);
 
+        src_buf = buffer_cache.CurrentDenseBuffer(src_buf, src_buf_offset);
         // Apply found buffer base.
         const auto vk_copies = std::span{copies}.subspan(batch_start, batch_end - batch_start);
         for (auto& copy : vk_copies) {

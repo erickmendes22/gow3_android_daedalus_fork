@@ -181,7 +181,10 @@ Instance::Instance(const Frontend::WindowSystemInfo& window_info, s32 physical_d
                VK_VERSION_MAJOR(TargetVulkanApiVersion), VK_VERSION_MINOR(TargetVulkanApiVersion),
                VK_VERSION_MAJOR(properties.apiVersion), VK_VERSION_MINOR(properties.apiVersion));
 
-    CreateDevice();
+    if (!CreateDevice()) {
+        std::fprintf(stderr, "UB2 Vulkan device initialization failed; refusing null-device access\n");
+        std::exit(4);
+    }
     CollectPhysicalMemoryInfo();
     CollectImageFormatInfo();
     CollectToolingInfo();
@@ -451,22 +454,21 @@ bool Instance::CreateDevice() {
     }
 
     u32 sparse_queue_family_index = queue_family_index;
-    if (!(family_properties[queue_family_index].queueFlags & vk::QueueFlagBits::eSparseBinding)) {
-        const auto sparse_family = std::find_if(
-            family_properties.begin(), family_properties.end(), [](const auto& family) {
-                return family.queueCount && (family.queueFlags & vk::QueueFlagBits::eSparseBinding);
-            });
-        if (sparse_family == family_properties.end()) {
-            LOG_CRITICAL(Render_Vulkan,
-                         "Unable to find a queue family with VK_QUEUE_SPARSE_BINDING_BIT; "
-                         "sparse buffer bindings are unavailable on this device.");
-            return false;
-        }
+    const auto sparse_family = std::find_if(
+        family_properties.begin(), family_properties.end(), [](const auto& family) {
+            return family.queueCount && bool(family.queueFlags & vk::QueueFlagBits::eSparseBinding);
+        });
+    supports_sparse_buffers = features.sparseBinding && features.sparseResidencyBuffer &&
+                              sparse_family != family_properties.end();
+    if (supports_sparse_buffers &&
+        !(family_properties[queue_family_index].queueFlags & vk::QueueFlagBits::eSparseBinding)) {
         sparse_queue_family_index = static_cast<u32>(sparse_family - family_properties.begin());
     }
-    LOG_INFO(Render_Vulkan, "Queue families: graphics={}, sparse={}, reused_graphics={}",
-             queue_family_index, sparse_queue_family_index,
-             queue_family_index == sparse_queue_family_index);
+    std::printf("UB2_BUFFER_BACKEND sparse=%d graphics_family=%u sparse_family=%u features=%u/%u\n",
+                int(supports_sparse_buffers), queue_family_index, sparse_queue_family_index,
+                unsigned(features.sparseBinding), unsigned(features.sparseResidencyBuffer));
+    if (!supports_sparse_buffers)
+        LOG_INFO(Render_Vulkan, "Using dense VMA buffer arenas (no sparse-capable queue/features)");
 
     static constexpr std::array queue_priorities = {1.0f};
     const vk::DeviceQueueCreateInfo queue_info = {
@@ -529,8 +531,8 @@ bool Instance::CreateDevice() {
                 .shaderFloat64 = features.shaderFloat64,
                 .shaderInt64 = features.shaderInt64,
                 .shaderInt16 = features.shaderInt16,
-                .sparseBinding = features.sparseBinding,
-                .sparseResidencyBuffer = features.sparseResidencyBuffer,
+                .sparseBinding = supports_sparse_buffers,
+                .sparseResidencyBuffer = supports_sparse_buffers,
             },
         },
         vk::PhysicalDeviceVulkan11Features{
@@ -767,7 +769,7 @@ bool Instance::CreateDevice() {
     }
 
     graphics_queue = device->getQueue(queue_family_index, 0);
-    sparse_queue = device->getQueue(sparse_queue_family_index, 0);
+    if (supports_sparse_buffers) sparse_queue = device->getQueue(sparse_queue_family_index, 0);
     present_queue = device->getQueue(queue_family_index, 0);
 
     if (calibrated_timestamps) {

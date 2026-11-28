@@ -7,6 +7,9 @@
 #include "video_core/buffer_cache/copy_ranges.h"
 
 #include <deque>
+#include <chrono>
+#include <unordered_map>
+#include <vector>
 #include <boost/container/small_vector.hpp>
 
 #include "common/interval_set.h"
@@ -42,8 +45,7 @@ class BufferCache {
     // gow3: arena pages are 4 GiB unless the driver's buffer size limit is lower (AMD's
     // Windows driver: 2 GiB); an arena spans up to two pages, so they shrink to half the limit.
     static constexpr u64 MAX_ARENA_PAGE_BITS = 32;
-    static constexpr u64 MIN_ARENA_PAGE_BITS = 30;
-    static constexpr u64 MAX_ARENA_PAGES = u64{1} << (ADDRESS_SPACE_BITS - MIN_ARENA_PAGE_BITS);
+    static constexpr u64 MIN_ARENA_PAGE_BITS = 24;
     static constexpr u64 MIN_BLOCK_SIZE = 16_KB;
 
 public:
@@ -116,6 +118,11 @@ public:
 
     /// Commits pending sparse buffer memory binds. Must be called before every scheduler submit.
     void SubmitPendingArenaBinds(Vulkan::SubmitInfo& info);
+    void ReclaimDenseArenas();
+    bool UsesDenseArenas() const noexcept { return dense_arenas; }
+    // Resolve a binding captured before a same-command dense arena merge.
+    const Buffer* CurrentDenseBuffer(const Buffer* buffer, u64& offset) const;
+    void RefreshDenseHandle(vk::Buffer& handle, u64& offset) const;
 
 private:
     struct ArenaBinds {
@@ -132,6 +139,9 @@ private:
     }
 
     const Buffer* GetArena(u64 first_block, u64 last_block);
+    const Buffer* GetDenseArena(u64 first_block, u64 last_block);
+    void TouchDenseArena(const Buffer* arena);
+    void RetireDenseArena(const Buffer* arena);
 
     void EnsureResident(const Buffer* arena, u64 first_block, u64 last_block);
 
@@ -172,7 +182,15 @@ private:
     std::unique_ptr<FaultManager> fault_manager;
     std::unique_ptr<Buffer> bda_pagetable_buffer;
 
-    std::array<const Buffer*, MAX_ARENA_PAGES> address_space{};
+    std::vector<const Buffer*> address_space;
+    bool dense_arenas{};
+    u64 dense_bytes{}, dense_limit{768_MB};
+    u64 dense_epoch{1}, dense_reclaim_age{6};
+    struct DenseUse { u64 epoch; u64 tick; };
+    std::unordered_map<const Buffer*, DenseUse> dense_use;
+    struct RetiredDenseArena { Buffer* buffer; u64 release_tick; };
+    std::vector<RetiredDenseArena> retired_dense;
+    std::chrono::steady_clock::time_point dense_next_reclaim{};
     u64 arena_page_bits{MAX_ARENA_PAGE_BITS};
     u64 arena_page_size{u64{1} << MAX_ARENA_PAGE_BITS};
     u64 num_arena_pages{u64{1} << (ADDRESS_SPACE_BITS - MAX_ARENA_PAGE_BITS)};

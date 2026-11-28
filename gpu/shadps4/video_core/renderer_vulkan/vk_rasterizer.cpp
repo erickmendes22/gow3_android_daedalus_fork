@@ -111,7 +111,7 @@ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime
     memory->SetRasterizer(this);
 
     GpuProfiler::Init(instance, scheduler);
-    if (DrawPipeWanted()) {
+    if (DrawPipeWanted() && !buffer_cache.UsesDenseArenas()) {
         constant_ring = std::make_unique<ConstantRing>(instance, scheduler);
         draw_pipe = std::make_unique<DrawPipe>(&RunDrawPacket, this);
     }
@@ -1144,6 +1144,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
             ResolveIndexBuffer(index_offset);
         }
     }
+    RefreshDenseBindings(true, is_indexed);
     EmitVertexBuffers();
     if (is_indexed) {
         EmitIndexBuffer();
@@ -1387,21 +1388,24 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
     }
     const auto state = BeginRendering(pipeline);
 
-    BindVertexBuffers(pipeline);
-    if (is_indexed) {
-        BindIndexBuffer();
-    }
+    ResolveVertexBuffers(pipeline);
+    if (is_indexed) ResolveIndexBuffer(0);
 
-    const auto [buffer, base] =
+    auto [buffer, base] =
         buffer_cache.ObtainBuffer(indirect.args, stride * max_count, false);
     needs_barrier |= runtime.IsBufferAccessed(buffer, base, stride * max_count);
 
-    const VideoCore::Buffer* count_buffer;
-    u64 count_offset;
+    const VideoCore::Buffer* count_buffer{};
+    u64 count_offset{};
     if (count_address != 0) {
         std::tie(count_buffer, count_offset) = buffer_cache.ObtainBuffer(count_address, 4, false);
         needs_barrier |= runtime.IsBufferAccessed(count_buffer, count_offset, 4);
     }
+    buffer = buffer_cache.CurrentDenseBuffer(buffer, base);
+    count_buffer = buffer_cache.CurrentDenseBuffer(count_buffer, count_offset);
+    RefreshDenseBindings(true, is_indexed);
+    EmitVertexBuffers();
+    if (is_indexed) EmitIndexBuffer();
 
     if (needs_barrier) {
         runtime.FlushBarriers();
@@ -1518,6 +1522,7 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline, const DrawPredi
     if (!BindResources(pipeline)) {
         return;
     }
+    RefreshDenseBindings(false, false);
 
     if (needs_barrier) {
         runtime.FlushBarriers();
@@ -1574,8 +1579,10 @@ void Rasterizer::DispatchIndirectRecord(const ComputePipeline* pipeline, VAddr a
         return;
     }
 
-    const auto [buffer, base] = buffer_cache.ObtainBuffer(address + offset, size, false);
+    auto [buffer, base] = buffer_cache.ObtainBuffer(address + offset, size, false);
     needs_barrier |= runtime.IsBufferAccessed(buffer, base, size);
+    buffer = buffer_cache.CurrentDenseBuffer(buffer, base);
+    RefreshDenseBindings(false, false);
 
     if (needs_barrier) {
         runtime.FlushBarriers();
@@ -1621,6 +1628,7 @@ void Rasterizer::OnSubmit() {
     }
     texture_cache.ProcessDownloadImages();
     texture_cache.RunGarbageCollector();
+    buffer_cache.ReclaimDenseArenas();
     runtime.TickFrame();
 }
 
@@ -1652,7 +1660,7 @@ bool Rasterizer::BindHelperWanted() {
 }
 
 bool Rasterizer::HelperEligible(const Pipeline* pipeline) const {
-    if (pipeline->IsCompute() || !bind_helper.Available() || FrameCapture::Active() ||
+    if (buffer_cache.UsesDenseArenas() || pipeline->IsCompute() || !bind_helper.Available() || FrameCapture::Active() ||
         Gow3Toggle::Disabled(Gow3Toggle::TextureBindHelper) ||
         Gow3Toggle::Disabled(Gow3Toggle::TextureBindingMemo) ||
         Gow3Toggle::Disabled(Gow3Toggle::UpdateImageFastPath)) {
@@ -2077,6 +2085,23 @@ void Rasterizer::ResolveIndexBuffer(u32 index_offset) {
         buffer_cache.ObtainBuffer(index_address, index_buffer_size, false);
     needs_barrier |= runtime.IsBufferAccessed(buffer, offset, index_buffer_size);
     index_bind = {buffer->Handle(), offset, index_type};
+}
+
+void Rasterizer::RefreshDenseBindings(bool vertices, bool indexed) {
+    if (!buffer_cache.UsesDenseArenas()) return;
+    for (auto& info : buffer_infos) buffer_cache.RefreshDenseHandle(info.buffer, info.offset);
+    for (auto& bound : bound_buffers) {
+        bound.buffer = buffer_cache.CurrentDenseBuffer(bound.buffer, bound.offset);
+        needs_barrier |= runtime.IsBufferAccessed(bound.buffer, bound.offset, bound.size, bound.is_written);
+    }
+    if (vertices) {
+        for (u32 i = 0; i < vertex_binds.num_buffers; ++i)
+            buffer_cache.RefreshDenseHandle(vertex_binds.host_buffers[i], vertex_binds.host_offsets[i]);
+        if (indexed) buffer_cache.RefreshDenseHandle(index_bind.handle, index_bind.offset);
+    }
+    // Migrating an arena records writes to the replacement. Flush them
+    // before any graphics/compute reads, including vertex/index accesses.
+    needs_barrier = true;
 }
 
 void Rasterizer::ResetBindings(bool is_compute) {
@@ -3397,7 +3422,7 @@ void Rasterizer::CopyBuffer(VAddr dst, VAddr src, u32 num_bytes, bool dst_gds, b
     }
     texture_cache.InvalidateMemoryFromGPU(dst, num_bytes);
     const auto* gds_buffer = buffer_cache.GetGdsBuffer();
-    const auto [src_buffer, src_offset] = [&] -> std::pair<const VideoCore::Buffer*, u64> {
+    auto [src_buffer, src_offset] = [&] -> std::pair<const VideoCore::Buffer*, u64> {
         if (src_gds) {
             return {gds_buffer, src};
         }
@@ -3409,6 +3434,7 @@ void Rasterizer::CopyBuffer(VAddr dst, VAddr src, u32 num_bytes, bool dst_gds, b
         }
         return buffer_cache.ObtainBuffer(dst, num_bytes, true, true);
     }();
+    src_buffer = buffer_cache.CurrentDenseBuffer(src_buffer, src_offset);
     const vk::BufferCopy copy = {
         .srcOffset = src_offset,
         .dstOffset = dst_offset,

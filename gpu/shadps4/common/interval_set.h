@@ -85,6 +85,21 @@ public:
         Coalesce(at, m);
     }
 
+    /// Remove [start,end), preserving split fragments with caller-defined backing offsets.
+    void Remove(u64 start, u64 end, auto&& slice) {
+        if (start >= end) return;
+        auto first = std::ranges::upper_bound(intervals, start, {}, &IV::end);
+        auto last = first;
+        while (last != intervals.end() && last->start < end) ++last;
+        if (first == last) return;
+        IV out[2];
+        std::size_t n = 0;
+        if (first->start < start) out[n++] = slice(*first, first->start, start);
+        const auto tail = std::prev(last);
+        if (tail->end > end) out[n++] = slice(*tail, end, tail->end);
+        Splice(first, last, out, n);
+    }
+
     /// Returns immutable iterator to an interval that contains provided address.
     const_iterator Find(u64 addr) const {
         auto it = std::ranges::upper_bound(intervals, addr, {}, &IV::start);

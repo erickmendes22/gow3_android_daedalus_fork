@@ -64,6 +64,16 @@ elif [ "$turnip" = custom ]; then
 else unset GOW3_VULKAN_DRIVER; fi
 selected_driver=${GOW3_QUALCOMM_VULKAN_DRIVER:-${GOW3_VULKAN_DRIVER:-}}
 echo "Bionic Vulkan selection: $turnip${selected_driver:+ ($selected_driver)}"
+# Match TLOU's verified A6xx compatibility independently of physical RAM.
+case "$chip" in
+  0x06??????)
+    export GOW3_ARENA_PAGE_MB=512
+    case "$turnip:${selected_driver##*/}" in
+      adreno7xx:*|custom:libvulkan_freedreno.so)
+        export FD_DEV_FEATURES="${FD_DEV_FEATURES:+$FD_DEV_FEATURES,}enable_tp_ubwc_flag_hint=0" ;;
+    esac
+    echo "UB2 A6xx compatibility: sparse arena page=512 MiB, dense fallback when required" ;;
+esac
 export GOW3_ANDROID_INPUT=1 GOW3_PAD_FILE="$base/android-pad.state" GOW3_PAD_QUIET=1
 export GOW3_IME_FILE="$base/ime.request" GOW3_AUDIO_FIFO="$base/audio.fifo"
 export GOW3_PRESENT_SOCKET="$base/present.sock"
@@ -151,6 +161,7 @@ export GOW3_RCAS=0
 launch_env=$("$python" "$base/scripts/launch_env.py" --game "$game" --config "$GOW3_CONFIG" --state "$out/graphics_state.json" --shell)
 eval "$launch_env"
 if [ "${GOW3_ANDROID_8GB_MEMORY:-0}" = 1 ]; then
+    export GOW3_DENSE_ARENA_PAGE_MB=16 GOW3_ARENA_LIMIT_MB=768 GOW3_ARENA_RECLAIM_AGE_S=12
     echo "GPU memory policy: 8gb-low-memory (physical=${GOW3_DEVICE_MEM_MB:-unknown} MiB, stream=128 MiB, staging-retain=${GOW3_STAGING_KEEP_MB:-32} MiB per host ring)"
 fi
 # Do not force the desktop 1080p GSR2 output when the verified game patch uses

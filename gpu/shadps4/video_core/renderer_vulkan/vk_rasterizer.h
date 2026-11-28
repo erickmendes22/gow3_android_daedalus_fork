@@ -336,6 +336,7 @@ private:
     void EmitIndexBuffer();
 
     void ResetBindings(bool is_compute);
+    void RefreshDenseBindings(bool vertices, bool indexed);
 
     bool IsComputeMetaClear(const Pipeline* pipeline);
     bool IsComputeImageCopy(const Pipeline* pipeline);

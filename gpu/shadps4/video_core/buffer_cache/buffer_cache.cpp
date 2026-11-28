@@ -16,6 +16,7 @@
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/buffer_cache/buffer.h"
 #include "video_core/buffer_cache/buffer_cache.h"
+#include "video_core/buffer_cache/dense_arena_policy.h"
 #include "video_core/buffer_cache/memory_tracker.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
@@ -60,18 +61,36 @@ BufferCache::BufferCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& s
       stream_buffer{instance, scheduler, MemoryType::Stream, STREAM_BUFFER_SIZE},
       gds_buffer{instance, 0, GDS_BUFFER_SIZE, MemoryType::Stream, "GDS Buffer"},
       memory_semaphore{instance} {
-    while (arena_page_bits > MIN_ARENA_PAGE_BITS &&
-           (u64{2} << arena_page_bits) > instance.GetMaxBufferSize()) {
-        --arena_page_bits;
-    }
+    dense_arenas = !instance.SupportsSparseBuffers();
+    const char* low = std::getenv("GOW3_ANDROID_8GB_MEMORY");
+    const bool low_memory = low && low[0] == '1';
+    const char* compat = std::getenv("GOW3_ARENA_PAGE_MB");
+    const u64 wanted = compat ? std::strtoull(compat, nullptr, 10) : 4096;
+    const char* dense_page = std::getenv("GOW3_DENSE_ARENA_PAGE_MB");
+    const u64 dense_mib = dense_page ? std::strtoull(dense_page, nullptr, 10) :
+                                      (low_memory ? 16 : 64);
+    arena_page_bits = DenseArenaPolicy::PageBits(dense_arenas, instance.GetMaxBufferSize(),
+                                                wanted, dense_mib);
     arena_page_size = u64{1} << arena_page_bits;
     num_arena_pages = u64{1} << (ADDRESS_SPACE_BITS - arena_page_bits);
+    address_space.resize(num_arena_pages);
+    if (dense_arenas) {
+        const char* limit = std::getenv("GOW3_ARENA_LIMIT_MB");
+        dense_limit = std::clamp<u64>(limit ? std::strtoull(limit, nullptr, 10) :
+                                             (low_memory ? 768 : 1536), 128, 4096) << 20;
+        const char* age = std::getenv("GOW3_ARENA_RECLAIM_AGE_S");
+        dense_reclaim_age = std::clamp<u64>(age ? std::strtoull(age, nullptr, 10) : 12, 8, 60) / 2;
+        std::printf("UB2_DENSE_ARENA page=%llu MiB limit=%llu MiB idle=%llu s low_memory=%d\n",
+                    (unsigned long long)(arena_page_size >> 20),
+                    (unsigned long long)(dense_limit >> 20),
+                    (unsigned long long)(dense_reclaim_age * 2), int(low_memory));
+    }
     if (arena_page_bits != MAX_ARENA_PAGE_BITS) {
         LOG_INFO(Render_Vulkan, "Buffer arenas of {} MiB (driver buffer limit {} MiB)",
                  arena_page_size >> 20, instance.GetMaxBufferSize() >> 20);
     }
     const vk::BufferCreateInfo probe_ci = {
-        .flags =
+        .flags = dense_arenas ? vk::BufferCreateFlags{} :
             vk::BufferCreateFlagBits::eSparseBinding | vk::BufferCreateFlagBits::eSparseResidency,
         .size = arena_page_size,
         .usage = ARENA_USAGE,
@@ -82,16 +101,17 @@ BufferCache::BufferCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& s
     };
     const auto device = instance.GetDevice();
     const auto reqs = device.getBufferMemoryRequirements(req_info).memoryRequirements;
-    block_size = Common::AlignUp(std::max<u64>(reqs.alignment, MIN_BLOCK_SIZE), reqs.alignment);
+    block_size = Common::AlignUp(std::max<u64>(reqs.alignment, dense_arenas ? 64_KB : MIN_BLOCK_SIZE), reqs.alignment);
     ASSERT_MSG(std::popcount(block_size) == 1, "Sparse block size {} is not a power of 2",
                block_size);
     block_shift = std::bit_width(block_size) - 1;
     blocks_per_arena_page = arena_page_size / block_size;
     blocks_per_arena_page_shift = arena_page_bits - block_shift;
-    arena_memory_type_index =
-        FindMemoryType(instance.GetMemoryProperties(), vk::MemoryPropertyFlagBits::eDeviceLocal,
-                       reqs.memoryTypeBits)
-            .value();
+    if (!dense_arenas) {
+        arena_memory_type_index =
+            FindMemoryType(instance.GetMemoryProperties(), vk::MemoryPropertyFlagBits::eDeviceLocal,
+                           reqs.memoryTypeBits).value();
+    }
 
     const u64 bda_pagetable_size =
         (blocks_per_arena_page * num_arena_pages) * sizeof(vk::DeviceAddress);
@@ -165,6 +185,24 @@ void BufferCache::ExtendWriteFault(VAddr device_addr) {
 
 void BufferCache::ReadMemory(VAddr device_addr, u64 size, bool is_write, bool assume_locks) {
     const auto flush_request = [this, device_addr, size, is_write] {
+        if (dense_arenas) {
+            // Read back from existing backing only; CPU faults must not allocate
+            // new dense arenas spanning holes in a guest mapping.
+            for (u64 at = device_addr, end = device_addr + size; at < end;) {
+                const u64 page = at >> arena_page_bits;
+                if (page >= num_arena_pages) break;
+                const Buffer* arena = address_space[page];
+                const u64 stop = std::min<u64>(end, arena ?
+                    arena->cpu_addr + arena->size_bytes : (page + 1) << arena_page_bits);
+                if (arena) {
+                    TouchDenseArena(arena);
+                    DownloadMemory(arena, at, stop - at);
+                }
+                at = stop;
+            }
+            if (is_write) memory_tracker->MarkRegionAsCpuModified(device_addr, size);
+            return;
+        }
         const u32 first_block = device_addr >> block_shift;
         const u32 last_block = (device_addr + size - 1) >> block_shift;
         const auto* arena = GetArena(first_block, last_block);
@@ -446,11 +484,164 @@ void BufferCache::SynchronizeDmaBuffers() {
         const u64 page = range.start >> (arena_page_bits - block_shift);
         const VAddr device_addr = range.start << block_shift;
         const u64 size = (range.end - range.start) << block_shift;
+        if (dense_arenas) TouchDenseArena(address_space[page]);
         SynchronizeMemory(address_space[page], device_addr, size, false, false);
     }
 }
 
+// Ported from TLOU's tested KGSL dense path, commit 9672d428.
+// Stable Buffer objects outlive recorded handles. Every merged page is
+// remapped to the same replacement, and resident GPU contents are copied
+// before BDA entries are rewritten. The sparse path below is unchanged.
+void BufferCache::TouchDenseArena(const Buffer* arena) {
+    if (arena) dense_use[arena] = {dense_epoch, scheduler.CurrentTick()};
+}
+void BufferCache::RetireDenseArena(const Buffer* arena) {
+    dense_use.erase(arena);
+    retired_dense.push_back({const_cast<Buffer*>(arena), scheduler.CurrentTick() + 2});
+}
+const Buffer* BufferCache::CurrentDenseBuffer(const Buffer* buffer, u64& offset) const {
+    if (!dense_arenas || !buffer) return buffer;
+    for (const auto& retired : retired_dense) {
+        if (retired.buffer != buffer) continue;
+        const u64 addr = buffer->cpu_addr + offset;
+        const auto* current = address_space[addr >> arena_page_bits];
+        ASSERT_MSG(current, "Dense binding has no active replacement");
+        offset = addr - current->cpu_addr;
+        return current;
+    }
+    return buffer;
+}
+void BufferCache::RefreshDenseHandle(vk::Buffer& handle, u64& offset) const {
+    if (!dense_arenas || !handle) return;
+    for (const auto& retired : retired_dense) {
+        if (retired.buffer->Handle() != handle) continue;
+        handle = CurrentDenseBuffer(retired.buffer, offset)->Handle();
+        return;
+    }
+}
+
+const Buffer* BufferCache::GetDenseArena(u64 first_block, u64 last_block) {
+    const u64 first_page = first_block >> blocks_per_arena_page_shift;
+    const u64 last_page = last_block >> blocks_per_arena_page_shift;
+    ASSERT_MSG(first_page <= last_page && last_page < num_arena_pages,
+               "Dense guest buffer outside address space");
+    const auto* existing = address_space[first_page];
+    if (existing && (last_page << arena_page_bits) < existing->cpu_addr + existing->size_bytes) {
+        TouchDenseArena(existing);
+        return existing;
+    }
+    const auto span = DenseArenaPolicy::Expand(first_page, last_page + 1, num_arena_pages,
+        [&](u64 page) {
+            const auto* old = address_space[page];
+            return old ? DenseArenaPolicy::Span{old->cpu_addr >> arena_page_bits,
+                (old->cpu_addr + old->size_bytes) >> arena_page_bits} : DenseArenaPolicy::Span{};
+        });
+    ASSERT_MSG(span.end > span.begin, "Invalid dense arena extent");
+    const u64 base = span.begin << arena_page_bits;
+    const u64 bytes = (span.end - span.begin) << arena_page_bits;
+    ASSERT_MSG(bytes <= instance.GetMaxBufferSize(), "Dense merged range exceeds maxBufferSize");
+    std::vector<const Buffer*> old_arenas;
+    for (u64 page = span.begin; page < span.end; ++page) {
+        const auto* old = address_space[page];
+        if (old && std::ranges::find(old_arenas, old) == old_arenas.end())
+            old_arenas.push_back(old);
+    }
+    auto* result = &arenas.emplace_back(instance, base, bytes, MemoryType::HostUncached);
+    dense_bytes += bytes;
+    const u64 lo = base >> block_shift;
+    const u64 hi = (base + bytes) >> block_shift;
+    std::vector<std::pair<u64,u64>> moved;
+    struct Source { const Buffer* buffer; std::vector<vk::BufferCopy> copies; };
+    std::vector<Source> sources;
+    resident_ranges.ForEachInRange(lo, hi, [&](const Backing& backing) {
+        u64 start = std::max(lo, backing.start);
+        const u64 end = std::min(hi, backing.end);
+        while (start < end) {
+            const u64 address = start << block_shift;
+            const Buffer* old = address_space[address >> arena_page_bits];
+            ASSERT_MSG(old && old != result, "Missing old dense arena");
+            const u64 stop = std::min(end, (old->cpu_addr + old->size_bytes) >> block_shift);
+            ASSERT_MSG(stop > start, "Invalid dense migration extent");
+            auto it = std::ranges::find_if(sources, [old](const Source& src) { return src.buffer == old; });
+            if (it == sources.end()) {
+                sources.push_back({old, {}});
+                it = std::prev(sources.end());
+            }
+            it->copies.push_back({.srcOffset = address - old->cpu_addr,
+                                  .dstOffset = address - base,
+                                  .size = (stop - start) << block_shift});
+            moved.emplace_back(start, stop);
+            start = stop;
+        }
+    });
+    for (const auto& src : sources) runtime.CopyBuffer(src.buffer, result, src.copies);
+    resident_ranges.Remove(lo, hi, [this](const Backing& old, u64 a, u64 z) {
+        return Backing{{a, z}, old.memory, old.offset + ((a - old.start) << block_shift)};
+    });
+    for (u64 page = span.begin; page < span.end; ++page) address_space[page] = result;
+    for (auto [a,z] : moved) EnsureResident(result, a, z - 1);
+    for (const auto* old : old_arenas) RetireDenseArena(old);
+    TouchDenseArena(result);
+    if (!old_arenas.empty())
+        std::printf("UB2_DENSE_MERGE old=%zu pages=%llu resident_ranges=%zu allocated_mib=%llu\n",
+                    old_arenas.size(), (unsigned long long)(span.end - span.begin),
+                    moved.size(), (unsigned long long)(dense_bytes >> 20));
+    return result;
+}
+
+void BufferCache::ReclaimDenseArenas() {
+    if (!dense_arenas) return;
+    // The retired handles are still referenced by submitted commands and may
+    // be referenced by the current recording. Release only after the signal.
+    for (auto it = retired_dense.begin(); it != retired_dense.end();) {
+        if (!scheduler.IsFree(it->release_tick)) { ++it; continue; }
+        auto* old = it->buffer;
+        dense_bytes -= old->size_bytes;
+        old->buffer.Destroy();
+        old->mapped_data = {};
+        it = retired_dense.erase(it);
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (now < dense_next_reclaim) return;
+    dense_next_reclaim = now + std::chrono::seconds(2);
+    ++dense_epoch;
+    if (dense_bytes <= dense_limit) return;
+    u64 scheduled = 0;
+    unsigned evicted = 0;
+    for (auto it = dense_use.begin(); it != dense_use.end() && evicted < 4;) {
+        const Buffer* arena = it->first;
+        const auto use = it->second;
+        ++it;
+        if (dense_epoch - use.epoch < dense_reclaim_age || !scheduler.IsFree(use.tick)) continue;
+        const u64 base = arena->cpu_addr, bytes = arena->size_bytes;
+        if (gpu_modified_ranges.Intersects(base, bytes) ||
+            memory_tracker->IsRegionGpuModified(base, bytes)) continue;
+        const u64 lo = base >> block_shift, hi = (base + bytes) >> block_shift;
+        // The guest still owns the exact bytes. Forget residency, invalidate
+        // BDA entries, and force a re-upload when the arena is next needed.
+        resident_ranges.Remove(lo, hi, [this](const Backing& old, u64 a, u64 z) {
+            return Backing{{a, z}, old.memory, old.offset + ((a - old.start) << block_shift)};
+        });
+        memory_tracker->MarkRegionAsCpuModified(base, bytes);
+        runtime.FillBuffer(bda_pagetable_buffer.get(), lo * sizeof(vk::DeviceAddress),
+                           (hi - lo) * sizeof(vk::DeviceAddress), 0);
+        for (u64 page = base >> arena_page_bits; page < (base + bytes) >> arena_page_bits; ++page) {
+            ASSERT_MSG(address_space[page] == arena, "Dense eviction lost page owner");
+            address_space[page] = nullptr;
+        }
+        RetireDenseArena(arena);
+        scheduled += bytes;
+        ++evicted;
+        if (dense_bytes - scheduled <= dense_limit - dense_limit / 8) break;
+    }
+    std::printf("UB2_DENSE_RECLAIM allocated_mib=%llu active=%zu retired=%zu evicted=%u reclaim_mib=%llu\n",
+                (unsigned long long)(dense_bytes >> 20), dense_use.size(),
+                retired_dense.size(), evicted, (unsigned long long)(scheduled >> 20));
+}
+
 const Buffer* BufferCache::GetArena(u64 first_block, u64 last_block) {
+    if (dense_arenas) return GetDenseArena(first_block, last_block);
     const u64 first_page = first_block >> blocks_per_arena_page_shift;
     const u64 last_page = last_block >> blocks_per_arena_page_shift;
     ASSERT_MSG(last_page - first_page <= 1,
@@ -505,6 +696,36 @@ const Buffer* BufferCache::GetArena(u64 first_block, u64 last_block) {
 }
 
 void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_block) {
+    if (dense_arenas) {
+        if (resident_ranges.Contains(first_block, last_block + 1)) return;
+        IntervalList missing;
+        u64 count = 0;
+        resident_ranges.ForEachGap(first_block, last_block + 1, [&](u64 a, u64 z) {
+            missing.Add({a,z});
+            count += z - a;
+        });
+        if (!count) return;
+        VmaAllocationInfo allocation{};
+        vmaGetAllocationInfo(instance.GetAllocator(), arena->buffer.allocation, &allocation);
+        ASSERT_MSG(allocation.deviceMemory, "Dense arena missing VMA backing");
+        const auto staging = staging_pool.Request(count * sizeof(vk::DeviceAddress), MemoryType::HostUncached);
+        auto* addresses = reinterpret_cast<vk::DeviceAddress*>(staging.mapped);
+        boost::container::small_vector<vk::BufferCopy, 8> copies;
+        u64 cursor = staging.offset;
+        for (const auto& range : missing) {
+            const u64 offset = (range.start << block_shift) - arena->cpu_addr;
+            resident_ranges.Add(Backing{{range.start, range.end},
+                vk::DeviceMemory{allocation.deviceMemory}, offset});
+            for (u64 block = range.start; block < range.end; ++block)
+                *addresses++ = arena->BufferDeviceAddress() + ((block << block_shift) - arena->cpu_addr);
+            const u64 bytes = (range.end - range.start) * sizeof(vk::DeviceAddress);
+            copies.push_back({cursor, range.start * sizeof(vk::DeviceAddress), bytes});
+            cursor += bytes;
+        }
+        staging.Flush();
+        runtime.CopyBuffer(staging.buffer, bda_pagetable_buffer.get(), copies);
+        return;
+    }
     u32 resident_blocks{};
     IntervalList bind_ranges;
     resident_ranges.ForEachGap(first_block, last_block + 1, [&](u64 start, u64 end) {
@@ -727,6 +948,10 @@ bool BufferCache::SynchronizeMemoryFromImage(const Buffer* arena, VAddr device_a
 }
 
 void BufferCache::SubmitPendingArenaBinds(Vulkan::SubmitInfo& info) {
+    if (dense_arenas) {
+        ASSERT_MSG(pending_binds.empty(), "Dense backend queued a sparse bind");
+        return;
+    }
     if (pending_binds.empty()) {
         return;
     }

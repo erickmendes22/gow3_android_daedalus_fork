@@ -1,4 +1,4 @@
-name: GoW III UB2 recycled copy batches and MRT VRS APK
+name: GoW III UB2 A6xx dense arena R2 and 8GB APK
 
 on:
   push:
@@ -39,6 +39,8 @@ jobs:
           /tmp/ub2-vrs-test
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -I cpu tests/test_fex_android_va_probe.cpp -o /tmp/ub2-fex-va-test
           /tmp/ub2-fex-va-test
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_dense_arena_policy.cpp -o /tmp/ub2-dense-test
+          /tmp/ub2-dense-test
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -I gpu/shim -I gpu/shadps4 tests/test_ub2_copy_pool.cpp gpu/shim/gow3_copy.cpp -o /tmp/ub2-copy-pool-test
           GOW3_COPY_THREADS=2 GOW3_FRAME_STATS=1 timeout 45s /tmp/ub2-copy-pool-test
       - name: Recover SHA-pinned release inputs
@@ -74,24 +76,25 @@ jobs:
           bash tools/android/bionic/build_qualcomm.sh
           python3 tools/android/bionic/stage_ubo_runtime.py out/baseline/gow3.apk out/bionic/lib/libgow3gpu.so "$llvm"
           python3 tools/android/bionic/stage_ub2_aot.py out/baseline/tlou.apk out/bionic/bin/gow3-probe out/baseline/gow3.apk
+          python3 tools/android/bionic/stage_ub2_turnip_r2.py out/baseline/tlou.apk
       - name: Assemble unsigned UB2 with complete payload
         run: |
           bash android-launcher/gradlew -p android-launcher :app:assembleRelease -Pgow3Bionic=true -Pgow3BionicUboTest=true --no-daemon --max-workers=2
           mkdir -p out/ub2-delivery
           bt="$ANDROID_HOME/build-tools/36.0.0"
-          apk=out/ub2-delivery/GoW3-UB2-Recycled-Copy-VRS-unsigned.apk
+          apk=out/ub2-delivery/GoW3-UB2-A6xx-Dense-R2-unsigned.apk
           "$bt/zipalign" -P 16 -f 4 android-launcher/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk "$apk"
           "$bt/zipalign" -P 16 -c -v 4 "$apk"
           python3 tools/android/bionic/validate_apk.py "$apk" --aapt "$bt/aapt" --ubo-test
           "$bt/aapt" dump badging "$apk" > out/ub2-delivery/badging.txt
-          grep "name='com.gow3.android.bionic.ub2' versionCode='2010813'" out/ub2-delivery/badging.txt
+          grep "name='com.gow3.android.bionic.ub2' versionCode='2010814'" out/ub2-delivery/badging.txt
           unzip -l "$apk" | grep 'lib/arm64-v8a/libbbrecomp.so'
           cp "$bt/lib/apksigner.jar" out/ub2-delivery/apksigner.jar
           git rev-parse HEAD > out/ub2-delivery/source-commit.txt
           (cd out/ub2-delivery && sha256sum *.apk apksigner.jar > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: gow3-ub2-recycled-copy-vrs-unsigned
+          name: gow3-ub2-a6xx-dense-r2-unsigned
           path: out/ub2-delivery/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
