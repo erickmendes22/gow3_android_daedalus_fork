@@ -331,7 +331,25 @@ void QueueCopy(const Item& item) {
         return;
     }
     // Smaller batches (32 items / 64 KiB, done before the next fence) measured slower.
-    batch.items.push_back(item);
+    // Only the explicit BufferCache guest-copy callback opts in. Preserve
+    // both address order and the same flush target; never combine generic
+    // tasks, overlapping copies, or copies from different epochs.
+    bool merged = false;
+    if (item.merge_contiguous && item.size && !batch.items.empty()) {
+        auto& prev = batch.items.back();
+        if (prev.merge_contiguous && prev.run == item.run && prev.context == item.context &&
+            prev.extra == item.extra && prev.source <= item.source &&
+            prev.destination <= item.destination &&
+            item.source - prev.source == prev.size &&
+            item.destination - prev.destination == prev.size &&
+            prev.size <= 128 * 1024ULL && item.size <= 128 * 1024ULL - prev.size) {
+            prev.size += item.size;
+            merged = true;
+            if (Gow3Stats::enabled)
+                Gow3Stats::ub2_copy_merged.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    if (!merged) batch.items.push_back(item);
     batch.bytes += item.size;
     // UB2 2010811 spends ~27% of the command thread's wall time waiting
     // for recorder copies. Dispatch a moderate batch earlier so the

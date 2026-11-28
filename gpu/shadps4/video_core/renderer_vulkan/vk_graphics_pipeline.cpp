@@ -206,9 +206,9 @@ GraphicsPipeline::GraphicsPipeline(
             const char* mode = std::getenv("GOW3_UB2_VRS");
             return !mode || mode[0] != '1';
         }();
-        // Allow two opaque RGBA8 targets only for position-independent
-        // fragment programs. Retain the native rate for scalar/depth outputs,
-        // integer targets, masks, blended MRT, motion vectors and UI.
+        // Extend the existing position-safe opaque scene tier to two RGBA8
+        // targets. Both attachments must be unblended; depth and all draw
+        // guards remain identical to single-target VRS. Mode 1 stays strict.
         const auto opaque_color = [&](u32 cb) {
             const auto& color = key.color_buffers[cb];
             return color.data_format == AmdGpu::DataFormat::Format8_8_8_8 &&
@@ -219,7 +219,7 @@ GraphicsPipeline::GraphicsPipeline(
         const bool single = key.num_color_attachments == 1 && key.mrt_mask == 1 &&
                             opaque_color(0) && Ub2Vrs::AllowsCoarse(type, allow_position);
         const bool dual = allow_position && key.num_color_attachments == 2 && key.mrt_mask == 3 &&
-                          type == Ub2Vrs::FragmentClass::Color &&
+                          Ub2Vrs::AllowsCoarse(type, allow_position) &&
                           opaque_color(0) && opaque_color(1);
         ub2_vrs_shader_safe = ps && (single || dual) &&
             key.num_samples == 1 &&

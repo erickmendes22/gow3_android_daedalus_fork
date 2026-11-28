@@ -8,6 +8,11 @@
 #include <algorithm>
 #include <bit>
 #include <cstdlib>
+#ifdef __ANDROID__
+#include <unistd.h>
+extern "C" int runtime_memory_static_certify(uintptr_t, uint64_t, uint64_t*, uint64_t*);
+extern "C" int runtime_memory_static_validate(uint64_t, uint64_t, uint64_t);
+#endif
 #include <magic_enum/magic_enum.hpp>
 #include "gow3_copy.h"
 #include "gow3_toggles.h"
@@ -62,6 +67,23 @@ BufferCache::BufferCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& s
       gds_buffer{instance, 0, GDS_BUFFER_SIZE, MemoryType::Stream, "GDS Buffer"},
       memory_semaphore{instance} {
     dense_arenas = !instance.SupportsSparseBuffers();
+#ifdef __ANDROID__
+    const char* static_opt = std::getenv("GOW3_UB2_STATIC_BUFFERS");
+    const char* pipe_opt = std::getenv("GOW3_DRAW_PIPE");
+    const char* low_opt = std::getenv("GOW3_ANDROID_8GB_MEMORY");
+    const char* compat_opt = std::getenv("GOW3_ARENA_PAGE_MB");
+    // Keep the tested A6xx and every 8 GiB profile byte-for-byte on the
+    // existing upload policy. 16 KiB host pages need separate tracking work.
+    if (!dense_arenas && std::getenv("BB_AOT") &&
+        instance.GetDriverID() == vk::DriverId::eQualcommProprietary &&
+        !(static_opt && static_opt[0] == '0') &&
+        !(pipe_opt && pipe_opt[0] == '1') && !(low_opt && low_opt[0] == '1') &&
+        !compat_opt && sysconf(_SC_PAGESIZE) == 4096) {
+        static_candidates.resize(Ub2StaticRange::SlotCount);
+        static_unsafe_windows = std::make_unique<std::atomic<u64>[]>(StaticWindowCount / 64);
+        std::printf("UB2_STATIC_BUFFERS enabled (3 submissions, 64 MiB/128 extra allocations)\n");
+    }
+#endif
     const char* low = std::getenv("GOW3_ANDROID_8GB_MEMORY");
     const bool low_memory = low && low[0] == '1';
     const char* compat = std::getenv("GOW3_ARENA_PAGE_MB");
@@ -160,7 +182,9 @@ void BufferCache::SmallGuestCopy(const Gow3Copy::Item& item) {
     // Do not put these copies behind Vulkan draw recording on UB2 AOT.
     // The original FEX/desktop/explicit draw-pipe route is unchanged.
     if (ub2_pool_small && Gow3Copy::Enabled()) {
-        Gow3Copy::QueueCopy(item);
+        auto mergeable = item;
+        mergeable.merge_contiguous = true;
+        Gow3Copy::QueueCopy(mergeable);
         return;
     }
 #endif
@@ -349,9 +373,93 @@ void PrintBufferStats() {
 }
 } // namespace
 
+void BufferCache::NoteStaticUnsafe(VAddr address, u64 size) {
+    if (!static_unsafe_windows || !size || address >= Ub2StaticRange::GuestLimit ||
+        size > Ub2StaticRange::GuestLimit - address) return;
+    const u64 first = address >> Ub2StaticRange::WindowShift;
+    const u64 last = (address + size - 1) >> Ub2StaticRange::WindowShift;
+    for (u64 w = first; w <= last; ++w)
+        static_unsafe_windows[w >> 6].fetch_or(u64{1} << (w & 63), std::memory_order_release);
+}
+bool BufferCache::StaticUnsafe(VAddr address, u64 size) const {
+    if (!static_unsafe_windows || !size || address >= Ub2StaticRange::GuestLimit ||
+        size > Ub2StaticRange::GuestLimit - address) return true;
+    const u64 first = address >> Ub2StaticRange::WindowShift;
+    const u64 last = (address + size - 1) >> Ub2StaticRange::WindowShift;
+    for (u64 w = first; w <= last; ++w)
+        if (static_unsafe_windows[w >> 6].load(std::memory_order_acquire) & (u64{1} << (w & 63)))
+            return true;
+    return false;
+}
+
+std::optional<std::pair<const Buffer*, u64>> BufferCache::TryStaticBuffer(VAddr address, u32 size) {
+#ifdef __ANDROID__
+    if (static_candidates.empty() || !Ub2StaticRange::Eligible(address, size)) return std::nullopt;
+    auto& c = static_candidates[Ub2StaticRange::Slot(address, size)];
+    const u64 tick = scheduler.CurrentTick();
+    if (!Ub2StaticRange::Observe(c, address, size, tick)) return std::nullopt;
+    const auto demote = [&] {
+        c.demoted = true;
+        if (Gow3Stats::enabled) Gow3Stats::ub2_static_demoted.fetch_add(1, std::memory_order_relaxed);
+    };
+    if (StaticUnsafe(address, size)) {
+        demote();
+        return std::nullopt;
+    }
+    const u64 first_block = address >> block_shift;
+    const u64 last_block = (address + size - 1) >> block_shift;
+    if (c.promoted) {
+        // Do not reuse a clean flag after remapping or an untracked backing
+        // write. The tracker invalidates on ordinary CPU writes.
+        if (!runtime_memory_static_validate(c.generation, c.physical, size) ||
+            memory_tracker->IsRegionCpuModified(address, size) ||
+            !resident_ranges.Contains(first_block, last_block + 1)) {
+            demote();
+            return std::nullopt;
+        }
+        const auto* arena = GetArena(first_block, last_block);
+        if (Gow3Stats::enabled) {
+            Gow3Stats::ub2_static_hits.fetch_add(1, std::memory_order_relaxed);
+            Gow3Stats::ub2_static_saved_bytes.fetch_add(size, std::memory_order_relaxed);
+        }
+        return std::pair<const Buffer*, u64>{arena, arena->Offset(address)};
+    }
+    if (!runtime_memory_static_certify(address, size, &c.generation, &c.physical)) {
+        demote();
+        return std::nullopt;
+    }
+    // Extra physical backing is capped independently of the ordinary arena
+    // allocator. Existing resident blocks do not consume the extra budget.
+    u64 missing = 0;
+    resident_ranges.ForEachGap(first_block, last_block + 1, [&](u64 a, u64 z) {
+        missing += (z - a) << block_shift;
+    });
+    if (!static_budget.Charge(missing)) {
+        demote();
+        return std::nullopt;
+    }
+    const auto* arena = GetArena(first_block, last_block);
+    EnsureResident(arena, first_block, last_block);
+    // Upload on first promotion, including previously resident CPU-owned
+    // pages; never assume that a prior arena binding supplied the same data.
+    memory_tracker->MarkRegionAsCpuModified(address, size);
+    SynchronizeMemory(arena, address, size, false, false);
+    c.promoted = true;
+    if (Gow3Stats::enabled) {
+        Gow3Stats::ub2_static_promoted.fetch_add(1, std::memory_order_relaxed);
+        Gow3Stats::ub2_static_extra_bytes.store(static_budget.bytes, std::memory_order_relaxed);
+    }
+    return std::pair<const Buffer*, u64>{arena, arena->Offset(address)};
+#else
+    (void)address; (void)size;
+    return std::nullopt;
+#endif
+}
+
 std::pair<const Buffer*, u64> BufferCache::ObtainBuffer(VAddr device_addr, u32 size,
                                                         bool is_written, bool is_texel_buffer) {
     texture_cache.ResolveReadbacks(device_addr, size, true, ReadbackSource::BufferObtain);
+    if (is_written || is_texel_buffer) NoteStaticUnsafe(device_addr, size);
     const bool stats = BufferStatsEnabled();
     if (stats) {
         PrintBufferStats();
@@ -359,6 +467,9 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBuffer(VAddr device_addr, u32 s
     }
     // For read-only buffers use device local stream buffer to reduce renderpass breaks.
     if (!is_written && size <= STREAM_THRESHOLD && !IsRegionGpuModified(device_addr, size)) {
+        if (!is_texel_buffer && !static_candidates.empty()) {
+            if (auto reuse = TryStaticBuffer(device_addr, size)) return *reuse;
+        }
         if (stats) {
             auto& region = Stats().regions[RegionKey(device_addr)];
             ++region.stream_count;
@@ -389,7 +500,7 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBuffer(VAddr device_addr, u32 s
     const u64 last_block = (device_addr + size - 1) >> block_shift;
     const auto* arena = GetArena(first_block, last_block);
     EnsureResident(arena, first_block, last_block);
-    const u64 uploaded_before = Gow3Stats::buffer_upload_bytes.load(std::memory_order_relaxed);
+    const u64 uploaded_before = stats ? Gow3Stats::buffer_upload_bytes.load(std::memory_order_relaxed) : 0;
     SynchronizeMemory(arena, device_addr, size, is_written, is_texel_buffer);
     if (stats) {
         auto& region = Stats().regions[RegionKey(device_addr)];
@@ -429,7 +540,10 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBufferRanges(
         }, [&] { staging = UploadCopies(arena, copies, bytes); });
     if (staging) runtime.CopyBuffer(staging, arena, copies);
     if (is_written) {
-        for (auto [offset, length] : *normalized) gpu_modified_ranges.Add(device_addr + offset, length);
+        for (auto [offset, length] : *normalized) {
+            NoteStaticUnsafe(device_addr + offset, length);
+            gpu_modified_ranges.Add(device_addr + offset, length);
+        }
     }
     return {arena, arena->Offset(device_addr)};
 }

@@ -5,6 +5,8 @@
 
 #include "gow3_copy.h"
 #include "video_core/buffer_cache/copy_ranges.h"
+#include "video_core/buffer_cache/ub2_static_range.h"
+#include <atomic>
 
 #include <deque>
 #include <chrono>
@@ -142,6 +144,9 @@ private:
     const Buffer* GetDenseArena(u64 first_block, u64 last_block);
     void TouchDenseArena(const Buffer* arena);
     void RetireDenseArena(const Buffer* arena);
+    std::optional<std::pair<const Buffer*, u64>> TryStaticBuffer(VAddr address, u32 size);
+    void NoteStaticUnsafe(VAddr address, u64 size);
+    bool StaticUnsafe(VAddr address, u64 size) const;
 
     void EnsureResident(const Buffer* arena, u64 first_block, u64 last_block);
 
@@ -209,6 +214,11 @@ private:
         }
     };
     IntervalList<Backing> resident_ranges;
+    // Allocated only for the high-memory Android AOT sparse path.
+    std::vector<Ub2StaticRange::Candidate> static_candidates;
+    static constexpr u64 StaticWindowCount = u64{1} << (ADDRESS_SPACE_BITS - Ub2StaticRange::WindowShift);
+    std::unique_ptr<std::atomic<u64>[]> static_unsafe_windows;
+    Ub2StaticRange::Budget static_budget;
 
     u32 arena_memory_type_index{};
     u32 block_size{};

@@ -95,7 +95,9 @@ inline std::atomic<std::uint64_t> draws{0}, dispatches{0}, submissions{0};
 inline std::atomic<std::uint64_t> ub2_vrs_total{0}, ub2_vrs_coarse{0}, ub2_vrs_eligible{0};
 inline std::atomic<std::uint64_t> ub2_copy_batches{0}, ub2_copy_items{0}, ub2_copy_bytes{0},
     ub2_copy_inline_items{0}, ub2_copy_inline_bytes{0};
-inline std::atomic<std::uint64_t> ub2_copy_reused{0}, ub2_copy_new{0}, ub2_vrs_mrt{0};
+inline std::atomic<std::uint64_t> ub2_copy_reused{0}, ub2_copy_new{0}, ub2_vrs_mrt{0}, ub2_copy_merged{0};
+inline std::atomic<std::uint64_t> ub2_static_hits{0}, ub2_static_saved_bytes{0},
+    ub2_static_promoted{0}, ub2_static_demoted{0}, ub2_static_extra_bytes{0};
 /// Frames the GPU command thread has started (display pass), for per-frame diagnostics.
 inline std::atomic<std::uint64_t> gpu_frames{0};
 /// Wall time spent in operations suspected of stalls (ns, all threads).

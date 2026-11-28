@@ -8,6 +8,7 @@
  * encode 40-bit addresses, so host-default 0x7f... addresses would not fit. */
 #define _GNU_SOURCE
 #include "runtime.h"
+#include "ub2_static_memory_guard.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -67,6 +68,7 @@ static pthread_rwlock_t lock=PTHREAD_RWLOCK_INITIALIZER;
 static __thread unsigned exclusive_depth;
 /* Odd while a writer holds the lock; readers' region caches are valid for one even value. */
 static uint64_t table_generation;
+static uint64_t ub2_backing_written[UB2_PHYS_WORDS];
 static void write_lock(void) {
     if (!exclusive_depth++) { pthread_rwlock_wrlock(&lock); __atomic_add_fetch(&table_generation,1,__ATOMIC_ACQ_REL); }
 }
@@ -746,11 +748,49 @@ int runtime_memory_write_backing(uintptr_t address, const void *data, uint64_t s
         size_t i=vma_index(at);
         if (i==vma_count || vmas[i].start>at || vmas[i].kind==KIND_RESERVED) { ok=0; break; }
         uint64_t n=(vmas[i].end<end ? vmas[i].end : end)-at;
-        memcpy(backing_base+vmas[i].phys+(at-vmas[i].start),(const unsigned char *)data+(at-address),n);
+        const uint64_t phys=vmas[i].phys+(at-vmas[i].start);
+        ub2_mark_physical(ub2_backing_written,phys,n);
+        memcpy(backing_base+phys,(const unsigned char *)data+(at-address),n);
         at+=n;
     }
     read_unlock();
     return ok;
+}
+/* A static arena candidate needs a single physical mapping of its complete
+ * host-tracked pages. Any physical alias (even currently read-only), backing
+ * write, remap, or protection change invalidates its certificate. This is a
+ * conservative opt-in to the normal CPU-page-tracked arena path, not a
+ * replacement for the tracker. */
+int runtime_memory_static_certify(uintptr_t address, uint64_t size, uint64_t *generation,
+                                  uint64_t *physical) {
+    if (!size || address >= USER_MAX || size > USER_MAX-address || exclusive_depth) return 0;
+    const uintptr_t lo=address & ~UINT64_C(4095);
+    const uintptr_t hi=align_up(address+size,UINT64_C(4096));
+    read_lock();
+    const uint64_t g=__atomic_load_n(&table_generation,__ATOMIC_ACQUIRE);
+    const size_t i=vma_index(lo);
+    int ok=0;
+    if (g && !(g&1) && i<vma_count && vmas[i].start<=lo && hi<=vmas[i].end &&
+        vmas[i].kind==KIND_DIRECT && (vmas[i].prot&0x11)) {
+        const uint64_t a=vmas[i].phys+lo-vmas[i].start, z=a+hi-lo;
+        ok=ub2_physical_clean(ub2_backing_written,a,hi-lo);
+        for (size_t j=0; ok && j<vma_count; ++j) {
+            if (j==i || vmas[j].kind==KIND_RESERVED) continue;
+            if (ub2_overlaps(a,z,vmas[j].phys,vmas[j].phys+vmas[j].end-vmas[j].start))
+                ok=0;
+        }
+        if (ok) { *generation=g; *physical=a+(address-lo); }
+    }
+    read_unlock();
+    return ok;
+}
+int runtime_memory_static_validate(uint64_t generation, uint64_t physical, uint64_t size) {
+    const uint64_t g=__atomic_load_n(&table_generation,__ATOMIC_ACQUIRE);
+    if (!generation || g!=generation || (g&1) || !size ||
+        physical>=UB2_PHYS_LIMIT || size>UB2_PHYS_LIMIT-physical) return 0;
+    const uint64_t lo=physical&~UINT64_C(4095), hi=align_up(physical+size,UINT64_C(4096));
+    return ub2_physical_clean(ub2_backing_written,lo,hi-lo) &&
+           __atomic_load_n(&table_generation,__ATOMIC_ACQUIRE)==generation;
 }
 /* Per-thread cache of recently found regions for the GPU's per-draw queries:
  * entries hold for as long as the table generation they were read at. */

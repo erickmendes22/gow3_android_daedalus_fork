@@ -531,15 +531,26 @@ void VideoOutDriver::Flip(const Request& req) {
             const auto inline_bytes = Gow3Stats::ub2_copy_inline_bytes.exchange(0);
             const auto copy_reused = Gow3Stats::ub2_copy_reused.exchange(0);
             const auto copy_new = Gow3Stats::ub2_copy_new.exchange(0);
+            const auto copy_merged = Gow3Stats::ub2_copy_merged.exchange(0);
             if (copy_items || inline_items)
-                std::printf("UB2_COPY_POOL batches=%llu async_items=%llu async_bytes=%llu inline_items=%llu inline_bytes=%llu reused=%llu new_buffers=%llu\n",
+                std::printf("UB2_COPY_POOL batches=%llu async_items=%llu async_bytes=%llu inline_items=%llu inline_bytes=%llu reused=%llu new_buffers=%llu merged=%llu\n",
                     static_cast<unsigned long long>(copy_batches),
                     static_cast<unsigned long long>(copy_items),
                     static_cast<unsigned long long>(copy_bytes),
                     static_cast<unsigned long long>(inline_items),
                     static_cast<unsigned long long>(inline_bytes),
                     static_cast<unsigned long long>(copy_reused),
-                    static_cast<unsigned long long>(copy_new));
+                    static_cast<unsigned long long>(copy_new),
+                    static_cast<unsigned long long>(copy_merged));
+            const auto static_hits = Gow3Stats::ub2_static_hits.exchange(0);
+            const auto static_bytes = Gow3Stats::ub2_static_saved_bytes.exchange(0);
+            const auto promoted = Gow3Stats::ub2_static_promoted.exchange(0);
+            const auto demoted = Gow3Stats::ub2_static_demoted.exchange(0);
+            if (static_hits || promoted || demoted)
+                std::printf("UB2_STATIC_RANGE hits=%llu saved_bytes=%llu promoted=%llu demoted=%llu extra_bytes=%llu\n",
+                    static_cast<unsigned long long>(static_hits), static_cast<unsigned long long>(static_bytes),
+                    static_cast<unsigned long long>(promoted), static_cast<unsigned long long>(demoted),
+                    static_cast<unsigned long long>(Gow3Stats::ub2_static_extra_bytes.load(std::memory_order_relaxed)));
             presenter->GetRasterizer().GetPipelineCache().ReportCompilerStats();
             Vulkan::WaitDiagnostics::Report();
             // Frame pacing: spread of the guest flip intervals (judder that the mean hides).
