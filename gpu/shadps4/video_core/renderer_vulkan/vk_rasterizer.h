@@ -298,10 +298,24 @@ private:
         std::array<TextureSetEntry, MaxImages> entries{};
     };
     std::array<TextureSet, 32768> texture_sets{};
+    // Direct UB2 path: keep exact T# bytes as well as hashes, independently
+    // from the prepared-draw memo. Only the AOT Qualcomm high-memory path
+    // allocates this small bounded table.
+    struct DirectTextureInput {
+        std::array<AmdGpu::Image, TextureSet::MaxImages> sharps;
+        std::array<u64, TextureSet::MaxImages> hashes;
+    };
+    struct DirectTextureSet {
+        TextureSet set;
+        std::array<AmdGpu::Image, TextureSet::MaxImages> sharps;
+    };
+    std::vector<DirectTextureSet> direct_texture_sets;
+    u64 direct_texture_hits{}, direct_texture_misses{};
     u64 texture_set_hits = 0, texture_set_misses = 0;
     std::array<u64, 4> texture_set_why{}; ///< misses: other key, generation, image check, new
     /// Returns true when the stage's images were bound from the memo.
     bool BindTexturesFromSet(const Shader::Info& stage, const PreparedStage* prepared,
+                             const DirectTextureInput* direct,
                              u32 first_image_idx, bool& barrier, TextureSet*& slot);
     /// The prepared sharps of `stage` in the current prepared draw, if they fit it.
     const PreparedStage* FindPreparedStage(const Shader::Info& stage) const;

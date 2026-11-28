@@ -115,6 +115,19 @@ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime
         constant_ring = std::make_unique<ConstantRing>(instance, scheduler);
         draw_pipe = std::make_unique<DrawPipe>(&RunDrawPacket, this);
     }
+#ifdef __ANDROID__
+    const char* direct_memo = std::getenv("GOW3_UB2_DIRECT_TEXTURE_MEMO");
+    const char* low_memory = std::getenv("GOW3_ANDROID_8GB_MEMORY");
+    if (std::getenv("BB_AOT") && !draw_pipe && !buffer_cache.UsesDenseArenas() &&
+        instance.GetDriverID() == vk::DriverId::eQualcommProprietary &&
+        !(low_memory && low_memory[0] == '1') && !std::getenv("GOW3_ARENA_PAGE_MB") &&
+        !(direct_memo && direct_memo[0] == '0')) {
+        direct_texture_sets.resize(2048);
+        std::printf("UB2_DIRECT_TEXTURE_MEMO entries=%zu memory=%zu KiB\n",
+                    direct_texture_sets.size(),
+                    direct_texture_sets.size() * sizeof(DirectTextureSet) / 1024);
+    }
+#endif
     // gow3: this thread joins the texture binding helper before it changes image state.
     runtime.SetImageAccessHook(&JoinBindHelper, this);
     scheduler.SetSubmitCallback([this](Vulkan::SubmitInfo& info) {
@@ -2494,7 +2507,43 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
     }
     const u32 first_image_idx = image_infos.size();
     TextureSet* set_slot = nullptr;
-    if (!on_helper && BindTexturesFromSet(stage, prepared, first_image_idx, barrier, set_slot)) {
+    std::optional<DirectTextureInput> direct;
+    // Read the actual flattened T# exactly once. Do not start preparation
+    // workers or re-enable DrawPipe merely to obtain a texture-set key.
+    if (!on_helper && !prepared && !direct_texture_sets.empty() &&
+        stage.images.size() <= TextureSet::MaxImages &&
+        stage.sw_stage != Shader::SwStage::Compute &&
+        !FrameCapture::Active() && !scene_debug_frame &&
+        !upscaler->Enabled() && !scene_targets->Reduced() &&
+        !Gow3Toggle::Disabled(Gow3Toggle::TextureSetMemo) &&
+        !Gow3Toggle::Disabled(Gow3Toggle::TextureBindingMemo) &&
+        !Gow3Toggle::Disabled(Gow3Toggle::TextureViewMemo) &&
+        !Gow3Toggle::Disabled(Gow3Toggle::ImageDescCache) &&
+        !Gow3Toggle::Disabled(Gow3Toggle::UpdateImageFastPath)) {
+        static const bool warn_meta = std::getenv("GOW3_WARN_META_TEXTURE") != nullptr;
+        if (!warn_meta && std::ranges::all_of(stage.images, [](const auto& res) {
+                return !res.is_written && !res.is_depth && !res.is_atomic &&
+                       res.mip_fallback_mode == Shader::MipStorageFallbackMode::None;
+            })) {
+            direct.emplace();
+            for (u32 i = 0; i < stage.images.size(); ++i) {
+                const auto& res = stage.images[i];
+                auto sharp = res.GetSharp(stage);
+                if (!sharp.Address() || sharp.GetDataFmt() == AmdGpu::DataFormat::FormatInvalid ||
+                    !IsKnownFormat(sharp.GetDataFmt(), sharp.GetNumberFmt()) ||
+                    !memory->IsValidGpuMapping(sharp.Address(), 0)) {
+                    // Null or invalid mappings are never remembered.
+                    direct.reset();
+                    break;
+                }
+                direct->sharps[i] = sharp;
+                direct->hashes[i] = ImageDescHash(sharp, res);
+            }
+        }
+    }
+    const u64 direct_generation = direct ? texture_cache.RegistryGeneration() : 0;
+    if (!on_helper && BindTexturesFromSet(stage, prepared, direct ? &*direct : nullptr,
+                                         first_image_idx, barrier, set_slot)) {
         // Descriptor writes: one per image (no mip arrays in a memoized set).
         for (u32 i = 0; i < stage.images.size(); ++i) {
             auto& set_write = set_writes[write_index++];
@@ -2516,8 +2565,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
     // To emulate storing to explicit mip levels, build a descriptor array with each mip level.
     boost::container::small_vector<u32, 8> image_descriptor_array_sizes;
     // TextureSetMemo: what this call resolves, to remember when the set qualifies.
-    // The direct Android path has no PreparedStage and cannot populate
-    // TextureSetMemo. Avoid constructing its 16-entry scratch on every bind.
+    // Scratch only for an actual prepared or direct memo miss.
     std::optional<std::array<TextureSetEntry, TextureSet::MaxImages>> resolved;
     bool set_ok = set_slot != nullptr;
     if (set_ok) resolved.emplace();
@@ -2529,8 +2577,8 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
 
     for (u32 image_index = 0; image_index < stage.images.size(); ++image_index) {
         const auto& image_desc = stage.images[image_index];
-        const auto tsharp =
-            prepared ? prepared->image_sharps[image_index] : image_desc.GetSharp(stage);
+        const auto tsharp = direct ? direct->sharps[image_index] :
+            (prepared ? prepared->image_sharps[image_index] : image_desc.GetSharp(stage));
         // gow3: a hash lookup per texture per draw for a diagnostic only.
         static const bool warn_meta = std::getenv("GOW3_WARN_META_TEXTURE") != nullptr;
         if (warn_meta && texture_cache.IsMeta(tsharp.Address())) {
@@ -2571,9 +2619,9 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
                                      !image_desc.needs_native && !image_desc.is_written &&
                                      mip_fallback_mode == Shader::MipStorageFallbackMode::None;
 
-        auto& desc_entry =
-            prepared ? CachedImageDescEntry(tsharp, image_desc, prepared->image_hashes[image_index])
-                     : CachedImageDescEntry(tsharp, image_desc);
+        auto& desc_entry = direct ? CachedImageDescEntry(tsharp, image_desc, direct->hashes[image_index]) :
+            (prepared ? CachedImageDescEntry(tsharp, image_desc, prepared->image_hashes[image_index])
+                      : CachedImageDescEntry(tsharp, image_desc));
         // GOW3_SCENE_DEBUG: proxied scene targets this binding reads at the native size, and why.
         const auto debug_native = [&](const VideoCore::Image& image) {
             if (!scene_debug_frame || proxy_candidate || !image.scene_proxy) return;
@@ -2599,6 +2647,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
                 texture_cache.MarkFound(image_id);
                 auto* image = &texture_cache.GetImage(image_id);
                 if (auto depth_image_id = texture_cache.GetAssociatedDepth(*image)) {
+                    if (direct) set_ok = false;
                     image_id = depth_image_id;
                     image = &texture_cache.GetImage(image_id);
                 }
@@ -2637,6 +2686,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
             if (auto depth_image_id = texture_cache.GetAssociatedDepth(*image)) {
                 // If this image has an associated depth image, it's a stencil attachment.
                 // Redirect the access to the actual depth-stencil buffer.
+                if (direct) set_ok = false;
                 image_id = depth_image_id;
                 image = &texture_cache.GetImage(image_id);
             }
@@ -2659,6 +2709,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
         const auto& desc = *desc_ptr;
         bool is_storage = desc.type == VideoCore::TextureCache::BindingType::Storage;
         if (!image_id) {
+            if (direct) set_ok = false;
             image_infos.emplace_back(VK_NULL_HANDLE, VK_NULL_HANDLE, vk::ImageLayout::eGeneral);
         } else {
             if (auto& old_image = texture_cache.GetImage(image_id);
@@ -2739,10 +2790,17 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
                 (*resolved)[binding_index] = {image_id, *image_view.image_view, image.backing,
                                            desc.view_info.range};
                 set_ok = !is_storage && !binding.force_general && !binding.is_target;
+                if (direct) {
+                    // Never publish a direct entry for redirects, render
+                    // targets, non-native proxies or partially matching images.
+                    set_ok = set_ok && !image.scene_proxy && !image.info.props.is_depth &&
+                        !image.depth_id && image.info.guest_address == direct->sharps[binding_index].Address();
+                }
             }
         }
     }
-    if (set_ok && image_bindings.size() == stage.images.size()) {
+    if (set_ok && image_bindings.size() == stage.images.size() &&
+        (!direct || direct_generation == texture_cache.RegistryGeneration())) {
         // Remember the set: the same T#s resolve the same way while no image is (un)registered.
         set_slot->generation = texture_cache.RegistryGeneration();
         set_slot->scene_generation = scene_targets->Generation();
@@ -2823,9 +2881,10 @@ Rasterizer::BeginSignature Rasterizer::MakeBeginSignature(const GraphicsPipeline
 }
 
 bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedStage* prepared,
+                                     const DirectTextureInput* direct,
                                      u32 first_image_idx, bool& barrier, TextureSet*& slot) {
     const u32 count = static_cast<u32>(stage.images.size());
-    if (!prepared || count == 0 || count > TextureSet::MaxImages ||
+    if ((!prepared && !direct) || count == 0 || count > TextureSet::MaxImages ||
         Gow3Toggle::Disabled(Gow3Toggle::TextureSetMemo) || FrameCapture::Active()) {
         return false;
     }
@@ -2834,17 +2893,21 @@ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedSt
             return false;
         }
     }
-    u64 key = XXH3_64bits_withSeed(prepared->image_hashes, count * sizeof(u64),
+    const u64* hashes = direct ? direct->hashes.data() : prepared->image_hashes;
+    u64 key = XXH3_64bits_withSeed(hashes, count * sizeof(u64),
                                    reinterpret_cast<u64>(&stage));
     key |= 1; // 0 marks an empty slot
-    auto& set = texture_sets[key % texture_sets.size()];
+    DirectTextureSet* direct_set = direct ? &direct_texture_sets[key % direct_texture_sets.size()] : nullptr;
+    auto& set = direct_set ? direct_set->set : texture_sets[key % texture_sets.size()];
     slot = &set;
     const u64 generation = texture_cache.RegistryGeneration();
     const bool match = set.key == key && set.stage == &stage && set.count == count &&
                        set.generation == generation &&
                        set.scene_generation == scene_targets->Generation() &&
-                       std::equal(set.hashes.begin(), set.hashes.begin() + count,
-                                  prepared->image_hashes);
+                       std::equal(set.hashes.begin(), set.hashes.begin() + count, hashes) &&
+                       (!direct_set ||
+                        std::memcmp(direct_set->sharps.data(), direct->sharps.data(),
+                                    count * sizeof(AmdGpu::Image)) == 0);
     if (!match) {
         ++texture_set_why[set.key != key ? 0 : set.generation != generation ? 1 : 3];
         ++texture_set_misses;
@@ -2852,13 +2915,23 @@ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedSt
         set.stage = &stage;
         set.count = 0;
         set.generation = ~0ull;
-        std::copy_n(prepared->image_hashes, count, set.hashes.begin());
+        std::copy_n(hashes, count, set.hashes.begin());
+        if (direct_set) {
+            std::copy_n(direct->sharps.begin(), count, direct_set->sharps.begin());
+            ++direct_texture_misses;
+        }
         return false;
     }
     // Every image still has the backing its view belongs to and needs no refresh.
     for (u32 i = 0; i < count; ++i) {
         const auto& entry = set.entries[i];
         if (!entry.id) {
+            if (direct) {
+                ++direct_texture_misses;
+                ++texture_set_misses;
+                set.generation = ~0ull;
+                return false;
+            }
             continue;
         }
         const auto& image = texture_cache.GetImage(entry.id);
@@ -2866,7 +2939,9 @@ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedSt
         // BindTextures, which may sample the proxy instead.
         const bool proxies_on = !Gow3Toggle::Disabled(Gow3Toggle::SampleSceneProxies);
         if (image.backing != entry.backing || image.binding.needs_rebind ||
-            image.binding.is_target || !texture_cache.IsUpToDate(entry.id) ||
+            image.binding.is_target || image.binding.force_general || !texture_cache.IsUpToDate(entry.id) ||
+            (direct && (entry.proxy || image.scene_proxy || image.info.props.is_depth ||
+                        image.depth_id || image.info.guest_address != direct->sharps[i].Address())) ||
             (entry.proxy ? !proxies_on ||
                                !scene_targets->ProxyCurrent(image, entry.range.base.level,
                                                             entry.range.extent.levels)
@@ -2874,11 +2949,13 @@ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedSt
             (upscaler->Enabled() && upscaler->RedirectsSampled(entry.id))) {
             ++texture_set_why[2];
             ++texture_set_misses;
+            if (direct) ++direct_texture_misses;
             set.generation = ~0ull;
             return false;
         }
     }
     ++texture_set_hits;
+    if (direct) ++direct_texture_hits;
     slot = nullptr;
     for (u32 i = 0; i < count; ++i) {
         const auto& entry = set.entries[i];
@@ -2924,6 +3001,12 @@ RenderState Rasterizer::BeginRendering(const GraphicsPipeline* pipeline) {
                     (unsigned long long)texture_set_why[2], (unsigned long long)texture_set_why[3]);
         std::printf("  scene proxies sampled directly: %llu bindings\n",
                     static_cast<unsigned long long>(proxy_samples));
+        if (!direct_texture_sets.empty()) {
+            std::printf("UB2_DIRECT_TEXTURE_SETS hits=%llu misses=%llu\n",
+                        static_cast<unsigned long long>(direct_texture_hits),
+                        static_cast<unsigned long long>(direct_texture_misses));
+            direct_texture_hits = direct_texture_misses = 0;
+        }
         proxy_samples = 0;
         texture_set_why = {};
         begin_memo_hits = begin_memo_misses = texture_set_hits = texture_set_misses = 0;
