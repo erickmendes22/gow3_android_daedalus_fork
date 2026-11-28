@@ -210,7 +210,6 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
         return opt && opt[0] == '1';
     }();
     const bool readonly_store = mali_readonly_depth &&
-        instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5 &&
         instance.IsMaliReadonlyDepthSupported() &&
         db.image_layout == vk::ImageLayout::eDepthStencilReadOnlyOptimal &&
         !db.depth_clear && !db.stencil_clear;

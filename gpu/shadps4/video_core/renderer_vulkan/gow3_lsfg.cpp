@@ -709,7 +709,8 @@ int Lsfg::ProcessFrame(Scheduler& scheduler, vk::Image image, u32 width, u32 hei
         }
         // The sync file of the semaphore can only be exported once its signal is submitted (the
         // submission may go out from a recording thread).
-        scheduler.WaitSubmitted(); // gow3 调度器：等当前队列全部提交（含本拷贝），语义同 BB 的 WaitSubmitted(tick)
+        // Host mode already waits for this exact copy fence below.
+        if (!sync_host) scheduler.WaitSubmitted();
     }
     batch_pending = -1;
 

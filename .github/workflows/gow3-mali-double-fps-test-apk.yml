@@ -195,6 +195,8 @@ jobs:
           bash tools/android/bionic/build_runtime.sh
           test -s out/bionic/lib/libgow3gpu.so
           test -s out/bionic/lib/libgow3cpu.so
+      - name: Check optional Bloodframe and depth contracts
+        run: python3 -m unittest discover -s tests -p 'test_mali_bloodframe_candidate.py' -v
       - name: Build optional native SPIR-V Bloodframe for Mali
         shell: bash -el {0}
         run: |

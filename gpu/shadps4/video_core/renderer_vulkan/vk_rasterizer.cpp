@@ -3547,7 +3547,6 @@ RenderState Rasterizer::BeginRenderingFull(const GraphicsPipeline* pipeline) {
             return opt && opt[0] == '1';
         }();
         const bool readonly_depth = mali_readonly_depth && !reduced &&
-            instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5 &&
             instance.IsMaliReadonlyDepthSupported() &&
             !desc.view_info.is_storage && !stencil_write && !is_depth_clear &&
             !is_stencil_clear && !regs.depth_control.depth_write_enable;

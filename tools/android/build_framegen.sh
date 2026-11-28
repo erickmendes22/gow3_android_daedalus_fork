@@ -30,6 +30,9 @@ api=${GOW3_ANDROID_API:-30}
 J=${GOW3_JOBS:-22}
 out=$PWD/out/bionic
 build=$out/bloodframe-build
+if [[ ${GOW3_MALI_BLOODFRAME_SPIRV_ONLY:-0} == 1 ]]; then
+    build=$out/bloodframe-spirv-build
+fi
 [[ -f $ndk/build/cmake/android.toolchain.cmake ]] || { echo "No NDK: $ndk (tools/android/build_bionic_deps.sh)" >&2; exit 1; }
 if [[ ! -d $src/.git ]]; then
     mkdir -p "$root/src"

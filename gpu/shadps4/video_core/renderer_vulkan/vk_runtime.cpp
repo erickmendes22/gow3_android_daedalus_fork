@@ -1749,17 +1749,10 @@ void Runtime::FlushBarriers(bool force_buffer_barrier) {
         if (state.depth_stencil_attachment.has_depth || state.depth_stencil_attachment.has_stencil) {
             memory_barrier.srcStageMask |= vk::PipelineStageFlagBits2::eEarlyFragmentTests |
                                            vk::PipelineStageFlagBits2::eLateFragmentTests;
-            const auto& db = state.depth_stencil_attachment;
-            static const bool mali_readonly_depth = [] {
-                const char* opt = std::getenv("GOW3_MALI_READONLY_DEPTH");
-                return opt && opt[0] == '1';
-            }();
-            const bool readonly_store = mali_readonly_depth &&
-                instance.IsMaliReadonlyDepthSupported() &&
-                db.image_layout == vk::ImageLayout::eDepthStencilReadOnlyOptimal &&
-                !db.depth_clear && !db.stencil_clear;
-            if (!readonly_store)
-                memory_barrier.srcAccessMask |= vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
+            // A merged render scope can contain an earlier clear even if
+            // its current state is read-only. Preserve the forced visibility
+            // barrier at submit/DMA boundaries for the whole scope.
+            memory_barrier.srcAccessMask |= vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
         }
     }
     const auto decision = DecideBarrierFlush(
