@@ -127,21 +127,20 @@ public:
             // No heap-allocated callback is necessary on each submission.
             epochs.emplace_back();
         }
-        while (retired_epoch.load(std::memory_order_acquire) <= last_required_epoch) {
+        // Wait for the captured epoch only, and still help its queued work.
+        for (;;) {
             Task task;
             {
-                std::scoped_lock lk{mutex};
-                if (!async_tasks.empty() &&
-                    async_tasks.front().epoch <= last_required_epoch) {
-                    task = std::move(async_tasks.front());
-                    async_tasks.pop_front();
-                }
+                std::unique_lock lk{mutex};
+                done_cv.wait(lk, [&] {
+                    return retired_epoch.load(std::memory_order_acquire) > last_required_epoch ||
+                           (!async_tasks.empty() && async_tasks.front().epoch <= last_required_epoch);
+                });
+                if (retired_epoch.load(std::memory_order_acquire) > last_required_epoch) return;
+                task = std::move(async_tasks.front());
+                async_tasks.pop_front();
             }
-            if (task.run) {
-                RunAsync(task);
-            } else {
-                std::this_thread::yield();
-            }
+            RunAsync(task);
         }
     }
 

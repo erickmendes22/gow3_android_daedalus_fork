@@ -1,4 +1,4 @@
-name: GoW3 Mali R19 - corrected presentation preflight and Bloodframe
+name: GoW3 Mali R20 - UMA memory, UBO and UB2 synchronization
 
 on:
   push:
@@ -147,6 +147,7 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_android_*.py' || regression_failures=$((regression_failures + 1))
           python3 -m unittest discover -s tests -p 'test_mali_bloodframe_candidate.py' -v || regression_failures=$((regression_failures + 1))
           python3 -m unittest discover -s tests -p 'test_mali_dma_precise.py' -v || regression_failures=$((regression_failures + 1))
+          python3 -m unittest discover -s tests -p 'test_mali_r20_ub2_memory.py' -v || regression_failures=$((regression_failures + 1))
           if [ "$regression_failures" -ne 0 ]; then echo "::error::$regression_failures regression suites failed"; exit 1; fi
           python3 -m compileall -q tools/android/bionic scripts
           "$ANDROID_HOME/build-tools/$GOW3_BUILD_TOOLS/aapt2" compile --dir android-launcher/app/src/main/res -o "$RUNNER_TEMP/resources.zip"
@@ -237,7 +238,7 @@ jobs:
           (cd out/release && sha256sum -c God-of-War-III-Mali-Diagnostic-v2.1.8-arm64.apk.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: GoW3-Mali-R19
+          name: GoW3-Mali-R20
           path: |
             out/release/God-of-War-III-Mali-Diagnostic-v2.1.8-arm64.apk
             out/release/God-of-War-III-Mali-Diagnostic-v2.1.8-arm64.apk.sha256

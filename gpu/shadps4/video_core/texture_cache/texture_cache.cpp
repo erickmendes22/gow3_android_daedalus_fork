@@ -2340,6 +2340,7 @@ void TextureCache::GarbageCollectImages() {
     bool pressured = false;
     bool aggresive = false;
     bool clean_only = false;
+    size_t clean_scan_budget = 0;
     u64 ticks_to_destroy = 0;
     size_t num_deletions = 0;
 
@@ -2409,9 +2410,10 @@ void TextureCache::GarbageCollectImages() {
         gc_pending_reclaim = 0;
     };
     const auto clean_up = [&](ImageId image_id) {
-        if (num_deletions == 0) {
+        if (num_deletions == 0 || (clean_only && clean_scan_budget == 0)) {
             return true;
         }
+        if (clean_only) --clean_scan_budget;
         auto& image = slot_images[image_id];
         const bool download = image.SafeToDownload();
         if (clean_only && (download || image.binding.is_bound || image.binding.is_target ||
@@ -2513,6 +2515,7 @@ void TextureCache::GarbageCollectImages() {
     if (low_memory && total_used_memory >= pressure_gc_memory) {
         configure(true);
         clean_only = true;
+        clean_scan_budget = 512;
         const u64 min_age = aggresive ? 16 : 32;
         num_deletions = aggresive ? 64 : 24;
         if (gc_tick >= min_age)

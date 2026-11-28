@@ -41,7 +41,7 @@ class MaliSceneRetentionTests(unittest.TestCase):
         self.assertIn("pool.bytes >> 20", IMAGE)
         self.assertIn("if (pool.bytes + bytes > PoolLimit(raw)) return false;", IMAGE)
         self.assertIn("BcPoolHasBudget(allocator)", IMAGE)
-        self.assertIn("budgets[i].usage * 10 > budgets[i].budget * 9", IMAGE)
+        self.assertIn("budgets[i].usage > budgets[i].budget / 100 * (100 - reserve_pct)", IMAGE)
 
     def test_completed_clean_image_can_return_to_pool_without_an_extra_tick(self):
         # The source previously queued ALL image frees against the current
@@ -133,7 +133,7 @@ class MaliSceneRetentionTests(unittest.TestCase):
 
     def test_memory_pressure_guard_still_applies(self):
         self.assertIn("BcPoolHasBudget(allocator)",IMAGE)
-        self.assertIn("budgets[i].usage * 10 > budgets[i].budget * 9",IMAGE)
+        self.assertIn("budgets[i].usage > budgets[i].budget / 100 * (100 - reserve_pct)",IMAGE)
         self.assertIn("if (!BcPoolHasBudget(allocator))",IMAGE)
         self.assertIn("TrimBcPool(pool, bytes, raw);",IMAGE)
         self.assertIn("if (pool.bytes + bytes > PoolLimit(raw)) return false;",IMAGE)

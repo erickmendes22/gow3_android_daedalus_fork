@@ -1744,8 +1744,9 @@ void Runtime::PrepareUntrackedShaderAccess() {
     // is needed for prior writes and real tracked hazards, not for ordinary
     // reads alone. Keep the conservative post-DMA dependency unchanged.
     const char* flag = std::getenv("GOW3_MALI_DMA_READ_PRECISE");
+    static const bool g615 = instance.GetModelName().find("Mali-G615") != std::string_view::npos;
     const bool precise = mali_dma_deferred ||
-        (instance.GetVendorID() == 0x13B5 && flag && flag[0] == '1');
+        (!g615 && instance.GetVendorID() == 0x13B5 && flag && flag[0] == '1');
     const bool force = mali_dma_deferred
         ? dma_writer_pending || dma_hazard_pending
         : !precise || bool(memory_barrier.srcAccessMask) || buffer_hazard_pending;

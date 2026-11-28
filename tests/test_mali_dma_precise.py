@@ -22,6 +22,8 @@ class DmaPrecise(unittest.TestCase):
         runtime = (VK / "vk_runtime.cpp").read_text()
         raster = (VK / "vk_rasterizer.cpp").read_text()
         self.assertIn("check_read_access && bool(dma_pending_stages)", runtime)
+        self.assertIn("handle->dma_visible", runtime)
+        self.assertIn("!g615 && instance.GetVendorID()", runtime)
         self.assertIn("bool(memory_barrier.srcStageMask) || bool(dma_pending_stages)", runtime)
         self.assertIn("dma_pending_stages |= stages", runtime)
         self.assertIn("!dma_hazard_pending", runtime)
