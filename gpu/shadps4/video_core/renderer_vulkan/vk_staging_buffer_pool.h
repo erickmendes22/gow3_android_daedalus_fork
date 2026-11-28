@@ -75,7 +75,7 @@ private:
     StagingBufferRef RequestLarge(u64 size, VideoCore::MemoryType type, bool deferred);
 
     void ReclaimForAllocation(u64 requested);
-    void TrimRing(Ring& ring);
+    void TrimRing(Ring& ring, u64 retained_blocks);
     void TrimLarge(std::vector<LargeBuffer>& cache);
 
     void PublishStats() const;
@@ -87,7 +87,8 @@ private:
     // Serialize allocation, release and trimming; never wait on GPU work here.
     std::mutex pool_mutex;
     std::array<Ring, NUM_TYPES> rings;
-    u64 keep_blocks = 0; ///< gow3: ring blocks never trimmed
+    bool low_memory = false;
+    u64 keep_blocks = 0;
     std::array<std::vector<LargeBuffer>, NUM_TYPES> large_caches;
     u64 frame = 0;
 };

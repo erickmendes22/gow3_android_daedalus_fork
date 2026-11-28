@@ -19,7 +19,7 @@ class MaliUniformBufferPort(unittest.TestCase):
         self.assertIn("bytes <= MaxUniformBufferBytes - (uniform_buffer_alignment - 1);", s)
         self.assertIn("desc.is_written ||", s)
         self.assertIn("desc.is_formatted ||", s)
-        self.assertLess(s.index("if (!stage_ok || desc.buffer_type"), s.index("desc.GetSharp(info).GetSize()"))
+        self.assertLess(s.index("if (!stage_ok || desc.buffer_type"), s.index("const auto sharp = desc.GetSharp(info);"))
         self.assertIn("BufferType::Guest", s)
         self.assertIn("SwStage::Vertex", s)
         self.assertIn("SwStage::Fragment", s)

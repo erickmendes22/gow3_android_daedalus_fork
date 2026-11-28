@@ -215,6 +215,11 @@ BcPool& ImagePoolFor(const VkImageCreateInfo& ci) {
     return GetBcPool();
 }
 VkDeviceSize PoolLimit(const VkImageCreateInfo& ci) {
+    const char* low = std::getenv("GOW3_ANDROID_8GB_MEMORY");
+    if (low && low[0] == '1') {
+        if (IsTransientImage(ci)) return 32ULL * 1024 * 1024;
+        return IsRgba128Image(ci) ? 32ULL * 1024 * 1024 : 64ULL * 1024 * 1024;
+    }
     if (IsTransientImage(ci)) return TransientPoolLimit;
     if (ScenePoolRetentionEnabled()) {
         return IsRgba128Image(ci) ? Rgba128ScenePoolLimit : BcScenePoolLimit;
@@ -294,7 +299,9 @@ bool BcPoolHasBudget(VmaAllocator allocator) {
         found_local = true;
         // When free headroom is <10% of the live budget, destroy freed
         // images rather than allowing this pool to retain additional RAM.
-        if (budgets[i].usage * 10 > budgets[i].budget * 9) return false;
+        const char* low = std::getenv("GOW3_ANDROID_8GB_MEMORY");
+        const uint64_t reserve_pct = low && low[0] == '1' ? 20 : 10;
+        if (budgets[i].usage > budgets[i].budget / 100 * (100 - reserve_pct)) return false;
     }
     return found_local;
 }

@@ -233,6 +233,13 @@ case "${GOW3_VULKAN_DRIVER:-}" in
       # =70 reproduces the logged baseline for tester A/B.
       # Pressure remains 85% and critical reclaim remains 95%.
       export GOW3_MALI_GC_TRIGGER_PCT=${GOW3_MALI_GC_TRIGGER_PCT:-87}
+      if [ "${GOW3_DEVICE_MEM_MB:-0}" -gt 0 ] && [ "${GOW3_DEVICE_MEM_MB:-0}" -le 9216 ]; then
+          export GOW3_ANDROID_8GB_MEMORY=${GOW3_ANDROID_8GB_MEMORY:-1}
+      fi
+      if [ "${GOW3_ANDROID_8GB_MEMORY:-0}" = 1 ]; then
+          export GOW3_MALI_VMA_BLOCK_MIB=${GOW3_MALI_VMA_BLOCK_MIB:-64}
+          echo "GOW3_MALI_MEMORY_POLICY low_memory=1 physical_mib=$GOW3_DEVICE_MEM_MB staging_keep_mib=${GOW3_STAGING_KEEP_MB:-32}"
+      fi
       # The source-project 68 vs 53 FPS worker result is NOT a G615/G720
       # measurement. Their 2026-11-04 device logs used zero preparation
       # workers. Restore this known Mali baseline and avoid competing with

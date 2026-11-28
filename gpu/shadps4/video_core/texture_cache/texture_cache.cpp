@@ -2265,6 +2265,10 @@ void TextureCache::GarbageCollectImages() {
     const Vulkan::MaliPerfStats::Scoped mali_gc_sample{
         Vulkan::MaliPerfStats::Stage::TextureGc, Vulkan::MaliPerfStats::SampleGc()};
     Gow3Stats::Timer gc_timer{Gow3Stats::t_gc};
+    static const bool low_memory = [] {
+        const char* profile = std::getenv("GOW3_ANDROID_8GB_MEMORY");
+        return profile && profile[0] == '1';
+    }();
     if (instance.CanReportMemoryUsage()) {
         total_used_memory = instance.GetDeviceMemoryUsage();
         // gow3: on integrated GPUs (Steam Deck) the usage covers system-memory heaps holding
@@ -2278,7 +2282,10 @@ void TextureCache::GarbageCollectImages() {
             return env ? std::strtoull(env, nullptr, 10) << 20 : 0;
         }();
         if (instance.IsIntegrated() || forced_budget) {
-            const u64 budget = forced_budget ? forced_budget : instance.GetDeviceMemoryBudgetNow();
+            u64 budget = forced_budget ? forced_budget : instance.GetDeviceMemoryBudgetNow();
+            constexpr u64 headroom = 384_MB;
+            if (low_memory && !forced_budget && budget > headroom + 512_MB)
+                budget -= headroom;
             if (budget != 0) {
                 // This is a GC pressure WATERMARK, not a hardware VRAM cap.
                 // On integrated Mali, a carefully bounded experiment may
@@ -2332,6 +2339,7 @@ void TextureCache::GarbageCollectImages() {
     }();
     bool pressured = false;
     bool aggresive = false;
+    bool clean_only = false;
     u64 ticks_to_destroy = 0;
     size_t num_deletions = 0;
 
@@ -2406,6 +2414,9 @@ void TextureCache::GarbageCollectImages() {
         }
         auto& image = slot_images[image_id];
         const bool download = image.SafeToDownload();
+        if (clean_only && (download || image.binding.is_bound || image.binding.is_target ||
+            True(image.flags & (ImageFlagBits::GpuDirty | ImageFlagBits::GpuModified))))
+            return false;
         const bool tiled = image.info.IsTiled();
         if (tiled && download) {
             // This is a workaround for now. We can't handle non-linear image downloads.
@@ -2498,6 +2509,17 @@ void TextureCache::GarbageCollectImages() {
         return false;
     };
 
+    // 8 GiB: reclaim CPU-authoritative images before dirty writebacks.
+    if (low_memory && total_used_memory >= pressure_gc_memory) {
+        configure(true);
+        clean_only = true;
+        const u64 min_age = aggresive ? 16 : 32;
+        num_deletions = aggresive ? 64 : 24;
+        if (gc_tick >= min_age)
+            lru_cache.ForEachItemBelow(gc_tick - min_age, clean_up);
+        clean_only = false;
+        if (total_used_memory < trigger_gc_memory) return;
+    }
     // Try to remove anything old enough and not high priority.
     configure(false);
     lru_cache.ForEachItemBelow(gc_tick - ticks_to_destroy, clean_up);
