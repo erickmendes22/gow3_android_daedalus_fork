@@ -596,6 +596,11 @@ bool Instance::CreateDevice() {
     // above 256 would overflow that field when BindBuffers aligns offsets.
     // Use SSBO descriptors on such devices rather than crashing or reading
     // the wrong constant word.
+    Shader::SetUniformBufferLimits(
+        std::min({12u, properties.limits.maxPerStageDescriptorUniformBuffers,
+                  properties.limits.maxDescriptorSetUniformBuffers / 2}),
+        static_cast<u32>(std::max(properties.limits.minUniformBufferOffsetAlignment,
+                                  properties.limits.minStorageBufferOffsetAlignment)));
     Shader::SetUniformBufferStandardLayoutSupported(
         vk12_features.uniformBufferStandardLayout == VK_TRUE &&
         properties.limits.minUniformBufferOffsetAlignment <= 256 &&

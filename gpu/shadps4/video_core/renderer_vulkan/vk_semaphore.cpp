@@ -119,6 +119,8 @@ void Semaphore::DumpLocalSubmissionHistory(u64 requested) {
 }
 
 void Semaphore::Refresh() {
+    // UB2: skip the ioctl only when every submitted tick is already known.
+    if (direct_timeline_wait && KnownGpuTick() >= CurrentTick() - 1) return;
     u64 this_tick{};
     u64 counter{};
     do {

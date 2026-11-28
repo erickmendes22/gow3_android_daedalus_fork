@@ -892,7 +892,7 @@ void EmitContext::DefineBuffers() {
         // Define aliases depending on the shader usage.
         // Same size rule as BufferSpecialization::ubo_size_log2 (a null sharp has size 0).
         const u32 uniform =
-            UseUniformBuffer(info, desc) ? 1u << UniformBufferSizeLog2(buf_sharp.GetSize()) : 0u;
+            UseUniformBuffer(info, desc, static_cast<u32>(buffers.size())) ? 1u << UniformBufferSizeLog2(buf_sharp.GetSize()) : 0u;
         auto& spv_buffer = buffers.emplace_back(binding.buffer++, desc.buffer_type);
         if (True(desc.used_types & IR::Type::U64)) {
             spv_buffer.Alias(PointerType::U64) =

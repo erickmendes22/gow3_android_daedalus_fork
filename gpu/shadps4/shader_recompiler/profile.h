@@ -44,6 +44,8 @@ struct Profile {
     bool supports_amd_shader_explicit_vertex_parameter{};
     bool supports_fragment_shader_barycentric{};
     bool supports_uniform_buffer_std430{}; ///< UBO ArrayStride=4 requires Vulkan 1.2 feature
+    u32 uniform_buffer_slots{};
+    u32 uniform_buffer_alignment{};
     bool supports_shader_subgroup_clock{};
     bool has_broken_spirv_clamp{};
     bool lower_left_origin_mode{};

@@ -151,7 +151,8 @@ case "${GOW3_VULKAN_DRIVER:-}" in
       # =0 retains the synchronous CPU presentation behavior.
       export GOW3_MALI_ASYNC_PRESENT=${GOW3_MALI_ASYNC_PRESENT:-1}
       export GOW3_MALI_BLOODFRAME=${GOW3_MALI_BLOODFRAME:-1}
-      export GOW3_MALI_READONLY_DEPTH=${GOW3_MALI_READONLY_DEPTH:-1}
+      # R19 read-only depth store optimization remains opt-in pending visual/driver validation.
+      export GOW3_MALI_READONLY_DEPTH=${GOW3_MALI_READONLY_DEPTH:-0}
       export GOW3_MALI_DMA_READ_PRECISE=${GOW3_MALI_DMA_READ_PRECISE:-1}
       export GOW3_MALI_DMA_DEFERRED=${GOW3_MALI_DMA_DEFERRED:-1}
       # Exact PanVK V3 Mali CSF defaults from Bachata 0.2.5.

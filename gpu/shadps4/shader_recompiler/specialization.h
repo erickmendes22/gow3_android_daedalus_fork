@@ -117,9 +117,9 @@ struct StageSpecialization {
         }
         u32 binding{};
         ForEachSharp(binding, buffers, info->buffers,
-                     [this](auto& spec, const auto& desc, AmdGpu::Buffer sharp) {
+                     [this, &binding](auto& spec, const auto& desc, AmdGpu::Buffer sharp) {
                          spec.stride = sharp.GetStride();
-                         if (UseUniformBuffer(*info, desc)) {
+                         if (UseUniformBuffer(*info, desc, binding - 1)) {
                              spec.ubo_size_log2 =
                                  static_cast<u8>(UniformBufferSizeLog2(sharp.GetSize()));
                          }

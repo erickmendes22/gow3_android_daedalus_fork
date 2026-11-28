@@ -8,7 +8,7 @@ class DmaPrecise(unittest.TestCase):
         s = (ROOT / "gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.cpp").read_text()
         self.assertIn("OpAtomicOr(U32[1], fault_ptr", s)
         self.assertNotIn("OpStore(fault_ptr, fault_value_masked)", s)
-        self.assertIn("ShaderBinaryVersion = 9u", (VK / "vk_pipeline_serialization.cpp").read_text())
+        self.assertIn("ShaderBinaryVersion = 10u", (VK / "vk_pipeline_serialization.cpp").read_text())
     def test_preparation_keeps_real_hazards(self):
         s = (VK / "vk_runtime.cpp").read_text()
         prepare = s.split("void Runtime::PrepareUntrackedShaderAccess()", 1)[1].split("void Runtime::CompleteUntrackedShaderAccess", 1)[0]

@@ -494,6 +494,8 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
             instance_.IsAmdShaderExplicitVertexParameterSupported(),
         .supports_fragment_shader_barycentric = instance_.IsFragmentShaderBarycentricSupported(),
         .supports_uniform_buffer_std430 = instance_.IsUniformBufferStandardLayoutSupported(),
+        .uniform_buffer_slots = Shader::uniform_buffer_slots,
+        .uniform_buffer_alignment = Shader::uniform_buffer_alignment,
         .supports_shader_subgroup_clock = instance_.IsShaderSubgroupClockSupported(),
         .needs_manual_interpolation = instance.IsFragmentShaderBarycentricSupported() &&
                                       instance.GetDriverID() == vk::DriverId::eNvidiaProprietary,
@@ -1228,7 +1230,7 @@ bool PipelineCache::RefreshGraphicsStages(PipelineSelection& sel) {
         const auto* live_info = sel.infos[stage_out_idx];
         u64 uniform_mask = 0;
         for (u32 i = 0; i < live_info->buffers.size(); ++i) {
-            if (Shader::UseUniformBuffer(*live_info, live_info->buffers[i])) {
+            if (Shader::UseUniformBuffer(*live_info, live_info->buffers[i], i)) {
                 uniform_mask |= u64{1} << i;
             }
         }

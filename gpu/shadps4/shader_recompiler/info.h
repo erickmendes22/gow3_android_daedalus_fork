@@ -4,6 +4,7 @@
 #pragma once
 
 #include <atomic>
+#include <algorithm>
 #include <cstdlib>
 #include <span>
 #include <vector>
@@ -283,6 +284,12 @@ inline int UniformBufferLevel() {
 // but an old PanVK variant that does not advertise the feature must not be
 // sent invalid SPIR-V. Set once by Instance after physical-device probing.
 inline std::atomic_bool uniform_std430_supported{false};
+inline u32 uniform_buffer_slots = 0;
+inline u32 uniform_buffer_alignment = 1;
+inline void SetUniformBufferLimits(u32 slots, u32 alignment) {
+    uniform_buffer_slots = slots;
+    uniform_buffer_alignment = std::max(1u, alignment);
+}
 inline void SetUniformBufferStandardLayoutSupported(bool value) {
     uniform_std430_supported.store(value, std::memory_order_release);
 }
@@ -296,14 +303,16 @@ constexpr u32 MaxUniformBufferBytes = 16384;
 
 /// log2 of the declared size for a bound size: the next power of two, at least 256 bytes.
 inline u32 UniformBufferSizeLog2(u64 size) {
+    // Include worst-case base-offset adjustment in the declared range.
+    const u64 required = size + uniform_buffer_alignment - 1;
     u32 log2 = 8;
-    while (log2 < 14 && (u64{1} << log2) < size) {
+    while (log2 < 14 && (u64{1} << log2) < required) {
         ++log2;
     }
     return log2;
 }
 
-inline bool UseUniformBuffer(const Info& info, const BufferResource& desc) {
+inline bool UseUniformBuffer(const Info& info, const BufferResource& desc, u32 index) {
     constexpr auto allowed = IR::Type::U32 | IR::Type::F32;
     const int level = UniformBufferLevel();
     if (!UniformBufferStandardLayoutSupported()) return false;
@@ -312,12 +321,15 @@ inline bool UseUniformBuffer(const Info& info, const BufferResource& desc) {
     // Never evaluate a SHARP for auxiliary/special buffers. Such buffers can
     // point at arbitrary guest user-data and are not eligible for UBO lowering.
     if (!stage_ok || desc.buffer_type != BufferType::Guest || desc.is_written ||
+        index >= uniform_buffer_slots ||
         desc.is_formatted || desc.used_types == IR::Type::Void ||
         True(desc.used_types & ~allowed)) {
         return false;
     }
-    const auto bytes = desc.GetSharp(info).GetSize();
-    return bytes >= 4 && bytes <= MaxUniformBufferBytes;
+    const auto sharp = desc.GetSharp(info);
+    const auto bytes = sharp.GetSize();
+    return sharp.base_address && bytes >= 4 &&
+           bytes <= MaxUniformBufferBytes - (uniform_buffer_alignment - 1);
 }
 
 } // namespace Shader

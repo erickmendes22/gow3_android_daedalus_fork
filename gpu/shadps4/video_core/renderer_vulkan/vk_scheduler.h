@@ -882,6 +882,7 @@ public:
                         seq = ++host_copies_issued](vk::CommandBuffer) {
             copy();
             host_copies_done.store(seq, std::memory_order_release);
+            host_copies_done.notify_all();
         };
         // A resolved shared-backing copy cannot fault into Vulkan and
         // changes no descriptor, push constant, or dynamic state. It is

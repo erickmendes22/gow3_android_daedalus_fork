@@ -688,7 +688,13 @@ Runtime::Runtime(const Instance& instance_, Scheduler& scheduler_)
     const char* local = std::getenv("GOW3_MALI_LOCAL_BUFFER_BARRIERS");
     mali_local_buffer_barriers = split_image_buffer_barriers && local && local[0] == '1';
     const char* dma = std::getenv("GOW3_MALI_DMA_DEFERRED");
-    mali_dma_deferred = split_image_buffer_barriers && dma && dma[0] == '1';
+    const bool g615 = instance.GetModelName().find("Mali-G615") != std::string_view::npos;
+    // R19 DeviceLost returned on G615 with deferred DMA/multidraw. Restore
+    // the pre-R19 strict post-DMA dependency on this model unless explicitly
+    // overridden. This does not disable the atomic fault bitmap fix.
+    mali_dma_deferred = split_image_buffer_barriers && dma &&
+        (dma[0] == '2' || (dma[0] == '1' && !g615));
+    std::printf("GOW3_MALI_DMA_POLICY deferred=%d g615=%d\n", int(mali_dma_deferred), int(g615));
     // These pipelines are already required by the exact PanVK BC/ETC2
     // and SNORM10 fallback paths. Compile before the first streamed scene.
     const char* warm = std::getenv("GOW3_MALI_PREWARM_TRANSCODE");
