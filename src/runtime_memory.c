@@ -757,12 +757,21 @@ int runtime_memory_write_backing(uintptr_t address, const void *data, uint64_t s
 typedef struct { uint64_t generation; uintptr_t start, end; int kind; } CachedRegion;
 static __thread CachedRegion region_cache[8];
 static __thread unsigned region_cache_next;
+static __thread unsigned region_cache_recent;
 static const CachedRegion *cached_region(uintptr_t address) {
     uint64_t generation=__atomic_load_n(&table_generation,__ATOMIC_ACQUIRE);
     if (generation & 1) return NULL;
+    /* Consecutive constant/vertex buffer copies tend to stay in a mapping.
+     * Check the last hit first, without dropping the table-generation guard. */
+    const CachedRegion *recent=&region_cache[region_cache_recent];
+    if (recent->generation==generation && recent->end &&
+        recent->start<=address && address<recent->end) return recent;
     for (unsigned i=0;i<8;++i) {
         const CachedRegion *c=&region_cache[i];
-        if (c->generation==generation && c->end && c->start<=address && address<c->end) return c;
+        if (c->generation==generation && c->end && c->start<=address && address<c->end) {
+            region_cache_recent=i;
+            return c;
+        }
     }
     return NULL;
 }
@@ -770,7 +779,8 @@ static const CachedRegion *cached_region(uintptr_t address) {
 static void cache_region(size_t i) {
     uint64_t generation=__atomic_load_n(&table_generation,__ATOMIC_ACQUIRE);
     if (i==vma_count || (generation & 1)) return;
-    region_cache[region_cache_next++ % 8]=(CachedRegion){generation,vmas[i].start,vmas[i].end,vmas[i].kind};
+    region_cache_recent=region_cache_next++ % 8;
+    region_cache[region_cache_recent]=(CachedRegion){generation,vmas[i].start,vmas[i].end,vmas[i].kind};
 }
 /* Mapped length from address, up to size, across adjacent mappings. */
 uint64_t runtime_memory_clamp(uintptr_t address, uint64_t size) {

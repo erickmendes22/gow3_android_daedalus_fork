@@ -1283,7 +1283,11 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     if (vrs_supported && Gow3Stats::enabled) {
         Gow3Stats::ub2_vrs_total.fetch_add(1, std::memory_order_relaxed);
         if (vrs_eligible) Gow3Stats::ub2_vrs_eligible.fetch_add(1, std::memory_order_relaxed);
-        if (coarse) Gow3Stats::ub2_vrs_coarse.fetch_add(1, std::memory_order_relaxed);
+        if (coarse) {
+            Gow3Stats::ub2_vrs_coarse.fetch_add(1, std::memory_order_relaxed);
+            if (pipeline->GetGraphicsKey().num_color_attachments == 2)
+                Gow3Stats::ub2_vrs_mrt.fetch_add(1, std::memory_order_relaxed);
+        }
     }
     scheduler.Record([=, this](vk::CommandBuffer cmdbuf) {
         const auto draw = [&] {

@@ -206,12 +206,24 @@ GraphicsPipeline::GraphicsPipeline(
             const char* mode = std::getenv("GOW3_UB2_VRS");
             return !mode || mode[0] != '1';
         }();
-        ub2_vrs_shader_safe = ps && Ub2Vrs::AllowsCoarse(type, allow_position) &&
-            key.num_samples == 1 && key.num_color_attachments == 1 && key.mrt_mask == 1 &&
+        // Allow two opaque RGBA8 targets only for position-independent
+        // fragment programs. Retain the native rate for scalar/depth outputs,
+        // integer targets, masks, blended MRT, motion vectors and UI.
+        const auto opaque_color = [&](u32 cb) {
+            const auto& color = key.color_buffers[cb];
+            return color.data_format == AmdGpu::DataFormat::Format8_8_8_8 &&
+                   (color.num_format == AmdGpu::NumberFormat::Unorm ||
+                    color.num_format == AmdGpu::NumberFormat::Srgb) &&
+                   !key.blend_controls[cb].enable;
+        };
+        const bool single = key.num_color_attachments == 1 && key.mrt_mask == 1 &&
+                            opaque_color(0) && Ub2Vrs::AllowsCoarse(type, allow_position);
+        const bool dual = allow_position && key.num_color_attachments == 2 && key.mrt_mask == 3 &&
+                          type == Ub2Vrs::FragmentClass::Color &&
+                          opaque_color(0) && opaque_color(1);
+        ub2_vrs_shader_safe = ps && (single || dual) &&
+            key.num_samples == 1 &&
             key.z_format != AmdGpu::DepthBuffer::ZFormat::Invalid &&
-            key.color_buffers[0].data_format == AmdGpu::DataFormat::Format8_8_8_8 &&
-            (key.color_buffers[0].num_format == AmdGpu::NumberFormat::Unorm ||
-             key.color_buffers[0].num_format == AmdGpu::NumberFormat::Srgb) &&
             (key.prim_type == AmdGpu::PrimitiveType::TriangleList ||
              key.prim_type == AmdGpu::PrimitiveType::TriangleStrip) &&
             key.logic_op == AmdGpu::ColorControl::LogicOp::Copy && !key.blend_controls[0].enable &&

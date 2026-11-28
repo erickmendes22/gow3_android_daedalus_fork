@@ -34,6 +34,7 @@ public:
             count = static_cast<unsigned>(std::clamp(std::atoi(env), 0, 16));
         }
         epochs.emplace_back();
+        recycled_batches.reserve(MaxRecycledBatches);
         for (unsigned i = 0; i < count; ++i) {
             threads.emplace_back([this, i] { Loop(i); });
         }
@@ -59,10 +60,38 @@ public:
             const u64 epoch = epoch_base + epochs.size() - 1;
             ++epochs.back().pending;
             ++pending;
-            async_tasks.push_back({std::move(task), epoch});
+            async_tasks.push_back({std::move(task), epoch, {}});
             if (progress_waiters) progress_cv.notify_one();
         }
         cv.notify_one();
+    }
+
+    // Transfer the vector into the normal epoch queue. No shared_ptr,
+    // type-erased lambda or new vector backing allocation per small batch.
+    // A completed batch returns its capacity to this producer (under the
+    // same mutex used to publish and retire tasks).
+    void SubmitBatch(std::vector<Item>& items) {
+        {
+            std::scoped_lock lk{mutex};
+            const u64 epoch = epoch_base + epochs.size() - 1;
+            ++epochs.back().pending;
+            ++pending;
+            async_tasks.push_back({{}, epoch, std::move(items)});
+            if (!recycled_batches.empty()) {
+                items = std::move(recycled_batches.back());
+                recycled_batches.pop_back();
+                if (Gow3Stats::enabled)
+                    Gow3Stats::ub2_copy_reused.fetch_add(1, std::memory_order_relaxed);
+            } else {
+                items = {};
+                if (Gow3Stats::enabled)
+                    Gow3Stats::ub2_copy_new.fetch_add(1, std::memory_order_relaxed);
+            }
+            if (progress_waiters) progress_cv.notify_one();
+        }
+        cv.notify_one();
+        // Allocate outside the pool lock, and only on a capacity miss.
+        if (items.capacity() < 256) items.reserve(256);
     }
 
     void AfterCopies(std::function<void()> callback) {
@@ -124,9 +153,11 @@ public:
 
 private:
     using u64 = unsigned long long;
+    static constexpr size_t MaxRecycledBatches = 32;
     struct Task {
         std::function<void()> run;
         u64 epoch{};
+        std::vector<Item> items;
     };
     /// Copies issued between two AfterCopies() calls, and the callbacks waiting for them.
     struct Epoch {
@@ -143,15 +174,23 @@ private:
     void RunAsync(Task& task) {
         const bool was = in_copy_thread;
         in_copy_thread = true;
-        task.run();
+        if (task.run) {
+            task.run();
+        } else {
+            for (const auto& item : task.items) item.run(item);
+        }
         in_copy_thread = was;
-        Complete(task.epoch);
+        Complete(task.epoch, std::move(task.items));
     }
 
     /// Retires a task and runs the callbacks of epochs with nothing left, oldest first. One
     /// thread drains at a time so the callbacks keep their order.
-    void Complete(u64 epoch) {
+    void Complete(u64 epoch, std::vector<Item> items) {
         std::unique_lock lk{mutex};
+        if (items.capacity() && recycled_batches.size() < MaxRecycledBatches) {
+            items.clear();
+            recycled_batches.push_back(std::move(items));
+        }
         --epochs[epoch - epoch_base].pending;
         --pending;
         if (draining) {
@@ -236,6 +275,7 @@ private:
     u64 generation = 0;
     bool stop = false;
     std::deque<Task> async_tasks;
+    std::vector<std::vector<Item>> recycled_batches;
     std::deque<Epoch> epochs; ///< back() is open for new copies
     u64 epoch_base = 0;       ///< epoch number of epochs.front()
     std::size_t pending = 0;
@@ -276,15 +316,13 @@ void FlushBatch() {
         Gow3Stats::ub2_copy_items.fetch_add(batch.items.size(), std::memory_order_relaxed);
         Gow3Stats::ub2_copy_bytes.fetch_add(batch.bytes, std::memory_order_relaxed);
     }
-    auto items = std::make_shared<std::vector<Item>>(std::move(batch.items));
-    batch.items = {};
-    batch.items.reserve(256);
     batch.bytes = 0;
-    Async([items] {
-        for (const auto& item : *items) {
-            item.run(item);
-        }
-    });
+    if (Enabled()) {
+        GetPool().SubmitBatch(batch.items);
+    } else {
+        for (const auto& item : batch.items) item.run(item);
+        batch.items.clear();
+    }
 }
 
 void QueueCopy(const Item& item) {
