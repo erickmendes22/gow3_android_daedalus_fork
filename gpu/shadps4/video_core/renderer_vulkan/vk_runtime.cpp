@@ -1763,12 +1763,32 @@ void Runtime::CompleteUntrackedShaderAccess(bool is_compute) {
 
 void Runtime::FlushBarriers(bool force_buffer_barrier) {
     BeforeImageAccess();
-    // Deferred DMA can leave a tile pass open. If a real dependency will
-    // end that scope, publish its attachment stores before the next LOAD.
-    // Do not force a boundary for consecutive read-only DMA draws.
-    if (mali_dma_deferred && scheduler.IsRendering() &&
+    // R19 regression: do not promote an image-only transition to an
+    // ALL_COMMANDS buffer dependency. Keep attachment store/load ordering
+    // separate from the DMA epoch and tracked buffer hazards.
+    vk::MemoryBarrier2 attachment_memory{};
+    if (!force_buffer_barrier && mali_dma_deferred && scheduler.IsRendering() &&
         (buffer_hazard_pending || !image_barriers.empty())) {
-        force_buffer_barrier = true;
+        const auto& state = scheduler.GetRenderState();
+        for (u32 i = 0; i < state.num_color_attachments; ++i) {
+            if (state.color_attachments[i].image_view) {
+                attachment_memory.srcStageMask |= vk::PipelineStageFlagBits2::eColorAttachmentOutput;
+                attachment_memory.srcAccessMask |= vk::AccessFlagBits2::eColorAttachmentWrite;
+                attachment_memory.dstStageMask |= vk::PipelineStageFlagBits2::eColorAttachmentOutput;
+                attachment_memory.dstAccessMask |= vk::AccessFlagBits2::eColorAttachmentRead |
+                                                   vk::AccessFlagBits2::eColorAttachmentWrite;
+                break;
+            }
+        }
+        if (state.depth_stencil_attachment.has_depth || state.depth_stencil_attachment.has_stencil) {
+            const auto stages = vk::PipelineStageFlagBits2::eEarlyFragmentTests |
+                                vk::PipelineStageFlagBits2::eLateFragmentTests;
+            attachment_memory.srcStageMask |= stages;
+            attachment_memory.dstStageMask |= stages;
+            attachment_memory.srcAccessMask |= vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
+            attachment_memory.dstAccessMask |= vk::AccessFlagBits2::eDepthStencilAttachmentRead |
+                                               vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
+        }
     }
     // R11 can split a render scope at a DMA or bounded-submit boundary.
     // The same-layout attachment fast path assumes ordered attachment
@@ -1841,13 +1861,19 @@ void Runtime::FlushBarriers(bool force_buffer_barrier) {
     // push constants. Flush pending draws, without invalidating their state.
     scheduler.RecordGraphicsOrdered([this, memory = memory_barrier,
                       has_memory = decision.emit_memory && !local_buffers,
+                      attachment_memory,
                       buffers = local_buffer_info,
                       buffer_count = local_buffer_count,
                       images = scheduler.RecordData(std::span<const vk::ImageMemoryBarrier2>(
                           image_barriers.data(), image_barriers.size()))](vk::CommandBuffer cmdbuf) {
+        std::array<vk::MemoryBarrier2, 2> memory_dependencies{};
+        u32 memory_count = 0;
+        if (has_memory) memory_dependencies[memory_count++] = memory;
+        if (attachment_memory.srcStageMask)
+            memory_dependencies[memory_count++] = attachment_memory;
         const vk::DependencyInfo info = {
-            .memoryBarrierCount = has_memory ? 1U : 0U,
-            .pMemoryBarriers = has_memory ? &memory : nullptr,
+            .memoryBarrierCount = memory_count,
+            .pMemoryBarriers = memory_dependencies.data(),
             .bufferMemoryBarrierCount = buffer_count,
             .pBufferMemoryBarriers = buffers.data(),
             .imageMemoryBarrierCount = static_cast<u32>(images.size()),
@@ -1857,6 +1883,11 @@ void Runtime::FlushBarriers(bool force_buffer_barrier) {
             scheduler.TraceWork(6, static_cast<u64>(static_cast<VkPipelineStageFlags2>(memory.srcStageMask)),
                 static_cast<u64>(static_cast<VkAccessFlags2>(memory.srcAccessMask)),
                 (u64(has_memory) << 63) | (u64(buffer_count) << 32) | images.size());
+            if (attachment_memory.srcStageMask)
+                scheduler.TraceWork(6,
+                    static_cast<u64>(static_cast<VkPipelineStageFlags2>(attachment_memory.srcStageMask)),
+                    static_cast<u64>(static_cast<VkAccessFlags2>(attachment_memory.srcAccessMask)),
+                    u64{1} << 62);
             for (u32 i = 0; i < buffer_count; ++i)
                 scheduler.TraceWork(7, std::bit_cast<u64>(buffers[i].buffer),
                                     buffers[i].offset, buffers[i].size);

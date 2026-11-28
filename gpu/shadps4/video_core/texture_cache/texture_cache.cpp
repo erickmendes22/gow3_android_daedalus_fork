@@ -2031,9 +2031,16 @@ void TextureCache::MaybeSubmitTextureBatch() {
     const u64 upload_bytes = runtime.CurrentUploadBatchBytes();
     // Bound long command buffers at the same safe boundary as upload batches.
     // Opt out with 0; this is a workload cap, not a timeout or a GPU wait.
-    static const u64 command_budget = [] {
+    static const u64 command_budget = [&] {
         const char* value = std::getenv("GOW3_MALI_COMMAND_BATCH_LIMIT");
-        if (!value) return u64{1024};
+        // G615 R19 failed at a fully populated 1024-draw submission.
+        // Bound the next candidate on that model only; this is a safety
+        // mitigation, not proof of the DeviceLost root cause.
+        if (!value) {
+            const bool g615 = instance.GetVendorID() == 0x13B5 &&
+                instance.GetModelName().find("Mali-G615") != std::string_view::npos;
+            return g615 ? u64{512} : u64{1024};
+        }
         const auto n = std::strtoull(value, nullptr, 10);
         return n >= 128 && n <= 4096 ? u64{n} : u64{0};
     }();
