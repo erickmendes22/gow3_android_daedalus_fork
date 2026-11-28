@@ -551,6 +551,14 @@ void VideoOutDriver::Flip(const Request& req) {
                     static_cast<unsigned long long>(static_hits), static_cast<unsigned long long>(static_bytes),
                     static_cast<unsigned long long>(promoted), static_cast<unsigned long long>(demoted),
                     static_cast<unsigned long long>(Gow3Stats::ub2_static_extra_bytes.load(std::memory_order_relaxed)));
+            const auto template_pushes = Gow3Stats::ub2_template_pushes.exchange(0);
+            const auto template_descriptors = Gow3Stats::ub2_template_descriptors.exchange(0);
+            const auto template_bytes = Gow3Stats::ub2_template_metadata_avoided.exchange(0);
+            if (template_pushes)
+                std::printf("UB2_PUSH_TEMPLATE pushes=%llu descriptors=%llu metadata_bytes_avoided=%llu\n",
+                    static_cast<unsigned long long>(template_pushes),
+                    static_cast<unsigned long long>(template_descriptors),
+                    static_cast<unsigned long long>(template_bytes));
             presenter->GetRasterizer().GetPipelineCache().ReportCompilerStats();
             Vulkan::WaitDiagnostics::Report();
             // Frame pacing: spread of the guest flip intervals (judder that the mean hides).

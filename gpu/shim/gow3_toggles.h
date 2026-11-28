@@ -96,6 +96,8 @@ inline std::atomic<std::uint64_t> ub2_vrs_total{0}, ub2_vrs_coarse{0}, ub2_vrs_e
 inline std::atomic<std::uint64_t> ub2_copy_batches{0}, ub2_copy_items{0}, ub2_copy_bytes{0},
     ub2_copy_inline_items{0}, ub2_copy_inline_bytes{0};
 inline std::atomic<std::uint64_t> ub2_copy_reused{0}, ub2_copy_new{0}, ub2_vrs_mrt{0}, ub2_copy_merged{0};
+inline std::atomic<std::uint64_t> ub2_template_pushes{0}, ub2_template_descriptors{0},
+    ub2_template_metadata_avoided{0};
 inline std::atomic<std::uint64_t> ub2_static_hits{0}, ub2_static_saved_bytes{0},
     ub2_static_promoted{0}, ub2_static_demoted{0}, ub2_static_extra_bytes{0};
 /// Frames the GPU command thread has started (display pass), for per-frame diagnostics.

@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <span>
+#include <array>
+#include <cstdlib>
+#include <cstdio>
+#include "gow3_toggles.h"
 
 #include <boost/container/small_vector.hpp>
 #include <boost/container/static_vector.hpp>
@@ -22,6 +26,110 @@ Pipeline::Pipeline(const Instance& instance_, Scheduler& scheduler_, DescriptorH
 
 Pipeline::~Pipeline() = default;
 
+void Pipeline::BuildUb2PushTemplate(std::span<const vk::DescriptorSetLayoutBinding> bindings) {
+#ifdef __ANDROID__
+    static const bool enabled = [] {
+        const char* opt = std::getenv("GOW3_UB2_PUSH_TEMPLATE");
+        const char* low = std::getenv("GOW3_ANDROID_8GB_MEMORY");
+        return std::getenv("BB_AOT") && !(opt && opt[0] == '0') &&
+            !(low && low[0] == '1') && !std::getenv("GOW3_ARENA_PAGE_MB");
+    }();
+    const auto& dispatch = VULKAN_HPP_DEFAULT_DISPATCHER;
+    if (!enabled || !instance.SupportsSparseBuffers() ||
+        instance.GetDriverID() != vk::DriverId::eQualcommProprietary ||
+        !uses_push_descriptors || bindings.empty() ||
+        bindings.size() > Ub2DescriptorPayload::MaxBindings ||
+        instance.ApiVersion() < VK_API_VERSION_1_1 ||
+        !dispatch.vkCreateDescriptorUpdateTemplate ||
+        !dispatch.vkDestroyDescriptorUpdateTemplate ||
+        !dispatch.vkCmdPushDescriptorSetWithTemplateKHR) return;
+    std::array<vk::DescriptorUpdateTemplateEntry, Ub2DescriptorPayload::MaxBindings> entries;
+    for (u32 i = 0; i < bindings.size(); ++i) {
+        const auto& b = bindings[i];
+        if (b.binding != i || b.descriptorCount != 1 || b.pImmutableSamplers) return;
+        switch (b.descriptorType) {
+        case vk::DescriptorType::eUniformBuffer:
+        case vk::DescriptorType::eStorageBuffer:
+        case vk::DescriptorType::eSampledImage:
+        case vk::DescriptorType::eStorageImage:
+        case vk::DescriptorType::eSampler:
+            break;
+        default:
+            return;
+        }
+        entries[i] = {
+            .dstBinding = i,
+            .dstArrayElement = 0,
+            .descriptorCount = 1,
+            .descriptorType = b.descriptorType,
+            .offset = i * sizeof(Ub2DescriptorPayload::Slot),
+            .stride = sizeof(Ub2DescriptorPayload::Slot),
+        };
+    }
+    const vk::DescriptorUpdateTemplateCreateInfo ci{
+        .descriptorUpdateEntryCount = static_cast<u32>(bindings.size()),
+        .pDescriptorUpdateEntries = entries.data(),
+        .templateType = vk::DescriptorUpdateTemplateType::ePushDescriptorsKHR,
+        .descriptorSetLayout = *desc_layout,
+        .pipelineBindPoint = IsCompute() ? vk::PipelineBindPoint::eCompute :
+                                          vk::PipelineBindPoint::eGraphics,
+        .pipelineLayout = *pipeline_layout,
+        .set = 0,
+    };
+    auto [result, update] = instance.GetDevice().createDescriptorUpdateTemplateUnique(ci);
+    if (result != vk::Result::eSuccess || !update) return;
+    ub2_template_types.reserve(bindings.size());
+    for (const auto& b : bindings) ub2_template_types.push_back(b.descriptorType);
+    ub2_push_template = std::move(update);
+#else
+    (void)bindings;
+#endif
+}
+
+bool Pipeline::TryBindUb2PushTemplate(const DescriptorWrites& writes, const Shader::PushData& push_data,
+                                     vk::ShaderStageFlags stage_flags) const {
+    if (!ub2_push_template || !scheduler.IsRecordingDeferred() ||
+        writes.size() != ub2_template_types.size()) return false;
+    std::array<Ub2DescriptorPayload::Slot, Ub2DescriptorPayload::MaxBindings> packed;
+    for (u32 i = 0; i < writes.size(); ++i) {
+        const auto& w = writes[i];
+        if (!Ub2DescriptorPayload::Matches(i, static_cast<u32>(ub2_template_types[i]),
+                w.dstBinding, static_cast<u32>(w.descriptorType), w.descriptorCount,
+                w.dstArrayElement, w.pNext != nullptr)) return false;
+        bool ok;
+        switch (w.descriptorType) {
+        case vk::DescriptorType::eUniformBuffer:
+        case vk::DescriptorType::eStorageBuffer:
+            ok = Ub2DescriptorPayload::Copy(packed[i], w.pBufferInfo);
+            break;
+        case vk::DescriptorType::eSampledImage:
+        case vk::DescriptorType::eStorageImage:
+        case vk::DescriptorType::eSampler:
+            ok = Ub2DescriptorPayload::Copy(packed[i], w.pImageInfo);
+            break;
+        default:
+            return false;
+        }
+        if (!ok) return false;
+    }
+    const auto layout = *pipeline_layout;
+    const auto update = *ub2_push_template;
+    scheduler.RecordWithPayload(std::span<const Ub2DescriptorPayload::Slot>{packed.data(), writes.size()},
+        [layout, update, stage_flags, push_data](vk::CommandBuffer cmd,
+                std::span<const Ub2DescriptorPayload::Slot> data) {
+            cmd.pushConstants(layout, stage_flags, 0u, sizeof(push_data), &push_data);
+            VULKAN_HPP_DEFAULT_DISPATCHER.vkCmdPushDescriptorSetWithTemplateKHR(
+                static_cast<VkCommandBuffer>(cmd), static_cast<VkDescriptorUpdateTemplate>(update),
+                static_cast<VkPipelineLayout>(layout), 0, data.data());
+        });
+    if (Gow3Stats::enabled) {
+        Gow3Stats::ub2_template_pushes.fetch_add(1, std::memory_order_relaxed);
+        Gow3Stats::ub2_template_descriptors.fetch_add(writes.size(), std::memory_order_relaxed);
+        Gow3Stats::ub2_template_metadata_avoided.fetch_add(
+            writes.size() * sizeof(vk::WriteDescriptorSet), std::memory_order_relaxed);
+    }
+    return true;
+}
 
 void Pipeline::BindResources(DescriptorWrites& set_writes,
                              const Shader::PushData& push_data) const {
@@ -29,6 +137,7 @@ void Pipeline::BindResources(DescriptorWrites& set_writes,
         IsCompute() ? vk::PipelineBindPoint::eCompute : vk::PipelineBindPoint::eGraphics;
     const auto stage_flags = IsCompute() ? vk::ShaderStageFlagBits::eCompute : AllGraphicsStageBits;
     const vk::PipelineLayout layout = *pipeline_layout;
+    if (TryBindUb2PushTemplate(set_writes, push_data, stage_flags)) return;
     scheduler.Record([layout, stage_flags, push_data](vk::CommandBuffer cmdbuf) {
         cmdbuf.pushConstants(layout, stage_flags, 0u, sizeof(push_data), &push_data);
     });

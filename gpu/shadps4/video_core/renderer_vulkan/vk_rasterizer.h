@@ -303,7 +303,6 @@ private:
     // allocates this small bounded table.
     struct DirectTextureInput {
         std::array<AmdGpu::Image, TextureSet::MaxImages> sharps;
-        std::array<u64, TextureSet::MaxImages> hashes;
     };
     struct DirectTextureSet {
         TextureSet set;

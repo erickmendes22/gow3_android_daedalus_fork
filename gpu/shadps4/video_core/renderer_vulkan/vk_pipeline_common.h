@@ -6,6 +6,8 @@
 #include "shader_recompiler/profile.h"
 #include "shader_recompiler/runtime_info.h"
 #include "video_core/renderer_vulkan/vk_common.h"
+#include "video_core/renderer_vulkan/ub2_descriptor_payload.h"
+#include <vector>
 
 #include <boost/container/small_vector.hpp>
 
@@ -62,6 +64,9 @@ public:
 
 protected:
     [[nodiscard]] std::string GetDebugString() const;
+    void BuildUb2PushTemplate(std::span<const vk::DescriptorSetLayoutBinding> bindings);
+    bool TryBindUb2PushTemplate(const DescriptorWrites& writes, const Shader::PushData& push_data,
+                               vk::ShaderStageFlags stage_flags) const;
 
     const Instance& instance;
     Scheduler& scheduler;
@@ -70,6 +75,8 @@ protected:
     vk::UniquePipeline pipeline;
     vk::UniquePipelineLayout pipeline_layout;
     vk::UniqueDescriptorSetLayout desc_layout;
+    vk::UniqueDescriptorUpdateTemplate ub2_push_template;
+    std::vector<vk::DescriptorType> ub2_template_types;
     std::array<const Shader::Info*, Shader::MaxStageTypes> stages{};
     bool uses_push_descriptors{};
     bool is_compute;

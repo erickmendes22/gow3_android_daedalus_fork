@@ -792,6 +792,35 @@ public:
         return {dst, data.size()};
     }
 
+    /// Decide deferred/direct mode once; copy payload and its consumer into
+    /// the same chunk even if the live recording toggle changes.
+    template <typename T, typename Func>
+    void RecordWithPayload(std::span<const T> data, Func&& func) {
+        if (!recording_threaded || direct_mode) {
+            func(current_cmdbuf, data);
+            return;
+        }
+        if (Gow3Toggle::Disabled(Gow3Toggle::ThreadedRecording)) {
+            SyncRecording();
+            direct_mode = true;
+            func(current_cmdbuf, data);
+            return;
+        }
+        static_assert(std::is_trivially_copyable_v<T>);
+        static_assert(sizeof(std::decay_t<Func>) <= 512);
+        const size_t bytes = data.size_bytes();
+        const size_t required = bytes + alignof(T) + 1024;
+        ASSERT(required <= RecordChunk::Capacity);
+        if (RecordChunk::Capacity - CurrentChunk().Size() < required) RetireChunk();
+        auto* dst = static_cast<T*>(CurrentChunk().Allocate(bytes, alignof(T)));
+        ASSERT(dst);
+        std::memcpy(dst, data.data(), bytes);
+        const auto owned = std::span<const T>{dst, data.size()};
+        const bool pushed = CurrentChunk().Push(
+            [owned, fn = std::forward<Func>(func)](vk::CommandBuffer cmd) { fn(cmd, owned); });
+        ASSERT(pushed);
+    }
+
     /// Hands recorded commands to the recording thread. Called at points where no caller holds
     /// the raw command buffer (end of draws and dispatches); small batches are kept.
     void KickRecording(bool force = false);

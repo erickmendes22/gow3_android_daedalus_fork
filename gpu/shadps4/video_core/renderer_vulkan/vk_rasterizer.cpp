@@ -2515,30 +2515,21 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
         stage.sw_stage != Shader::SwStage::Compute &&
         !FrameCapture::Active() && !scene_debug_frame &&
         !upscaler->Enabled() && !scene_targets->Reduced() &&
-        !Gow3Toggle::Disabled(Gow3Toggle::TextureSetMemo) &&
-        !Gow3Toggle::Disabled(Gow3Toggle::TextureBindingMemo) &&
-        !Gow3Toggle::Disabled(Gow3Toggle::TextureViewMemo) &&
-        !Gow3Toggle::Disabled(Gow3Toggle::ImageDescCache) &&
-        !Gow3Toggle::Disabled(Gow3Toggle::UpdateImageFastPath)) {
+        !Gow3Toggle::Disabled(Gow3Toggle::TextureSetMemo |
+                               Gow3Toggle::TextureBindingMemo |
+                               Gow3Toggle::TextureViewMemo |
+                               Gow3Toggle::ImageDescCache |
+                               Gow3Toggle::UpdateImageFastPath)) {
         static const bool warn_meta = std::getenv("GOW3_WARN_META_TEXTURE") != nullptr;
         if (!warn_meta && std::ranges::all_of(stage.images, [](const auto& res) {
                 return !res.is_written && !res.is_depth && !res.is_atomic &&
                        res.mip_fallback_mode == Shader::MipStorageFallbackMode::None;
             })) {
             direct.emplace();
-            for (u32 i = 0; i < stage.images.size(); ++i) {
-                const auto& res = stage.images[i];
-                auto sharp = res.GetSharp(stage);
-                if (!sharp.Address() || sharp.GetDataFmt() == AmdGpu::DataFormat::FormatInvalid ||
-                    !IsKnownFormat(sharp.GetDataFmt(), sharp.GetNumberFmt()) ||
-                    !memory->IsValidGpuMapping(sharp.Address(), 0)) {
-                    // Null or invalid mappings are never remembered.
-                    direct.reset();
-                    break;
-                }
-                direct->sharps[i] = sharp;
-                direct->hashes[i] = ImageDescHash(sharp, res);
-            }
+            // Exact raw descriptors are validated on the miss path and
+            // compared byte-for-byte on hits; no per-image format/hash work.
+            for (u32 i = 0; i < stage.images.size(); ++i)
+                direct->sharps[i] = stage.images[i].GetSharp(stage);
         }
     }
     const u64 direct_generation = direct ? texture_cache.RegistryGeneration() : 0;
@@ -2588,6 +2579,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
         const auto data_fmt = tsharp.GetDataFmt();
         const auto num_fmt = tsharp.GetNumberFmt();
         if (tsharp.Address() == 0 || data_fmt == AmdGpu::DataFormat::FormatInvalid) {
+            if (direct) set_ok = false;
             image_bindings.emplace_back(VideoCore::ImageId{}, &image_desc_storage.emplace_back());
             image_binding_entries.push_back(nullptr);
             binding_proxy_ok.push_back(false);
@@ -2597,6 +2589,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
 
         if (!memory->IsValidGpuMapping(tsharp.Address(), 0) ||
             !IsKnownFormat(data_fmt, num_fmt)) {
+            if (direct) set_ok = false;
             LOG_WARNING(Render_Vulkan,
                         "Rejecting invalid T# address={:#x}, pitch={}, width={}, "
                         "data_format={}, num_format={}",
@@ -2619,9 +2612,9 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
                                      !image_desc.needs_native && !image_desc.is_written &&
                                      mip_fallback_mode == Shader::MipStorageFallbackMode::None;
 
-        auto& desc_entry = direct ? CachedImageDescEntry(tsharp, image_desc, direct->hashes[image_index]) :
-            (prepared ? CachedImageDescEntry(tsharp, image_desc, prepared->image_hashes[image_index])
-                      : CachedImageDescEntry(tsharp, image_desc));
+        auto& desc_entry =
+            prepared ? CachedImageDescEntry(tsharp, image_desc, prepared->image_hashes[image_index])
+                     : CachedImageDescEntry(tsharp, image_desc);
         // GOW3_SCENE_DEBUG: proxied scene targets this binding reads at the native size, and why.
         const auto debug_native = [&](const VideoCore::Image& image) {
             if (!scene_debug_frame || proxy_candidate || !image.scene_proxy) return;
@@ -2893,9 +2886,11 @@ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedSt
             return false;
         }
     }
-    const u64* hashes = direct ? direct->hashes.data() : prepared->image_hashes;
-    u64 key = XXH3_64bits_withSeed(hashes, count * sizeof(u64),
-                                   reinterpret_cast<u64>(&stage));
+    const u64* hashes = direct ? nullptr : prepared->image_hashes;
+    const auto seed = reinterpret_cast<u64>(&stage);
+    u64 key = direct
+        ? XXH3_64bits_withSeed(direct->sharps.data(), count * sizeof(AmdGpu::Image), seed)
+        : XXH3_64bits_withSeed(hashes, count * sizeof(u64), seed);
     key |= 1; // 0 marks an empty slot
     DirectTextureSet* direct_set = direct ? &direct_texture_sets[key % direct_texture_sets.size()] : nullptr;
     auto& set = direct_set ? direct_set->set : texture_sets[key % texture_sets.size()];
@@ -2904,10 +2899,10 @@ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedSt
     const bool match = set.key == key && set.stage == &stage && set.count == count &&
                        set.generation == generation &&
                        set.scene_generation == scene_targets->Generation() &&
-                       std::equal(set.hashes.begin(), set.hashes.begin() + count, hashes) &&
-                       (!direct_set ||
-                        std::memcmp(direct_set->sharps.data(), direct->sharps.data(),
-                                    count * sizeof(AmdGpu::Image)) == 0);
+                       (direct_set
+                            ? std::memcmp(direct_set->sharps.data(), direct->sharps.data(),
+                                          count * sizeof(AmdGpu::Image)) == 0
+                            : std::equal(set.hashes.begin(), set.hashes.begin() + count, hashes));
     if (!match) {
         ++texture_set_why[set.key != key ? 0 : set.generation != generation ? 1 : 3];
         ++texture_set_misses;
@@ -2915,10 +2910,12 @@ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedSt
         set.stage = &stage;
         set.count = 0;
         set.generation = ~0ull;
-        std::copy_n(hashes, count, set.hashes.begin());
         if (direct_set) {
-            std::copy_n(direct->sharps.begin(), count, direct_set->sharps.begin());
+            std::memcpy(direct_set->sharps.data(), direct->sharps.data(),
+                        count * sizeof(AmdGpu::Image));
             ++direct_texture_misses;
+        } else {
+            std::copy_n(hashes, count, set.hashes.begin());
         }
         return false;
     }

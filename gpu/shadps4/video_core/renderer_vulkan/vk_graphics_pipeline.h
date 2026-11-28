@@ -130,7 +130,7 @@ public:
                          u32 step_rate_1) const;
 
 private:
-    void BuildDescSetLayout();
+    boost::container::small_vector<vk::DescriptorSetLayoutBinding, 32> BuildDescSetLayout();
 
 private:
     GraphicsPipelineKey key;
