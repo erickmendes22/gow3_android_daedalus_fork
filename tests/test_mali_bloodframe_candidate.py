@@ -18,7 +18,9 @@ class MaliBloodframeCandidate(unittest.TestCase):
         self.assertIn('present_scheduler.Wait(tick)', f)
         self.assertIn('lsfg->RecordMaliPresented()', f)
         self.assertNotIn('swapchain.Image()', f)
-        self.assertNotIn('resetFences', f)
+        self.assertIn('resetFences(output.done)', f)
+        self.assertIn('info.AddSignal(output.done)', f)
+        self.assertNotIn('resetFences(frame->present_done)', f)
     def test_depth_extension_and_write_guards(self):
         i = (VK / 'vk_instance.cpp').read_text()
         r = (VK / 'vk_rasterizer.cpp').read_text()

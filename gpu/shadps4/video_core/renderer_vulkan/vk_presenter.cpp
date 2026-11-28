@@ -1761,7 +1761,14 @@ void Presenter::PresentMaliLsfg(Frame* frame) {
             vk::PipelineStageFlagBits::eBottomOfPipe, {}, {}, {}, release);
         SubmitInfo info{};
         if (output.wait) info.AddWait(output.wait);
-        // Host-synchronized RGBA8: do not reset the real frame fence.
+        // Host-synchronized RGBA8: the engine's own output fence is
+        // independent of the real frame's present_done fence. Signal it
+        // only after the generated image is returned to EXTERNAL.
+        if (output.done) {
+            const auto reset = instance.GetDevice().resetFences(output.done);
+            ASSERT_MSG(reset == vk::Result::eSuccess, "Bloodframe output fence reset failed");
+            info.AddSignal(output.done);
+        }
         const u64 tick = present_scheduler.CurrentTick();
         present_scheduler.Flush(info);
         present_scheduler.Wait(tick);

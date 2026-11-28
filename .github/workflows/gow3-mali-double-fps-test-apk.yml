@@ -1,4 +1,4 @@
-name: GoW3 Mali R19 - DMA batching, tile dependencies and Bloodframe
+name: GoW3 Mali R19 - corrected presentation preflight and Bloodframe
 
 on:
   push:
@@ -190,7 +190,9 @@ jobs:
             CMakeFiles/gow3gpu.dir/shadps4/video_core/renderer_vulkan/vk_runtime.cpp.o \
             CMakeFiles/gow3gpu.dir/shadps4/video_core/texture_cache/texture_cache.cpp.o \
             CMakeFiles/gow3gpu.dir/shadps4/video_core/texture_cache/image.cpp.o \
-            CMakeFiles/gow3gpu.dir/shadps4/video_core/renderer_vulkan/vk_semaphore.cpp.o
+            CMakeFiles/gow3gpu.dir/shadps4/video_core/renderer_vulkan/vk_semaphore.cpp.o \
+            CMakeFiles/gow3gpu.dir/shadps4/video_core/renderer_vulkan/vk_presenter.cpp.o \
+            CMakeFiles/gow3gpu.dir/shadps4/video_core/renderer_vulkan/gow3_lsfg.cpp.o
       - name: Build Vulkan C++ runtime and CPU runtime (NOT reuse old binaries)
         shell: bash -el {0}
         run: |
