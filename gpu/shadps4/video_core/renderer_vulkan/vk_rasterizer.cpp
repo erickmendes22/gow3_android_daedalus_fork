@@ -1388,7 +1388,7 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
     }
     const auto state = BeginRendering(pipeline);
 
-    ResolveVertexBuffers(pipeline);
+    ResolveVertexBuffers(pipeline, nullptr);
     if (is_indexed) ResolveIndexBuffer(0);
 
     auto [buffer, base] =
@@ -1401,8 +1401,11 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
         std::tie(count_buffer, count_offset) = buffer_cache.ObtainBuffer(count_address, 4, false);
         needs_barrier |= runtime.IsBufferAccessed(count_buffer, count_offset, 4);
     }
+    const auto* old_args = buffer;
+    const auto* old_count = count_buffer;
     buffer = buffer_cache.CurrentDenseBuffer(buffer, base);
     count_buffer = buffer_cache.CurrentDenseBuffer(count_buffer, count_offset);
+    needs_barrier |= old_args != buffer || old_count != count_buffer;
     RefreshDenseBindings(true, is_indexed);
     EmitVertexBuffers();
     if (is_indexed) EmitIndexBuffer();
@@ -1581,7 +1584,9 @@ void Rasterizer::DispatchIndirectRecord(const ComputePipeline* pipeline, VAddr a
 
     auto [buffer, base] = buffer_cache.ObtainBuffer(address + offset, size, false);
     needs_barrier |= runtime.IsBufferAccessed(buffer, base, size);
+    const auto* old_args = buffer;
     buffer = buffer_cache.CurrentDenseBuffer(buffer, base);
+    needs_barrier |= old_args != buffer;
     RefreshDenseBindings(false, false);
 
     if (needs_barrier) {
@@ -2089,19 +2094,20 @@ void Rasterizer::ResolveIndexBuffer(u32 index_offset) {
 
 void Rasterizer::RefreshDenseBindings(bool vertices, bool indexed) {
     if (!buffer_cache.UsesDenseArenas()) return;
-    for (auto& info : buffer_infos) buffer_cache.RefreshDenseHandle(info.buffer, info.offset);
+    for (auto& info : buffer_infos)
+        needs_barrier |= buffer_cache.RefreshDenseHandle(info.buffer, info.offset);
     for (auto& bound : bound_buffers) {
+        const auto* old = bound.buffer;
         bound.buffer = buffer_cache.CurrentDenseBuffer(bound.buffer, bound.offset);
-        needs_barrier |= runtime.IsBufferAccessed(bound.buffer, bound.offset, bound.size, bound.is_written);
+        if (old != bound.buffer) needs_barrier = true;
     }
     if (vertices) {
         for (u32 i = 0; i < vertex_binds.num_buffers; ++i)
-            buffer_cache.RefreshDenseHandle(vertex_binds.host_buffers[i], vertex_binds.host_offsets[i]);
-        if (indexed) buffer_cache.RefreshDenseHandle(index_bind.handle, index_bind.offset);
+            needs_barrier |= buffer_cache.RefreshDenseHandle(vertex_binds.host_buffers[i], vertex_binds.host_offsets[i]);
+        if (indexed)
+            needs_barrier |= buffer_cache.RefreshDenseHandle(index_bind.handle, index_bind.offset);
     }
-    // Migrating an arena records writes to the replacement. Flush them
-    // before any graphics/compute reads, including vertex/index accesses.
-    needs_barrier = true;
+    // Only a real redirect forces a barrier; retain existing render-pass batching.
 }
 
 void Rasterizer::ResetBindings(bool is_compute) {

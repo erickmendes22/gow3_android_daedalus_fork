@@ -122,7 +122,7 @@ public:
     bool UsesDenseArenas() const noexcept { return dense_arenas; }
     // Resolve a binding captured before a same-command dense arena merge.
     const Buffer* CurrentDenseBuffer(const Buffer* buffer, u64& offset) const;
-    void RefreshDenseHandle(vk::Buffer& handle, u64& offset) const;
+    bool RefreshDenseHandle(vk::Buffer& handle, u64& offset) const;
 
 private:
     struct ArenaBinds {

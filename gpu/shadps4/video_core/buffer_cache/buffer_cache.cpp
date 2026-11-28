@@ -512,13 +512,14 @@ const Buffer* BufferCache::CurrentDenseBuffer(const Buffer* buffer, u64& offset)
     }
     return buffer;
 }
-void BufferCache::RefreshDenseHandle(vk::Buffer& handle, u64& offset) const {
-    if (!dense_arenas || !handle) return;
+bool BufferCache::RefreshDenseHandle(vk::Buffer& handle, u64& offset) const {
+    if (!dense_arenas || !handle) return false;
     for (const auto& retired : retired_dense) {
         if (retired.buffer->Handle() != handle) continue;
         handle = CurrentDenseBuffer(retired.buffer, offset)->Handle();
-        return;
+        return true;
     }
+    return false;
 }
 
 const Buffer* BufferCache::GetDenseArena(u64 first_block, u64 last_block) {
