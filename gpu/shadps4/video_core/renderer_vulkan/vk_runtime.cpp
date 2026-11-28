@@ -679,7 +679,7 @@ Runtime::Runtime(const Instance& instance_, Scheduler& scheduler_)
     const char* split = std::getenv("GOW3_MALI_IMAGE_BARRIER_SPLIT");
     split_image_buffer_barriers =
         std::getenv("GOW3_ANDROID_PORT") != nullptr &&
-        instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5 &&
+        instance.GetVendorID() == 0x13B5 &&
         (!split || split[0] != '0');
     // Opt-in only until PanVK G720 A/B proves a frame-time improvement.
     // Unlike a global memory barrier, these barriers target only the
@@ -822,7 +822,7 @@ bool Runtime::Transit(VideoCore::Image* image, vk::ImageLayout dst_layout,
     // not be emitted together. Only take the slow path when this physical
     // image already has a pending transition; ordinary disjoint barriers
     // remain coalesced and read-after-read still elides.
-    const bool mali = instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5;
+    const bool mali = instance.GetVendorID() == 0x13B5;
     const auto handle = image->GetImage();
     if (mali && std::ranges::any_of(image_barriers, [handle](const auto& pending) {
             return pending.image == handle;
@@ -1272,7 +1272,7 @@ void Runtime::CopyImageWithBuffer(VideoCore::Image* src, VideoCore::Image* dst,
     // image data or cause read/write overlap in the staging arena.
     const vk::Format physical_source_format = src->backing->image.image_ci.format;
     const auto copy_size = BufferImageCopySize(buffer_copy, physical_source_format);
-    if (instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5 &&
+    if (instance.GetVendorID() == 0x13B5 &&
         physical_source_format != src->info.pixel_format) {
         static u32 mali_depth_fallback_copies = 0;
         if (mali_depth_fallback_copies++ < 8) {
@@ -1720,6 +1720,19 @@ void Runtime::AccessBuffer(const VideoCore::Buffer* handle, u64 offset, u64 size
     memory_barrier.srcAccessMask |= src_access & WRITE_MASK;
 }
 
+void Runtime::PrepareUntrackedShaderAccess() {
+    // Dynamic ReadConst only reads physical arena/page-table memory. Its
+    // separate fault bitmap is synchronized by the preceding DMA completion
+    // or the fault processor's explicit barriers. A pre-DMA global barrier
+    // is needed for prior writes and real tracked hazards, not for ordinary
+    // reads alone. Keep the conservative post-DMA dependency unchanged.
+    const char* flag = std::getenv("GOW3_MALI_DMA_READ_PRECISE");
+    const bool precise = instance.GetVendorID() == 0x13B5 && flag && flag[0] == '1';
+    const bool force = !precise || bool(memory_barrier.srcAccessMask) ||
+                       buffer_hazard_pending;
+    FlushBarriers(force);
+}
+
 void Runtime::CompleteUntrackedShaderAccess(bool is_compute) {
     // BDA may touch any resident VkBuffer, and atomic fault writes are not
     // tracked by descriptor ranges. No local-buffer barrier can prove their
@@ -1737,7 +1750,7 @@ void Runtime::FlushBarriers(bool force_buffer_barrier) {
     // writes inside one scope. A forced split must publish STORE before
     // the next LOAD even when no ordinary buffer write is tracked.
     if (force_buffer_barrier && scheduler.IsRendering() &&
-        instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5) {
+        instance.GetVendorID() == 0x13B5) {
         const auto& state = scheduler.GetRenderState();
         for (u32 i=0; i<state.num_color_attachments; ++i) {
             if (state.color_attachments[i].image_view) {

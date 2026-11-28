@@ -330,7 +330,9 @@ void Scheduler::SignalAfterHostCopies(std::function<void()> signal) {
     }
     Gow3Copy::FlushBatch();
     deferred_signals_issued.fetch_add(1, std::memory_order_relaxed);
-    Record([signal = std::move(signal), done = deferred_signals_done](vk::CommandBuffer) mutable {
+    // This callback queues host-only EOP completion after all earlier copies.
+    // It records no Vulkan state, so it cannot invalidate graphics bindings.
+    RecordBatchState([signal = std::move(signal), done = deferred_signals_done](vk::CommandBuffer) mutable {
         Gow3Copy::AfterCopies([signal = std::move(signal), done = std::move(done)] {
             signal();
             done->fetch_add(1, std::memory_order_release);
@@ -618,8 +620,8 @@ void Scheduler::BindVertexBuffersCached(vk::CommandBuffer cmdbuf, bool dynamic_i
     };
     if (buffer_bind_cache_enabled && cmdbuf == last_vertex_buffer_cmd &&
         dynamic_input == last_vertex_buffer_dynamic && same(buffers, last_vertex_buffers) &&
-        same(offsets, last_vertex_offsets) && same(sizes, last_vertex_sizes) &&
-        same(strides, last_vertex_strides)) {
+        same(offsets, last_vertex_offsets) &&
+        (dynamic_input || (same(sizes, last_vertex_sizes) && same(strides, last_vertex_strides)))) {
         MaliPerfStats::CountVertexBufferBind(true);
         return;
     }

@@ -1256,9 +1256,11 @@ Id EmitContext::DefineGetBdaPointer() {
     const auto page_mask{OpShiftLeftLogical(U32[1], u32_one_value, page_mod32)};
     const auto fault_ptr{
         OpAccessChain(fault_pointer_type, fault_buffer_id, u32_zero_value, page_div32)};
-    const auto fault_value{OpLoad(U32[1], fault_ptr)};
-    const auto fault_value_masked{OpBitwiseOr(U32[1], fault_value, page_mask)};
-    OpStore(fault_ptr, fault_value_masked);
+    // Several invocations can fault on different pages of the same word.
+    // A load/OR/store loses bits even within a single draw; barriers between
+    // draws cannot fix that race. Device-scope atomic OR preserves all bits.
+    OpAtomicOr(U32[1], fault_ptr, ConstU32(static_cast<u32>(spv::Scope::Device)),
+               u32_zero_value, page_mask);
 
     // Return null pointer
     const auto fallback_result{u64_zero_value};

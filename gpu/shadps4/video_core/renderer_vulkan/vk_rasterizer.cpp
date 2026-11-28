@@ -1033,7 +1033,7 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset, const PreparedDraw* pre
                          prepared->reg_checksum == liverpool->gfx_reg_checksum);
     }
     if (!pipeline) {
-        if (MaliVisualTrace::Enabled(instance.GetPhysicalDevice().getProperties().vendorID)) {
+        if (MaliVisualTrace::Enabled(instance.GetVendorID())) {
             const auto n = MaliVisualTrace::Add(MaliVisualTrace::Counts::draws_skipped);
             if (MaliVisualTrace::Sample(n))
                 std::printf("GOW3_MALI_VISUAL event=draw_skipped seq=%llu type=direct depth=%d reason=pipeline_unavailable\n",
@@ -1230,7 +1230,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     if (mali_dma_access_pending) {
         // Vertex/index/indirect inputs may upload after BindResources().
         // Physical-address shaders can access those arenas too.
-        runtime.FlushBarriers(true);
+        runtime.PrepareUntrackedShaderAccess();
     } else if (needs_barrier) {
         runtime.FlushBarriers();
     }
@@ -1442,7 +1442,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         }
     }
     DebugState.IncDrawCall();
-    if (MaliVisualTrace::Enabled(instance.GetPhysicalDevice().getProperties().vendorID)) {
+    if (MaliVisualTrace::Enabled(instance.GetVendorID())) {
         const auto n = MaliVisualTrace::Add(MaliVisualTrace::Counts::draws_recorded);
         const bool depth_active = db_desc.first && bool(regs.depth_control.depth_enable);
         if (depth_active) MaliVisualTrace::Add(MaliVisualTrace::Counts::depth_draws);
@@ -1511,7 +1511,7 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
     };
     const GraphicsPipeline* pipeline = pipeline_cache.GetGraphicsPipeline(params);
     if (!pipeline) {
-        if (MaliVisualTrace::Enabled(instance.GetPhysicalDevice().getProperties().vendorID)) {
+        if (MaliVisualTrace::Enabled(instance.GetVendorID())) {
             const auto n = MaliVisualTrace::Add(MaliVisualTrace::Counts::draws_skipped);
             if (MaliVisualTrace::Sample(n))
                 std::printf("GOW3_MALI_VISUAL event=draw_skipped seq=%llu type=indirect depth=%d reason=pipeline_unavailable\n",
@@ -1582,7 +1582,7 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
     if (mali_dma_access_pending) {
         // Vertex/index/indirect inputs may upload after BindResources().
         // Physical-address shaders can access those arenas too.
-        runtime.FlushBarriers(true);
+        runtime.PrepareUntrackedShaderAccess();
     } else if (needs_barrier) {
         runtime.FlushBarriers();
     }
@@ -1723,7 +1723,7 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline, const DrawPredi
     if (mali_dma_access_pending) {
         // Vertex/index/indirect inputs may upload after BindResources().
         // Physical-address shaders can access those arenas too.
-        runtime.FlushBarriers(true);
+        runtime.PrepareUntrackedShaderAccess();
     } else if (needs_barrier) {
         runtime.FlushBarriers();
     }
@@ -1788,7 +1788,7 @@ void Rasterizer::DispatchIndirectRecord(const ComputePipeline* pipeline, VAddr a
     if (mali_dma_access_pending) {
         // Vertex/index/indirect inputs may upload after BindResources().
         // Physical-address shaders can access those arenas too.
-        runtime.FlushBarriers(true);
+        runtime.PrepareUntrackedShaderAccess();
     } else if (needs_barrier) {
         runtime.FlushBarriers();
     }
@@ -2089,12 +2089,12 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
         // Physical-address accesses are not represented by individual
         // descriptor ranges. Publish arena and BDA page-table writes
         // with the global dependency before the DMA shader executes.
-        if (instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5) {
+        if (instance.GetVendorID() == 0x13B5) {
             // Restore the pre-R13 visibility boundary for BDA arena writes.
             // Later binding operations can themselves use these arenas.
             // Keep the final pre-draw dependency for late vertex/index uploads.
             mali_dma_access_pending = true;
-            runtime.FlushBarriers(true);
+            runtime.PrepareUntrackedShaderAccess();
         }
         fault_process_pending = true;
     }
@@ -2786,7 +2786,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
         const auto data_fmt = tsharp.GetDataFmt();
         const auto num_fmt = tsharp.GetNumberFmt();
         if (tsharp.Address() == 0 || data_fmt == AmdGpu::DataFormat::FormatInvalid) {
-            if (MaliVisualTrace::Enabled(instance.GetPhysicalDevice().getProperties().vendorID)) {
+            if (MaliVisualTrace::Enabled(instance.GetVendorID())) {
                 const auto n = MaliVisualTrace::Add(MaliVisualTrace::Counts::empty_sharps);
                 if (MaliVisualTrace::Sample(n))
                     std::printf("GOW3_MALI_VISUAL event=empty_sharp seq=%llu shader=%016llx slot=%u guest=%#llx format=%u\n",
@@ -2802,7 +2802,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
 
         if (!memory->IsValidGpuMapping(tsharp.Address(), 0) ||
             !IsKnownFormat(data_fmt, num_fmt)) {
-            if (MaliVisualTrace::Enabled(instance.GetPhysicalDevice().getProperties().vendorID)) {
+            if (MaliVisualTrace::Enabled(instance.GetVendorID())) {
                 const auto n = MaliVisualTrace::Add(MaliVisualTrace::Counts::invalid_sharps);
                 if (MaliVisualTrace::Sample(n))
                     std::printf("GOW3_MALI_VISUAL event=invalid_sharp seq=%llu shader=%016llx slot=%u guest=%#llx datafmt=%u numfmt=%u\n",
@@ -2993,7 +2993,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
             if (!image_view.image_view) {
                 // An invalid PanVK view must become a legal null descriptor,
                 // never a dereference of an empty UniqueImageView.
-                if (MaliVisualTrace::Enabled(instance.GetPhysicalDevice().getProperties().vendorID)) {
+                if (MaliVisualTrace::Enabled(instance.GetVendorID())) {
                     const auto n = MaliVisualTrace::Add(MaliVisualTrace::Counts::null_view_binds);
                     if (MaliVisualTrace::Sample(n))
                         std::printf("GOW3_MALI_VISUAL event=null_view_binding seq=%llu shader=%016llx uid=%llu guest=%#llx format=%s storage=%d\n",
@@ -3007,7 +3007,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
                 continue;
             }
             vk::ImageView view = *image_view.image_view;
-            if (MaliVisualTrace::Enabled(instance.GetPhysicalDevice().getProperties().vendorID)) {
+            if (MaliVisualTrace::Enabled(instance.GetVendorID())) {
                 const auto n = MaliVisualTrace::Add(MaliVisualTrace::Counts::textures_bound);
                 if (MaliVisualTrace::Sample(n))
                     std::printf("GOW3_MALI_VISUAL event=texture_bound seq=%llu shader=%016llx uid=%llu guest=%#llx format=%s storage=%d\n",
@@ -3429,7 +3429,7 @@ RenderState Rasterizer::BeginRenderingFull(const GraphicsPipeline* pipeline) {
     state.height = static_cast<u16>(std::min<u32>(
         max_framebuffer_height, std::numeric_limits<u16>::max()));
 #ifdef __ANDROID__
-    if (instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5) {
+    if (instance.GetVendorID() == 0x13B5) {
         static std::atomic<bool> logged_framebuffer_limit{false};
         if (!logged_framebuffer_limit.exchange(true, std::memory_order_relaxed)) {
             std::printf("GOW3_MALI_RENDER_EXTENT max_framebuffer=%ux%u "
