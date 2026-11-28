@@ -1,4 +1,4 @@
-name: GoW3 Mali R18 - reduce host-copy and constant-binding overhead
+name: GoW3 Mali R19 - DMA batching, tile dependencies and Bloodframe
 
 on:
   push:
@@ -23,8 +23,7 @@ concurrency:
 
 jobs:
   build:
-    # Hold APK compilation until all high-priority fixes are consolidated.
-    if: ${{ false }}
+    # Build only after the consolidated source-regression gate below.
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
@@ -146,6 +145,9 @@ jobs:
           grep -q 'uniform_buffer_masks' gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h
           python3 -m unittest discover -s tests -p 'test_mali_bcn_to_etc2.py' -v || regression_failures=$((regression_failures + 1))
           python3 -m unittest discover -s tests -p 'test_android_*.py' || regression_failures=$((regression_failures + 1))
+          python3 -m unittest discover -s tests -p 'test_mali_bloodframe_candidate.py' -v || regression_failures=$((regression_failures + 1))
+          python3 -m unittest discover -s tests -p 'test_mali_dma_precise.py' -v || regression_failures=$((regression_failures + 1))
+          if [ "$regression_failures" -ne 0 ]; then echo "::error::$regression_failures regression suites failed"; exit 1; fi
           python3 -m compileall -q tools/android/bionic scripts
           "$ANDROID_HOME/build-tools/$GOW3_BUILD_TOOLS/aapt2" compile --dir android-launcher/app/src/main/res -o "$RUNNER_TEMP/resources.zip"
       - name: Verify launcher compilation
@@ -218,8 +220,7 @@ jobs:
           test -s out/android-release/assets/drivers/Mesa.26.3.0-panvk.8.zip
           test -s out/android-release/assets/drivers/mali-panvk-27.0.0-devel-r10.zip
           test -s out/android-release/assets/drivers/mali-performance-drivers.json
-          python3 -m unittest discover -s tests -p 'test_mali_performance_bundle.py' -v || regression_failures=$((regression_failures + 1))
-          if [ "$regression_failures" -ne 0 ]; then echo "::error::$regression_failures regression suites failed"; exit 1; fi
+          python3 -m unittest discover -s tests -p 'test_mali_performance_bundle.py' -v
           python3 - <<'PY'
           import hashlib, json, zipfile
           from pathlib import Path
@@ -234,7 +235,7 @@ jobs:
           (cd out/release && sha256sum -c God-of-War-III-Mali-Diagnostic-v2.1.8-arm64.apk.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: GoW3-Mali-R18
+          name: GoW3-Mali-R19
           path: |
             out/release/God-of-War-III-Mali-Diagnostic-v2.1.8-arm64.apk
             out/release/God-of-War-III-Mali-Diagnostic-v2.1.8-arm64.apk.sha256

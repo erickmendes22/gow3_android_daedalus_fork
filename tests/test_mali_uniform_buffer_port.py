@@ -100,7 +100,7 @@ class MaliUniformBufferPort(unittest.TestCase):
         self.assertIn("UniformBufferSizeLog2(sharp.GetSize())", spec)
         self.assertIn("ubo_size_log2 == other.ubo_size_log2", spec)
         self.assertIn("Shader::UniformBufferLevel()", serial)
-        self.assertIn("ShaderBinaryVersion = 8u", serial)
+        self.assertIn("ShaderBinaryVersion = 9u", serial)
         self.assertIn("ShaderMetaVersion = 9u", serial)
         self.assertIn("PipelineKeyVersion = 7u", serial)
 

@@ -22,5 +22,7 @@ class FaultDrain(unittest.TestCase):
  def test_dma_publishes_memory(self):
     self.assertIn("buffer_cache.SynchronizeDmaBuffers();",V)
     d=V.split("if (uses_dma) {",1)[1].split("return true;",1)[0]
-    self.assertIn("runtime.FlushBarriers(true);",d)
+    self.assertIn("runtime.PrepareUntrackedShaderAccess();",d)
+    self.assertIn("runtime.CompleteUntrackedShaderAccess(is_compute);",V)
+    self.assertIn("if (runtime.CanBatchDmaReads()) runtime.FlushBarriers(true);",V)
 if __name__=="__main__": unittest.main()

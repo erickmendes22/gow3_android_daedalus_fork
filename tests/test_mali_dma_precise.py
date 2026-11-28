@@ -26,6 +26,8 @@ class DmaPrecise(unittest.TestCase):
         self.assertIn("dma_pending_stages |= stages", runtime)
         self.assertIn("!dma_pending_stages && decision.emit_memory", runtime)
         self.assertIn("dma_pending_stages = {};", runtime)
+        self.assertIn("mali_dma_deferred && scheduler.IsRendering()", runtime)
+        self.assertIn("force_buffer_barrier = true;", runtime)
         self.assertIn("IsBufferAccessed(buffer, offset, copy_size, true)", runtime)
         self.assertIn("if (runtime.CanBatchDmaReads()) runtime.FlushBarriers(true);", raster)
         self.assertIn("stage->uses_dma && !runtime.CanBatchDmaReads()", raster)

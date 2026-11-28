@@ -1763,6 +1763,13 @@ void Runtime::CompleteUntrackedShaderAccess(bool is_compute) {
 
 void Runtime::FlushBarriers(bool force_buffer_barrier) {
     BeforeImageAccess();
+    // Deferred DMA can leave a tile pass open. If a real dependency will
+    // end that scope, publish its attachment stores before the next LOAD.
+    // Do not force a boundary for consecutive read-only DMA draws.
+    if (mali_dma_deferred && scheduler.IsRendering() &&
+        (buffer_hazard_pending || !image_barriers.empty())) {
+        force_buffer_barrier = true;
+    }
     // R11 can split a render scope at a DMA or bounded-submit boundary.
     // The same-layout attachment fast path assumes ordered attachment
     // writes inside one scope. A forced split must publish STORE before

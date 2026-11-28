@@ -51,7 +51,7 @@ class BarrierSplitTests(unittest.TestCase):
         self.assertIn("FlushBarriers(bool force_buffer_barrier = false)", H)
 
     def test_mali_only_and_rollback(self):
-        self.assertIn("vendorID == 0x13B5", R)
+        self.assertIn("instance.GetVendorID() == 0x13B5", R)
         self.assertIn("GOW3_MALI_IMAGE_BARRIER_SPLIT", R)
         self.assertIn("GOW3_MALI_IMAGE_BARRIER_SPLIT=${GOW3_MALI_IMAGE_BARRIER_SPLIT:-1}", RUN)
 
