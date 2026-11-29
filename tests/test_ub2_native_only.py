@@ -26,7 +26,12 @@ class NativeOnly(unittest.TestCase):
         home=(root/'com/gow3/android/feature/home/HomeScreen.kt').read_text()
         game=(root/'ro/cobrabm/fexdroid/GameActivity.java').read_text()
         self.assertNotIn('chooseCpu',home)
-        self.assertNotIn('cpu_aot',home)
+        # The static home_cpu_aot resource label is valid; forbid the old preference.
+        self.assertNotIn('"cpu_aot"',home)
+        self.assertNotIn('"cpu_aot"',game)
+        self.assertIn('R.string.home_cpu_aot',home)
+        self.assertNotIn('home_cpu_standard',home)
+        self.assertNotIn('home_cpu_summary',home)
         self.assertNotIn('showCpuMode',game)
         self.assertNotIn('Choose FEX',game)
         self.assertIn('GOW3_UB2_NATIVE_ONLY', (ROOT/'src/probe.c').read_text())
