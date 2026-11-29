@@ -50,7 +50,18 @@ def derive(game, config, state_path, env, regional_out=None, patches_dir=None, p
         if canonical != previous:
             graphics_options.write_keys(config, {'render_resolution': canonical})
     if compile_only:
+        # Preview the same rollback that gameplay would select, without
+        # consuming the restart attempt or modifying the player's settings.
         graphics, reverted = graphics_options.startup_options(old_ini), False
+        if old_ini.get('restart_unconfirmed') == '1':
+            import json
+            try:
+                state = json.loads(Path(state_path).read_text(encoding='utf-8'))
+                if state.get('attempt') and state.get('last_good'):
+                    graphics = graphics_options.startup_options(state['last_good'])
+                    reverted = True
+            except (OSError, ValueError, AttributeError, TypeError):
+                pass
     else:
         graphics, reverted = graphics_options.prepare(config, state_path)
     android_port = env.get('GOW3_ANDROID_PORT') == '1'

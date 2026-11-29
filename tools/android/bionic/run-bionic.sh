@@ -244,9 +244,15 @@ esac
 cd "$base"
 compiler="$runtime/aot/bin/libbbrecomp.so"
 [ -x "$compiler" ] || { echo 'AOT: Android compiler unavailable' >&2; exit 5; }
+cache_only=
+if [ "$mode" != aot-compile ]; then cache_only=--require-cache; fi
 aot=$(exec "$python" "$base/scripts/aot_local.py" --android --game "$game" \
     --boot "$out/boot-linked.bin" --patches "$out/patches.bin" \
-    --out "$files/gow3-aot" --compiler "$compiler" --bundle "$runtime/aot/bundle") || exit 5
+    --out "$files/gow3-aot" --compiler "$compiler" --bundle "$runtime/aot/bundle" $cache_only) || {
+    result=$?
+    if [ "$result" = 7 ]; then exit 7; fi
+    exit 5
+}
 echo 'AOT: local ARM64 code ready (TSO off)'
 if [ "$mode" = aot-compile ]; then exit 0; fi
 export BB_AOT="$aot/libgow3aot.so" BB_AOT_MISS_LOG="$base/logs/aot-misses.log"
