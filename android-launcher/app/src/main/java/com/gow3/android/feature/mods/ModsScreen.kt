@@ -16,6 +16,7 @@ import com.gow3.android.R
 import com.gow3.android.data.Gow3Ini
 import com.gow3.android.ui.components.LauncherColors
 import com.gow3.android.ui.components.ScreenColumn
+import com.gow3.android.ui.components.Ub2PerformanceOptions
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -41,34 +42,48 @@ internal fun ModsScreen() {
     val config = remember(context) { File(context.filesDir, "gow3port/gow3.ini") }
     var ini by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var saving by remember { mutableStateOf(false) }
+    var loaded by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(config) { ini = withContext(Dispatchers.IO) { Gow3Ini.read(config) } }
+    LaunchedEffect(config) {
+        ini = withContext(Dispatchers.IO) {
+            Gow3Ini.read(File(config.parentFile, "gow3.default.ini")) + Gow3Ini.read(config)
+        }
+        loaded = true
+    }
+    fun saveOption(key: String, value: String) {
+        if (!loaded || saving) return
+        saving = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    check(Gow3Ini.write(config, mapOf(key to value)))
+                    Gow3Ini.read(File(config.parentFile, "gow3.default.ini")) + Gow3Ini.read(config)
+                }
+            }
+            result.onSuccess { ini = it }
+            failed = result.isFailure
+            saving = false
+        }
+    }
     ScreenColumn {
         Text(stringResource(R.string.nav_mods), color = LauncherColors.textPrimary,
             fontFamily = FontFamily.Serif, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Text(stringResource(R.string.patch_next_launch), color = LauncherColors.textMuted, fontSize = 13.sp)
         Text(stringResource(R.string.patch_effect_note), color = LauncherColors.textMuted, fontSize = 12.sp)
         if (failed) Text(stringResource(R.string.patch_save_failed), color = LauncherColors.gold)
+        if (context.packageName == "com.gow3.android.bionic.ub2") {
+            Text(stringResource(R.string.ub2_performance_title), color = LauncherColors.gold,
+                fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Ub2PerformanceOptions(ini, enabled = loaded && !saving, onToggle = ::saveOption)
+            Spacer(Modifier.height(10.dp))
+        }
         for (option in options) {
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(option.label), Modifier.weight(1f), color = LauncherColors.textPrimary)
-                Switch(checked = (ini[option.key] ?: option.default) == "1", enabled = !saving,
-                    onCheckedChange = { enabled ->
-                        saving = true
-                        scope.launch {
-                            val result = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    check(Gow3Ini.write(config, mapOf(option.key to if (enabled) "1" else "0")))
-                                    Gow3Ini.read(config)
-                                }
-                            }
-                            result.onSuccess { ini = it }
-                            failed = result.isFailure
-                            saving = false
-                        }
-                    })
+                Switch(checked = (ini[option.key] ?: option.default) == "1", enabled = loaded && !saving,
+                    onCheckedChange = { checked -> saveOption(option.key, if (checked) "1" else "0") })
             }
         }
         Text(stringResource(R.string.param_desc_expand_video_arena), color = LauncherColors.textMuted, fontSize = 12.sp)

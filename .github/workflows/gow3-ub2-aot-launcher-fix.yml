@@ -1,4 +1,4 @@
-name: GoW III UB2 combined CPU and GPU optimization APK
+name: GoW III UB2 active performance menu APK
 
 on:
   push:
@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: gow3-ub2-cpu-balanced
@@ -22,6 +23,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          fetch-depth: 2
+      - name: Select exact UI-only runtime reuse
+        id: ui_only
+        shell: bash
+        run: |
+          parent=$(git rev-parse HEAD^)
+          mapfile -t changed < <(git diff --name-only HEAD^ HEAD)
+          echo "reuse=$(python3 tools/android/bionic/reuse_ub2_ui_runtime.py eligible "$parent" "${changed[@]}")" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -56,7 +65,18 @@ jobs:
           /tmp/ub2-static-test
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_ub2_descriptor_payload.cpp -o /tmp/ub2-descriptor-test
           /tmp/ub2-descriptor-test
+      - name: Verify active launcher performance controls
+        run: python3 -m unittest discover -s tests -p test_ub2_performance_ui.py
+      - name: Stage exact successful 2010824 native runtime
+        if: steps.ui_only.outputs.reuse == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 46267640708 --repo "$GITHUB_REPOSITORY" --name gow3-ub2-combined-unsigned --dir out/ub2-ui-base
+          (cd out/ub2-ui-base && sha256sum -c SHA256SUMS)
+          python3 tools/android/bionic/reuse_ub2_ui_runtime.py stage out/ub2-ui-base/GoW3-UB2-Combined-unsigned.apk
       - name: Recover SHA-pinned release inputs
+        if: steps.ui_only.outputs.reuse != 'true'
         run: |
           set -euo pipefail
           mkdir -p out/baseline
@@ -69,11 +89,13 @@ jobs:
           echo 'bffc0edf6e70738423963ede8a76a2a0274320f6e18671302a0a589a6dcc879f  out/baseline/gow3.apk' | sha256sum -c -
           echo '7a06c68cc005c3855f176458dce88d216ab63dd47f5f0be147e7452578fe15e6  out/baseline/tlou.apk' | sha256sum -c -
       - uses: mamba-org/setup-micromamba@v2
+        if: steps.ui_only.outputs.reuse != 'true'
         with:
           environment-file: ci/environment.yml
           cache-environment: true
           init-shell: bash
       - name: Compile renderer and probe with NDK 29
+        if: steps.ui_only.outputs.reuse != 'true'
         shell: bash -el {0}
         run: |
           set -eo pipefail
@@ -95,19 +117,22 @@ jobs:
           bash android-launcher/gradlew -p android-launcher :app:assembleRelease -Pgow3Bionic=true -Pgow3BionicUboTest=true --no-daemon --max-workers=2
           mkdir -p out/ub2-delivery
           bt="$ANDROID_HOME/build-tools/36.0.0"
-          apk=out/ub2-delivery/GoW3-UB2-Combined-unsigned.apk
+          apk=out/ub2-delivery/GoW3-UB2-Performance-Menu-unsigned.apk
           "$bt/zipalign" -P 16 -f 4 android-launcher/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk "$apk"
           "$bt/zipalign" -P 16 -c -v 4 "$apk"
           python3 tools/android/bionic/validate_apk.py "$apk" --aapt "$bt/aapt" --ubo-test
           "$bt/aapt" dump badging "$apk" > out/ub2-delivery/badging.txt
-          grep "name='com.gow3.android.bionic.ub2' versionCode='2010824'" out/ub2-delivery/badging.txt
+          grep "name='com.gow3.android.bionic.ub2' versionCode='2010825'" out/ub2-delivery/badging.txt
           unzip -l "$apk" | grep 'lib/arm64-v8a/libbbrecomp.so'
+          if [ '${{ steps.ui_only.outputs.reuse }}' = true ]; then
+            python3 tools/android/bionic/reuse_ub2_ui_runtime.py verify out/ub2-ui-base/GoW3-UB2-Combined-unsigned.apk "$apk"
+          fi
           cp "$bt/lib/apksigner.jar" out/ub2-delivery/apksigner.jar
           git rev-parse HEAD > out/ub2-delivery/source-commit.txt
           (cd out/ub2-delivery && sha256sum *.apk apksigner.jar > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: gow3-ub2-combined-unsigned
+          name: gow3-ub2-performance-menu-unsigned
           path: out/ub2-delivery/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4

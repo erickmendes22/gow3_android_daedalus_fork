@@ -163,4 +163,12 @@
     <string name="folder_choose_update">选择升级补丁目录</string>
     <string name="folder_choose_game">选择游戏目录</string>
     <string name="no_folder_picker_fmt">没有目录选择器：%1$s</string>
+    <string name="ub2_performance_title">性能选项（可选）</string>
+    <string name="ub2_performance_note">下次启动游戏时生效。三个选项默认关闭。</string>
+    <string name="param_ub2_msaa">MSAA 1x（实验性）</string>
+    <string name="param_desc_ub2_msaa">在已安装的游戏中查找单采样场景补丁，可能增加锯齿。需要重启。</string>
+    <string name="param_ub2_effect_vrs">透明特效粗粒度着色</string>
+    <string name="param_desc_ub2_effect_vrs">支持的 Qualcomm GPU 上对符合条件的混合几何使用实验性 2x2 VRS。不减少粒子数量。</string>
+    <string name="param_ub2_texture_lod">纹理 LOD +0.5</string>
+    <string name="param_desc_ub2_texture_lod">对符合条件的场景纹理使用较低精度的 mipmap。不改变几何 LOD。需要重启。</string>
 </resources>

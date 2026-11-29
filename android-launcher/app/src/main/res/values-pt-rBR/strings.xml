@@ -341,4 +341,6 @@
     <string name="param_desc_ub2_effect_vrs">VRS 2x2 experimental em geometria transparente elegível nas GPUs Qualcomm compatíveis. Não reduz a quantidade de partículas.</string>
     <string name="param_ub2_texture_lod">LOD de texturas +0,5</string>
     <string name="param_desc_ub2_texture_lod">Usa mipmaps menos detalhados em texturas de cenário elegíveis. Não altera o LOD geométrico. Requer reinício.</string>
+    <string name="ub2_performance_title">Desempenho (opcional)</string>
+    <string name="ub2_performance_note">As alterações entram em vigor na próxima abertura do jogo. As três opções vêm desativadas por padrão.</string>
 </resources>
