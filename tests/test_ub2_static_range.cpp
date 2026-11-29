@@ -22,6 +22,14 @@ int main() {
     assert(!Observe(c,a,4096,801));
     assert(Observe(c,a,4096,802));
     assert(Eligible(a,16384) && !Eligible(a,16385));
+    assert(!Eligible(a,64) && Eligible(a,64,true));
+    assert(!Eligible(a+1,64,true) && !Eligible(a,63,true));
+    Candidate small{};
+    for (u64 tick=1;tick<8;++tick) {
+        assert(!Observe(small,a,64,tick));
+        assert(!Observe(small,a,64,tick));
+    }
+    assert(Observe(small,a,64,8));
     assert(!Eligible(GuestLimit-1024,4096));
     assert(Slot(a,4096)<SlotCount);
     Budget budget;

@@ -68,6 +68,14 @@ protected:
     bool TryBindUb2PushTemplate(const DescriptorWrites& writes, const Shader::PushData& push_data,
                                vk::ShaderStageFlags stage_flags) const;
 
+    // Lazily create only frequently repeated partial update masks. Keep all
+    // successfully created templates alive until the owning pipeline dies:
+    // recorder chunks may still reference them. No per-draw allocation.
+    vk::DescriptorUpdateTemplate FindUb2PartialTemplate(u64 mask) const;
+    struct Ub2PartialTemplate {
+        u64 mask{};
+        vk::UniqueDescriptorUpdateTemplate update;
+    };
     const Instance& instance;
     Scheduler& scheduler;
     DescriptorHeap& desc_heap;
@@ -76,6 +84,9 @@ protected:
     vk::UniquePipelineLayout pipeline_layout;
     vk::UniqueDescriptorSetLayout desc_layout;
     vk::UniqueDescriptorUpdateTemplate ub2_push_template;
+    mutable std::array<Ub2PartialTemplate,4> ub2_partial_templates{};
+    mutable u64 ub2_partial_candidate{};
+    mutable unsigned ub2_partial_visits{};
     std::vector<vk::DescriptorType> ub2_template_types;
     std::array<const Shader::Info*, Shader::MaxStageTypes> stages{};
     bool uses_push_descriptors{};

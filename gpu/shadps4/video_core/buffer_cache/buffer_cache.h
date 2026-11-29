@@ -219,6 +219,9 @@ private:
     IntervalList<Backing> resident_ranges;
     // Allocated only for the high-memory Android AOT sparse path.
     std::vector<Ub2StaticRange::Candidate> static_candidates;
+    std::vector<Ub2StaticRange::Candidate> small_static_candidates;
+    u64 small_static_extra_bytes{};
+    unsigned small_static_allocations{};
     static constexpr u64 StaticWindowCount = u64{1} << (ADDRESS_SPACE_BITS - Ub2StaticRange::WindowShift);
     std::unique_ptr<std::atomic<u64>[]> static_unsafe_windows;
     // Exact 4 KiB page certificates for data ever introduced by promotion.

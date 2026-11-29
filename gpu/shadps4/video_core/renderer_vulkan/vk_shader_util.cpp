@@ -16,6 +16,7 @@ std::mutex ub2_shader_mutex;
 struct Ub2ShaderProperties {
     Ub2Vrs::FragmentClass fragment_class;
     bool color_exports_only;
+    bool independent_wave;
 };
 std::unordered_map<VkShaderModule, Ub2ShaderProperties> ub2_shader_classes;
 }
@@ -28,6 +29,12 @@ bool IsUb2ColorExportsOnly(vk::ShaderModule module) {
     std::scoped_lock lock{ub2_shader_mutex};
     const auto it = ub2_shader_classes.find(static_cast<VkShaderModule>(module));
     return it != ub2_shader_classes.end() && it->second.color_exports_only;
+}
+
+bool IsUb2IndependentGraphicsWave(vk::ShaderModule module) {
+    std::scoped_lock lock{ub2_shader_mutex};
+    const auto it=ub2_shader_classes.find(static_cast<VkShaderModule>(module));
+    return it!=ub2_shader_classes.end() && it->second.independent_wave;
 }
 
 vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device) {
@@ -45,9 +52,11 @@ vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device) {
         const auto type = Ub2Vrs::Classify(code);
         const bool color_exports_only = (type == Ub2Vrs::FragmentClass::Color ||
             type == Ub2Vrs::FragmentClass::Position) && Ub2QcomGpu::ColorExportsOnly(code);
+        const bool independent_wave=color_exports_only ||
+            (type==Ub2Vrs::FragmentClass::Unknown && Ub2QcomGpu::IndependentGraphicsWave(code));
         std::scoped_lock lock{ub2_shader_mutex};
         ub2_shader_classes.insert_or_assign(static_cast<VkShaderModule>(module),
-            Ub2ShaderProperties{type, color_exports_only});
+            Ub2ShaderProperties{type, color_exports_only, independent_wave});
     }
 #endif
     return module;

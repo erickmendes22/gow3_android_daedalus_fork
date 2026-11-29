@@ -1299,6 +1299,12 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     if (Gow3Stats::enabled) {
         if (pipeline->IsUb2DepthOnly())
             Gow3Stats::ub2_depth_only_draws.fetch_add(1, std::memory_order_relaxed);
+        if (pipeline->IsUb2Wave32())
+            Gow3Stats::ub2_native_subgroup_draws.fetch_add(1,std::memory_order_relaxed);
+        if (pipeline->GetGraphicsKey().num_samples>1)
+            Gow3Stats::ub2_msaa_draws.fetch_add(1,std::memory_order_relaxed);
+        else
+            Gow3Stats::ub2_single_sample_draws.fetch_add(1,std::memory_order_relaxed);
         if (pipeline_cache.GetProfile().uniform_buffer_level == 3 &&
             (pipeline->UniformBufferMask(Shader::SwStage::Vertex) ||
              pipeline->UniformBufferMask(Shader::SwStage::Fragment)))
@@ -1475,6 +1481,12 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
     if (Gow3Stats::enabled) {
         if (pipeline->IsUb2DepthOnly())
             Gow3Stats::ub2_depth_only_draws.fetch_add(1, std::memory_order_relaxed);
+        if (pipeline->IsUb2Wave32())
+            Gow3Stats::ub2_native_subgroup_draws.fetch_add(1,std::memory_order_relaxed);
+        if (pipeline->GetGraphicsKey().num_samples>1)
+            Gow3Stats::ub2_msaa_draws.fetch_add(1,std::memory_order_relaxed);
+        else
+            Gow3Stats::ub2_single_sample_draws.fetch_add(1,std::memory_order_relaxed);
         if (pipeline_cache.GetProfile().uniform_buffer_level == 3 &&
             (pipeline->UniformBufferMask(Shader::SwStage::Vertex) ||
              pipeline->UniformBufferMask(Shader::SwStage::Fragment)))
@@ -2406,8 +2418,7 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
                                          stage.FlatUserData().data(), ubo_size);
                 }
                 const u64 offset =
-                    vk_buffer.CopyReadOnlyCached(stage.FlatUserData().data(), ubo_size, alignment,
-                        reinterpret_cast<std::uintptr_t>(&stage));
+                    vk_buffer.Copy(stage.FlatUserData().data(), ubo_size, alignment);
                 buffer_infos.emplace_back(vk_buffer.Handle(), offset, ubo_size);
             } else if (desc.buffer_type == Shader::BufferType::ClipPlanes) {
                 // Permutations compiled without enabled planes never read the buffer, so the

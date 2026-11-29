@@ -39,7 +39,12 @@ constexpr bool PureCapability(std::uint32_t cap) {
     switch (cap) {
     case 0: case 1: case 9: case 10: case 11: case 22: case 25:
     case 39: case 42: case 43: case 44: case 45: case 46: case 47:
-    case 48: case 49: case 50: case 51: return true;
+    case 48: case 49: case 50: case 51:
+    // Mandatory storage-width declarations are not actual memory stores.
+    case 4433: case 4448:
+    case 4427: // DrawParameters
+    case 4464: case 4465: case 4466: case 4467: case 4468:
+        return true;
     default: return false;
     }
 }
@@ -49,17 +54,22 @@ constexpr bool LocalStore(std::uint32_t storage) {
 // A depth-only draw may omit its fragment program only when the *actual*
 // SPIR-V module proves that it cannot change coverage, depth or stencil, or
 // perform external writes. Unknown instructions/extensions fail closed.
-inline bool ColorExportsOnly(std::span<const std::uint32_t> code) {
+inline bool ColorExportsOnly(std::span<const std::uint32_t> code,bool allow_vertex=false) {
     if (code.size()<5 || code[0]!=0x07230203u || !code[3]) return false;
     std::unordered_map<std::uint32_t,std::uint32_t> types, pointers;
     std::uint32_t entry=0, glsl=0;
+    bool vertex=false;
     for (std::size_t i=5;i<code.size();) {
         const std::uint32_t n=code[i]>>16, op=code[i]&0xffff;
         if (!n || n>code.size()-i) return false;
         switch (op) {
         case 10: // OpExtension: only semantics-neutral float/integer declarations.
             if (!EqualsString(code.subspan(i+1,n-1),"SPV_KHR_float_controls") &&
-                !EqualsString(code.subspan(i+1,n-1),"SPV_KHR_no_integer_wrap_decoration"))
+                !EqualsString(code.subspan(i+1,n-1),"SPV_KHR_no_integer_wrap_decoration") &&
+                !EqualsString(code.subspan(i+1,n-1),"SPV_KHR_16bit_storage") &&
+                !EqualsString(code.subspan(i+1,n-1),"SPV_KHR_8bit_storage") &&
+                !EqualsString(code.subspan(i+1,n-1),"SPV_KHR_storage_buffer_storage_class") &&
+                !EqualsString(code.subspan(i+1,n-1),"SPV_KHR_shader_draw_parameters"))
                 return false;
             break;
         case 11:
@@ -74,7 +84,9 @@ inline bool ColorExportsOnly(std::span<const std::uint32_t> code) {
             if (n!=3 || code[i+1]!=0 || code[i+2]!=1) return false;
             break;
         case 15:
-            if (n<4 || entry || code[i+1]!=4 || !code[i+2]) return false;
+            if (n<4 || entry || !code[i+2] ||
+                (code[i+1]!=4 && !(allow_vertex && code[i+1]==0))) return false;
+            vertex=code[i+1]==0;
             entry=code[i+2]; break;
         case 16: {
             if (n<3 || !entry || code[i+1]!=entry) return false;
@@ -116,7 +128,12 @@ inline bool ColorExportsOnly(std::span<const std::uint32_t> code) {
             if (d==11) {
                 // Only fragment input builtins. Reject every output builtin,
                 // including FragDepth, SampleMask and stencil reference.
-                if (n<=at+1 || code[i+at+1]<15 || code[i+at+1]>17) return false;
+                if (n<=at+1) return false;
+                const auto builtin=code[i+at+1];
+                if (vertex) {
+                    if (!(builtin<=6 || builtin==42 || builtin==43 ||
+                          (builtin>=4424 && builtin<=4426))) return false;
+                } else if (builtin<15 || builtin>17) return false;
             }
             break;
         }
@@ -125,7 +142,7 @@ inline bool ColorExportsOnly(std::span<const std::uint32_t> code) {
             // structured control flow. Deliberately exclude storage images,
             // atomics, barriers, calls, kill/demote and all unknown extensions.
             if (!(op<=8 || (op>=19 && op<=31) || (op>=33 && op<=39) ||
-                  (op>=41 && op<=52) || op==54 || op==55 || op==56 ||
+                  (op>=41 && op<=52) || op==54 || op==55 || op==56 || op==57 ||
                   (op>=77 && op<=84) || (op>=86 && op<=97) ||
                   (op>=100 && op<=107) || (op>=109 && op<=124) ||
                   (op>=126 && op<=205) || (op>=207 && op<=215) ||
@@ -135,5 +152,11 @@ inline bool ColorExportsOnly(std::span<const std::uint32_t> code) {
         i+=n;
     }
     return entry!=0;
+}
+// Every instruction is scanned, including called functions. Retain wave64
+// if a module has subgroup-dependent operations, unknown extensions,
+// external stores or coverage changes.
+inline bool IndependentGraphicsWave(std::span<const std::uint32_t> code) {
+    return ColorExportsOnly(code,true);
 }
 } // namespace Vulkan::Ub2QcomGpu

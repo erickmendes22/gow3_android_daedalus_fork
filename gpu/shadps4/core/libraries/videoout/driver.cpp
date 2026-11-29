@@ -608,6 +608,19 @@ void VideoOutDriver::Flip(const Request& req) {
                     static_cast<unsigned long long>(flat_bytes),
                     static_cast<unsigned long long>(adaptive),
                     static_cast<unsigned long long>(extended));
+            const auto partial_push=Gow3Stats::ub2_partial_pushes.exchange(0);
+            const auto partial_slots=Gow3Stats::ub2_partial_slots_avoided.exchange(0);
+            const auto small_hits=Gow3Stats::ub2_small_static_hits.exchange(0);
+            const auto small_bytes=Gow3Stats::ub2_small_static_bytes.exchange(0);
+            const auto native_wave=Gow3Stats::ub2_native_subgroup_draws.exchange(0);
+            const auto msaa_draw=Gow3Stats::ub2_msaa_draws.exchange(0);
+            const auto single_draw=Gow3Stats::ub2_single_sample_draws.exchange(0);
+            if (partial_push || small_hits || native_wave || msaa_draw || single_draw)
+                std::printf("UB2_ACTIVE_WORK partial_pushes=%llu descriptor_slots_avoided=%llu small_static_hits=%llu small_static_bytes=%llu wave32_draws=%llu msaa_draws=%llu single_sample_draws=%llu\n",
+                    static_cast<unsigned long long>(partial_push),static_cast<unsigned long long>(partial_slots),
+                    static_cast<unsigned long long>(small_hits),static_cast<unsigned long long>(small_bytes),
+                    static_cast<unsigned long long>(native_wave),static_cast<unsigned long long>(msaa_draw),
+                    static_cast<unsigned long long>(single_draw));
             presenter->GetRasterizer().GetPipelineCache().ReportCompilerStats();
             Vulkan::WaitDiagnostics::Report();
             // Frame pacing: spread of the guest flip intervals (judder that the mean hides).

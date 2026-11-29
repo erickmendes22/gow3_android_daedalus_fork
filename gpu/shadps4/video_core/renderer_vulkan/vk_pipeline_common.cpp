@@ -3,6 +3,7 @@
 
 #include <span>
 #include <array>
+#include <bit>
 #include <cstdlib>
 #include <cstdio>
 #include "gow3_toggles.h"
@@ -86,6 +87,52 @@ void Pipeline::BuildUb2PushTemplate(std::span<const vk::DescriptorSetLayoutBindi
 #endif
 }
 
+vk::DescriptorUpdateTemplate Pipeline::FindUb2PartialTemplate(u64 mask) const {
+    Ub2PartialTemplate* empty=nullptr;
+    for (auto& entry:ub2_partial_templates) {
+        if (entry.mask==mask) return entry.update ? *entry.update : vk::DescriptorUpdateTemplate{};
+        if (!entry.mask && !empty) empty=&entry;
+    }
+    if (!empty) return {};
+    if (ub2_partial_candidate!=mask) {
+        ub2_partial_candidate=mask;
+        ub2_partial_visits=1;
+        return {};
+    }
+    if (++ub2_partial_visits<3) return {};
+    std::array<vk::DescriptorUpdateTemplateEntry,Ub2DescriptorPayload::MaxBindings> entries;
+    u32 count=0;
+    for (u64 bits=mask;bits;bits&=bits-1) {
+        const auto binding=static_cast<u32>(std::countr_zero(bits));
+        entries[count]={
+            .dstBinding=binding,
+            .dstArrayElement=0,
+            .descriptorCount=1,
+            .descriptorType=ub2_template_types[binding],
+            .offset=count*sizeof(Ub2DescriptorPayload::Slot),
+            .stride=sizeof(Ub2DescriptorPayload::Slot),
+        };
+        ++count;
+    }
+    const vk::DescriptorUpdateTemplateCreateInfo ci{
+        .descriptorUpdateEntryCount=count,
+        .pDescriptorUpdateEntries=entries.data(),
+        .templateType=vk::DescriptorUpdateTemplateType::ePushDescriptorsKHR,
+        .descriptorSetLayout=*desc_layout,
+        .pipelineBindPoint=vk::PipelineBindPoint::eGraphics,
+        .pipelineLayout=*pipeline_layout,
+        .set=0,
+    };
+    auto [result, update]=instance.GetDevice().createDescriptorUpdateTemplateUnique(ci);
+    // Cache rejection too; do not retry a failed driver call every draw.
+    empty->mask=mask;
+    if (result==vk::Result::eSuccess && update) {
+        empty->update=std::move(update);
+        return *empty->update;
+    }
+    return {};
+}
+
 bool Pipeline::TryBindUb2PushTemplate(const DescriptorWrites& writes, const Shader::PushData& push_data,
                                      vk::ShaderStageFlags stage_flags) const {
     if (!ub2_push_template || !scheduler.IsRecordingDeferred() ||
@@ -120,7 +167,13 @@ bool Pipeline::TryBindUb2PushTemplate(const DescriptorWrites& writes, const Shad
         sources[i] = source;
     }
     const auto layout = *pipeline_layout;
-    const auto update = *ub2_push_template;
+    auto update = *ub2_push_template;
+    u64 partial_mask=0;
+    size_t payload_count=writes.size();
+    static const bool partial_enabled=[] {
+        const char* opt=std::getenv("GOW3_UB2_PARTIAL_PUSH");
+        return !(opt&&opt[0]=='0');
+    }();
     static const bool memo_enabled = [] {
         const char* env=std::getenv("GOW3_UB2_RESOURCE_MEMO");
         return !(env && env[0]=='0');
@@ -146,13 +199,33 @@ bool Pipeline::TryBindUb2PushTemplate(const DescriptorWrites& writes, const Shad
             }
             return true;
         }
+        // Use a compact partial template only when at least two bindings
+        // remain unchanged. Same-layout identity was checked by the memo.
+        const auto changed=static_cast<size_t>(std::popcount(changes.dirty_mask));
+        if (partial_enabled && changed && changed+2<=writes.size()) {
+            if (auto candidate=FindUb2PartialTemplate(changes.dirty_mask)) {
+                update=candidate;
+                partial_mask=changes.dirty_mask;
+                payload_count=changed;
+                if (Gow3Stats::enabled) {
+                    Gow3Stats::ub2_partial_pushes.fetch_add(1,std::memory_order_relaxed);
+                    Gow3Stats::ub2_partial_slots_avoided.fetch_add(writes.size()-changed,std::memory_order_relaxed);
+                }
+            }
+        }
     } else {
         scheduler.InvalidateResourceMemo();
     }
     const auto fill = [&](std::span<Ub2DescriptorPayload::Slot> dst) {
         if (memo) {
             const auto slots=scheduler.ResourceMemo().Slots();
-            std::memcpy(dst.data(),slots.data(),dst.size_bytes());
+            if (partial_mask) {
+                size_t j=0;
+                for (u64 bits=partial_mask;bits;bits&=bits-1)
+                    dst[j++]=slots[std::countr_zero(bits)];
+            } else {
+                std::memcpy(dst.data(),slots.data(),dst.size_bytes());
+            }
             return;
         }
         for (size_t i = 0; i < dst.size(); ++i)
@@ -167,18 +240,18 @@ bool Pipeline::TryBindUb2PushTemplate(const DescriptorWrites& writes, const Shad
                 static_cast<VkPipelineLayout>(layout), 0, data.data());
         };
     if (direct_payload && scheduler.Ub2BindingMemoEnabled()) {
-        scheduler.RecordGeneratedCompactPayload(writes.size(), fill, record);
+        scheduler.RecordGeneratedCompactPayload(payload_count, fill, record);
     } else {
         std::array<Ub2DescriptorPayload::Slot, Ub2DescriptorPayload::MaxBindings> packed;
-        fill(std::span<Ub2DescriptorPayload::Slot>{packed.data(), writes.size()});
+        fill(std::span<Ub2DescriptorPayload::Slot>{packed.data(), payload_count});
         scheduler.RecordBindingPayload(
-            std::span<const Ub2DescriptorPayload::Slot>{packed.data(), writes.size()}, record);
+            std::span<const Ub2DescriptorPayload::Slot>{packed.data(), payload_count}, record);
     }
     if (Gow3Stats::enabled) {
         Gow3Stats::ub2_template_pushes.fetch_add(1, std::memory_order_relaxed);
-        Gow3Stats::ub2_template_descriptors.fetch_add(writes.size(), std::memory_order_relaxed);
+        Gow3Stats::ub2_template_descriptors.fetch_add(payload_count, std::memory_order_relaxed);
         Gow3Stats::ub2_template_metadata_avoided.fetch_add(
-            writes.size() * sizeof(vk::WriteDescriptorSet), std::memory_order_relaxed);
+            payload_count * sizeof(vk::WriteDescriptorSet), std::memory_order_relaxed);
     }
     return true;
 }

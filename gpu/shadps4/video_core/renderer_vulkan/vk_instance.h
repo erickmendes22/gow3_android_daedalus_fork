@@ -275,6 +275,10 @@ public:
     bool IsSubgroupSize64Supported() const {
         return vk13_features.subgroupSizeControl && vk13_props.maxSubgroupSize >= 64;
     }
+    bool IsSubgroupSize32Supported(vk::ShaderStageFlagBits stage) const {
+        return vk13_features.subgroupSizeControl && vk13_props.minSubgroupSize<=32 &&
+            vk13_props.maxSubgroupSize>=32 && bool(vk13_props.requiredSubgroupSizeStages & stage);
+    }
 
     /// Returns true when VK_KHR_workgroup_memory_explicit_layout is supported.
     bool IsWorkgroupMemoryExplicitLayoutSupported() const {

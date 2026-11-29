@@ -444,8 +444,17 @@ void BufferCache::RefreshFormerStaticPages(VAddr address, u64 size) {
 
 std::optional<std::pair<const Buffer*, u64>> BufferCache::TryStaticBuffer(VAddr address, u32 size) {
 #ifdef __ANDROID__
-    if (static_candidates.empty() || !Ub2StaticRange::Eligible(address, size)) return std::nullopt;
-    auto& c = static_candidates[Ub2StaticRange::Slot(address, size)];
+    static const bool small_enabled=[] {
+        const char* opt=std::getenv("GOW3_UB2_SMALL_STATIC");
+        return !(opt&&opt[0]=='0');
+    }();
+    if (static_candidates.empty() || !Ub2StaticRange::Eligible(address,size,
+            small_enabled && scheduler.Ub2BindingMemoEnabled())) return std::nullopt;
+    const bool small=size<1024;
+    // Do not let small dynamic constants pollute the proven large-range table.
+    if (small && small_static_candidates.empty()) small_static_candidates.resize(8192);
+    auto& table=small?small_static_candidates:static_candidates;
+    auto& c=table[Ub2StaticRange::Slot(address,size)&(table.size()-1)];
     const u64 tick = scheduler.CurrentTick();
     if (!Ub2StaticRange::Observe(c, address, size, tick)) return std::nullopt;
     const auto demote = [&] {
@@ -471,6 +480,10 @@ std::optional<std::pair<const Buffer*, u64>> BufferCache::TryStaticBuffer(VAddr 
         if (Gow3Stats::enabled) {
             Gow3Stats::ub2_static_hits.fetch_add(1, std::memory_order_relaxed);
             Gow3Stats::ub2_static_saved_bytes.fetch_add(size, std::memory_order_relaxed);
+            if (size<1024) {
+                Gow3Stats::ub2_small_static_hits.fetch_add(1,std::memory_order_relaxed);
+                Gow3Stats::ub2_small_static_bytes.fetch_add(size,std::memory_order_relaxed);
+            }
         }
         return std::pair<const Buffer*, u64>{arena, arena->Offset(address)};
     }
@@ -496,9 +509,20 @@ std::optional<std::pair<const Buffer*, u64>> BufferCache::TryStaticBuffer(VAddr 
     resident_ranges.ForEachGap(first_block, last_block + 1, [&](u64 a, u64 z) {
         missing += (z - a) << block_shift;
     });
+    // Reserve most of the existing extra memory/allocation budget for the
+    // proven >=1 KiB path. Small ranges may reuse already-resident blocks.
+    if (small && missing && (small_static_allocations>=16 ||
+            missing>(8ULL<<20)-small_static_extra_bytes)) {
+        demote();
+        return std::nullopt;
+    }
     if (!static_budget.Charge(missing)) {
         demote();
         return std::nullopt;
+    }
+    if (small && missing) {
+        small_static_extra_bytes+=missing;
+        ++small_static_allocations;
     }
     const auto* arena = GetArena(first_block, last_block);
     EnsureResident(arena, first_block, last_block);

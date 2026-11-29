@@ -19,5 +19,6 @@ namespace Vulkan {
 vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device);
 Ub2Vrs::FragmentClass GetUb2VrsFragmentClass(vk::ShaderModule module);
 bool IsUb2ColorExportsOnly(vk::ShaderModule module);
+bool IsUb2IndependentGraphicsWave(vk::ShaderModule module);
 
 } // namespace Vulkan

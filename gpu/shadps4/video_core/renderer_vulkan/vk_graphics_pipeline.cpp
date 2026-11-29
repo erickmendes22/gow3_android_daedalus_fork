@@ -223,7 +223,7 @@ GraphicsPipeline::GraphicsPipeline(
                             opaque_color(0) && Ub2Vrs::AllowsCoarse(type, allow_position);
         static const bool extended_vrs=[] {
             const char* opt=std::getenv("GOW3_UB2_VRS_EXTENDED");
-            return !(opt&&opt[0]=='0');
+            return opt&&opt[0]=='1'; // FP16 tier had no eligible draws in the latest traces
         }();
         const auto opaque_fp16=[&](u32 cb) {
             const auto& color=key.color_buffers[cb];
@@ -387,8 +387,24 @@ GraphicsPipeline::GraphicsPipeline(
     const vk::PipelineShaderStageRequiredSubgroupSizeCreateInfo subgroup_size_ci = {
         .requiredSubgroupSize = 64,
     };
+    const vk::PipelineShaderStageRequiredSubgroupSizeCreateInfo small_subgroup_ci = {
+        .requiredSubgroupSize = 32,
+    };
+    bool wave32_enabled=false;
+#ifdef __ANDROID__
+    const char* wave_opt=std::getenv("GOW3_UB2_WAVE32");
+    wave32_enabled=qcom_qualified && !(wave_opt&&wave_opt[0]=='0') &&
+        instance.IsSubgroupSize64Supported();
+#endif
+    // Use wave32 only for supported graphics stages whose complete SPIR-V
+    // proves it is independent of the guest's subgroup width.
     for (auto& stage : shader_stages) {
-        stage.pNext = instance.IsSubgroupSize64Supported() ? &subgroup_size_ci : nullptr;
+        const bool small_wave=wave32_enabled && instance.IsSubgroupSize32Supported(stage.stage) &&
+            (stage.stage==vk::ShaderStageFlagBits::eVertex || stage.stage==vk::ShaderStageFlagBits::eFragment) &&
+            IsUb2IndependentGraphicsWave(stage.module);
+        stage.pNext=small_wave ? &small_subgroup_ci :
+            instance.IsSubgroupSize64Supported() ? &subgroup_size_ci : nullptr;
+        ub2_wave32 |= small_wave;
     }
 
     const auto depth_format =
@@ -545,7 +561,7 @@ GraphicsPipeline::GraphicsPipeline(
     shading_rate_ci.fragmentSize = vk::Extent2D{1, 1};
     shading_rate_ci.combinerOps[0] = vk::FragmentShadingRateCombinerOpKHR::eKeep;
     shading_rate_ci.combinerOps[1] = vk::FragmentShadingRateCombinerOpKHR::eKeep;
-    const vk::GraphicsPipelineCreateInfo pipeline_info = {
+    vk::GraphicsPipelineCreateInfo pipeline_info = {
         .pNext = instance.IsUb2VrsSupported() ? static_cast<const void*>(&shading_rate_ci)
                                              : static_cast<const void*>(&pipeline_rendering_ci),
         .stageCount = static_cast<u32>(shader_stages.size()),
@@ -568,23 +584,22 @@ GraphicsPipeline::GraphicsPipeline(
     auto [pipeline_result, pipe] =
         CreateCachedGraphicsPipeline(device, pipeline_cache, pipeline_info, key,
                                      instance.GetPipelineBinaryGlobalKey(), binary_directory);
-    if (ub2_depth_only && (pipeline_result != vk::Result::eSuccess || !pipe)) {
-        // If the driver does not accept a fragmentless depth-only pipeline,
-        // restore exactly the original stage; do not lose the draw.
-        ub2_depth_only = false;
-        shader_stages.emplace_back(vk::PipelineShaderStageCreateInfo{
-            .pNext = instance.IsSubgroupSize64Supported() ? &subgroup_size_ci : nullptr,
-            .stage = vk::ShaderStageFlagBits::eFragment,
-            .module = original_fragment,
-            .pName = "main",
-        });
-        auto original_info = pipeline_info;
-        original_info.stageCount = static_cast<u32>(shader_stages.size());
-        original_info.pStages = shader_stages.data();
-        auto fallback = CreateCachedGraphicsPipeline(device, pipeline_cache, original_info, key,
-            instance.GetPipelineBinaryGlobalKey(), binary_directory);
-        pipeline_result = fallback.result;
-        pipe = std::move(fallback.value);
+    if ((ub2_depth_only || ub2_wave32) && (pipeline_result != vk::Result::eSuccess || !pipe)) {
+        if (ub2_depth_only) {
+            shader_stages.emplace_back(vk::PipelineShaderStageCreateInfo{
+                .stage=vk::ShaderStageFlagBits::eFragment,.module=original_fragment,.pName="main",
+            });
+        }
+        ub2_depth_only=false;
+        ub2_wave32=false;
+        for (auto& stage:shader_stages)
+            stage.pNext=instance.IsSubgroupSize64Supported()?&subgroup_size_ci:nullptr;
+        pipeline_info.stageCount=static_cast<u32>(shader_stages.size());
+        pipeline_info.pStages=shader_stages.data();
+        auto fallback=CreateCachedGraphicsPipeline(device,pipeline_cache,pipeline_info,key,
+            instance.GetPipelineBinaryGlobalKey(),binary_directory);
+        pipeline_result=fallback.result;
+        pipe=std::move(fallback.value);
     }
     if (ub2_depth_only)
         std::printf("UB2_DEPTH_ONLY_PIPELINE hash=%016llx\n",

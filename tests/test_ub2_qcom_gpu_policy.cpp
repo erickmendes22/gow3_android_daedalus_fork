@@ -27,6 +27,28 @@ int main() {
         (4u<<16)|32u,2,3,4,(4u<<16)|59u,2,5,3,
         (3u<<16)|62u,5,6};
     assert(ColorExportsOnly(color));
+    auto generated=color;
+    generated.insert(generated.begin()+7,{(2u<<16)|17u,4433,(2u<<16)|17u,4448,
+        (2u<<16)|17u,39,(2u<<16)|17u,22,(2u<<16)|17u,11,
+        (2u<<16)|17u,43,(2u<<16)|17u,44,(2u<<16)|17u,50});
+    assert(ColorExportsOnly(generated) && IndependentGraphicsWave(generated));
+    auto subgroup=generated;
+    subgroup.insert(subgroup.begin()+7,{(2u<<16)|17u,61});
+    assert(!IndependentGraphicsWave(subgroup));
+    auto vertex=generated;
+    for (size_t i=5;i<vertex.size();) {
+        const auto n=vertex[i]>>16;
+        const auto op=vertex[i]&0xffff;
+        if (op==16) {
+            vertex.erase(vertex.begin()+i,vertex.begin()+i+n);
+            continue;
+        }
+        if (op==15) vertex[i+1]=0;
+        i+=n;
+    }
+    assert(!ColorExportsOnly(vertex) && IndependentGraphicsWave(vertex));
+    vertex.insert(vertex.end(),{(4u<<16)|71u,5,11,41});
+    assert(!IndependentGraphicsWave(vertex));
     auto bad=color; bad.push_back((1u<<16)|252u); assert(!ColorExportsOnly(bad));
     bad=color; bad.insert(bad.end(),{(4u<<16)|71u,5,11,22}); assert(!ColorExportsOnly(bad));
     bad=color; bad.insert(bad.end(),{(4u<<16)|71u,5,11,20}); assert(!ColorExportsOnly(bad));

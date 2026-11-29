@@ -23,8 +23,9 @@ struct Candidate {
 constexpr std::size_t Slot(u64 address, u32 size) {
     return ((address ^ (u64{size} << 40)) * 0x9e3779b97f4a7c15ULL) >> (64 - SlotBits);
 }
-constexpr bool Eligible(u64 address, u32 size) {
-    return size >= 1024 && size <= 16384 && address && address < GuestLimit &&
+constexpr bool Eligible(u64 address, u32 size, bool small=false) {
+    return (size>=1024 || (small && size>=64 && (address&3)==0)) &&
+           size <= 16384 && address && address < GuestLimit &&
            size <= GuestLimit - address;
 }
 // Never treat repeated bindings in a single submission as proof of stability.
@@ -41,11 +42,14 @@ constexpr bool Observe(Candidate& c, u64 address, u32 size, u64 tick) {
         c.last_tick = tick;
         return false;
     }
+    // Frequently rewritten small constants must survive eight distinct
+    // submissions before attempting the existing physical/page certification.
+    const unsigned threshold=size<1024 ? 8 : 3;
     if (!c.visits || c.last_tick != tick) {
-        if (c.visits < 3) ++c.visits;
+        if (c.visits < threshold) ++c.visits;
         c.last_tick = tick;
     }
-    return c.visits >= 3;
+    return c.visits >= threshold;
 }
 struct Budget {
     u64 bytes{};
