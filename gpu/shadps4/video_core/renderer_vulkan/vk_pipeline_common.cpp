@@ -60,7 +60,7 @@ void Pipeline::BindResources(DescriptorWrites& set_writes,
         // recorder chunk as the command. Copy only the payloads each write uses.
         constexpr size_t alignment = std::max({alignof(vk::WriteDescriptorSet),
             alignof(vk::DescriptorBufferInfo), alignof(vk::DescriptorImageInfo),
-            alignof(vk::BufferView)});
+            alignof(vk::BufferView), alignof(Shader::PushData)});
         const auto align_up = [](size_t offset) {
             return (offset + alignment - 1) & ~(alignment - 1);
         };
@@ -74,7 +74,10 @@ void Pipeline::BindResources(DescriptorWrites& set_writes,
             size_payload(write.pImageInfo, write.descriptorCount);
             size_payload(write.pTexelBufferView, write.descriptorCount);
         }
+        const size_t push_offset = align_up(bytes);
+        bytes = push_offset + sizeof(push_data);
         const auto fill = [&](std::byte* data) {
+            std::memcpy(data + push_offset, &push_data, sizeof(push_data));
             if (set_writes.empty()) return;
             std::memcpy(data, set_writes.data(), writes_bytes);
             auto* commands = reinterpret_cast<vk::WriteDescriptorSet*>(data);
@@ -94,14 +97,15 @@ void Pipeline::BindResources(DescriptorWrites& set_writes,
             }
         };
         scheduler.RecordWithOwnedData(bytes, alignment, cached_graphics, fill,
-            [recorder = &scheduler, bind_point, layout, stage_flags, push_data,
+            [recorder = &scheduler, bind_point, layout, stage_flags, push_offset,
              cached_graphics, count = set_writes.size()](vk::CommandBuffer cmdbuf, const std::byte* data) {
                 const std::span writes{reinterpret_cast<const vk::WriteDescriptorSet*>(data), count};
+                const void* constants = data + push_offset;
                 if (cached_graphics) {
                     recorder->BindGraphicsResourcesCached(cmdbuf, layout, stage_flags, writes,
-                                                          &push_data, sizeof(push_data));
+                                                          constants, sizeof(Shader::PushData));
                 } else {
-                    cmdbuf.pushConstants(layout, stage_flags, 0u, sizeof(push_data), &push_data);
+                    cmdbuf.pushConstants(layout, stage_flags, 0u, sizeof(Shader::PushData), constants);
                     cmdbuf.pushDescriptorSetKHR(bind_point, layout, 0, writes);
                 }
             });

@@ -7,10 +7,26 @@
 #include "video_core/renderer_vulkan/ub2_shader_exact.h"
 #include "video_core/renderer_vulkan/ub2_matrix_exact.h"
 #include <cstdio>
+#include <mutex>
+#include <unordered_map>
 #include <cstdlib>
 #include <vector>
 
 namespace Vulkan {
+namespace {
+std::mutex mali_shader_variants_mutex;
+std::unordered_map<VkShaderModule, std::shared_ptr<const Ub2Matrix::Candidate>> mali_shader_variants;
+}
+
+bool IsMaliExactShader(vk::ShaderModule module) {
+    std::scoped_lock lock{mali_shader_variants_mutex};
+    return mali_shader_variants.contains(static_cast<VkShaderModule>(module));
+}
+std::shared_ptr<const Ub2Matrix::Candidate> GetMaliMatrixCandidate(vk::ShaderModule module) {
+    std::scoped_lock lock{mali_shader_variants_mutex};
+    auto it = mali_shader_variants.find(static_cast<VkShaderModule>(module));
+    return it == mali_shader_variants.end() ? nullptr : it->second;
+}
 
 vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device, bool allow_failure) {
     // The renderer routinely loads SPIR-V from the existing shader cache.
@@ -46,8 +62,8 @@ vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device, bool a
             refined_code = Ub2Matrix::DepthResolve(code);
         }
         if (!refined_code.empty()) code = refined_code;
-        // The vertex matrix rewrite is intentionally not selected here:
-        // it requires draw-time descriptor-range and alignment guards.
+        // A separate matrix candidate is constructed below; never replace
+        // the scalar vertex module without the final per-draw guards.
     }
     if (mali_early_z && MaliEarlyZ::Transform(code, early_z_code)) {
         code = early_z_code;
@@ -58,6 +74,7 @@ vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device, bool a
         .pCode = code.data(),
     };
 
+    bool optimized = !exact_code.empty() || !refined_code.empty();
     auto [module_result, module] = device.createShaderModule(shader_info);
     // Retry the preceding Mali shader path on optimizer module rejection.
     // Never retry after DeviceLost or OOM; those are not shader rejections.
@@ -65,6 +82,7 @@ vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device, bool a
         (module_result == vk::Result::eErrorInvalidShaderNV ||
          (module_result == vk::Result::eSuccess && !module))) {
         if (module) device.destroyShaderModule(module);
+        optimized = false;
         code = original;
         early_z_code.clear();
 #ifdef __ANDROID__
@@ -84,6 +102,23 @@ vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device, bool a
     if (allow_failure && module_result != vk::Result::eSuccess) return {};
     ASSERT_MSG(module_result == vk::Result::eSuccess, "Failed to compile SPIR-V shader: {}",
                vk::to_string(module_result));
+    if (module) {
+        std::shared_ptr<const Ub2Matrix::Candidate> candidate;
+#ifdef __ANDROID__
+        static const bool matrix_enabled = [] {
+            const char* opt = std::getenv("GOW3_MALI_MATRIX_EXACT");
+            return opt && opt[0] == '1';
+        }();
+        if (optimized && matrix_enabled) {
+            auto rewritten = Ub2Matrix::Rewrite(code);
+            if (!rewritten.words.empty()) candidate = std::make_shared<const Ub2Matrix::Candidate>(std::move(rewritten));
+        }
+#endif
+        std::scoped_lock lock{mali_shader_variants_mutex};
+        const auto handle = static_cast<VkShaderModule>(module);
+        if (optimized) mali_shader_variants.insert_or_assign(handle, std::move(candidate));
+        else mali_shader_variants.erase(handle);
+    }
     return module;
 }
 

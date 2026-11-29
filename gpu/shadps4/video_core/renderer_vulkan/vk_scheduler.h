@@ -748,6 +748,7 @@ public:
     void TraceWork(u64 kind, u64 a, u64 b, u64 c);
     bool SubmitHistoryEnabled() const noexcept { return work_semaphore.TraceEnabled(); }
 
+    void ClearMaliPushTemplates();
     bool NativeDrawBatchEnabled() const noexcept { return native_draw_batch_limit > 1; }
     bool GraphicsResourceCacheEnabled() const noexcept { return graphics_resource_cache_enabled; }
     void FlushNativeDrawBatch(vk::CommandBuffer cmdbuf);
@@ -1056,6 +1057,10 @@ private:
     std::array<VkMultiDrawIndexedInfoEXT, 32> native_indexed_draws{};
     u64 native_draws_saved = 0, native_batches = 0;
     Semaphore::SubmitRecord submit_history{};
+    struct MaliPushTemplateState;
+    std::unique_ptr<MaliPushTemplateState> mali_push_templates;
+    bool TryMaliPushTemplate(vk::CommandBuffer cmdbuf, vk::PipelineLayout layout,
+                             std::span<const vk::WriteDescriptorSet> writes);
     bool graphics_resource_cache_enabled{};
     vk::PipelineLayout last_graphics_resource_layout{};
     vk::ShaderStageFlags last_graphics_resource_stages{};

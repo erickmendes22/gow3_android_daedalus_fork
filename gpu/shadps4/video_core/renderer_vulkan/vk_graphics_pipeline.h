@@ -4,6 +4,7 @@
 #pragma once
 
 #include <algorithm>
+#include "video_core/renderer_vulkan/ub2_matrix_exact.h"
 
 #include <boost/container/static_vector.hpp>
 #include <xxhash.h>
@@ -117,6 +118,8 @@ public:
         return *square_pipeline;
     }
 
+    vk::Pipeline MaliGuardedHandle(const DescriptorWrites& writes, const Shader::PushData& push) const noexcept;
+
     /// Gets the attributes and bindings for vertex inputs.
     template <typename Attribute, typename Binding>
     void GetVertexInputs(VertexInputs<Attribute>& attributes, VertexInputs<Binding>& bindings,
@@ -131,6 +134,8 @@ private:
     GraphicsPipelineKey key;
     std::optional<const Shader::Gcn::FetchShaderData> fetch_shader{};
     vk::UniquePipeline square_pipeline;
+    vk::UniquePipeline mali_matrix_pipeline;
+    std::vector<Ub2Matrix::Guard> mali_matrix_guards;
 };
 
 struct ClipDistanceShaderKey {

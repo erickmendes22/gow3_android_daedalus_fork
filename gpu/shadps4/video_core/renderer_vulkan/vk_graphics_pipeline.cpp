@@ -446,8 +446,10 @@ GraphicsPipeline::GraphicsPipeline(
         .layout = *pipeline_layout,
     };
 
-    const auto binary_directory = Common::FS::GetUserPath(Common::FS::PathType::CacheDir) /
+    auto binary_directory = Common::FS::GetUserPath(Common::FS::PathType::CacheDir) /
         Common::ElfInfo::Instance().GameSerial() / "pipeline-binaries";
+    if (std::ranges::any_of(shader_stages, [](const auto& s) { return IsMaliExactShader(s.module); }))
+        binary_directory /= "mali-exact-v1";
     auto [pipeline_result, pipe] =
         CreateCachedGraphicsPipeline(device, pipeline_cache, pipeline_info, key,
                                      instance.GetPipelineBinaryGlobalKey(), binary_directory);
@@ -470,8 +472,55 @@ GraphicsPipeline::GraphicsPipeline(
         square_pipeline = std::move(square);
         SetObjectName(device, *square_pipeline, "Graphics Pipeline {} squaring pass", debug_str);
     }
+#ifdef __ANDROID__
+    if (!needs_square_pass && !key.motion_vectors) {
+        auto alternate_stages = shader_stages;
+        auto vertex = std::ranges::find_if(alternate_stages, [](const auto& s) {
+            return s.stage == vk::ShaderStageFlagBits::eVertex;
+        });
+        if (vertex != alternate_stages.end()) {
+            if (auto candidate = GetMaliMatrixCandidate(vertex->module)) {
+                const vk::ShaderModuleCreateInfo module_ci{
+                    .codeSize = candidate->words.size() * sizeof(u32),
+                    .pCode = candidate->words.data(),
+                };
+                auto [module_result, matrix_module] = device.createShaderModuleUnique(module_ci);
+                if (module_result == vk::Result::eSuccess && matrix_module) {
+                    vertex->module = *matrix_module;
+                    auto alternate_info = pipeline_info;
+                    alternate_info.pStages = alternate_stages.data();
+                    auto [status, alternate] = CreateCachedGraphicsPipeline(device, pipeline_cache,
+                        alternate_info, key, instance.GetPipelineBinaryGlobalKey(),
+                        binary_directory / "mali-matrix-v1");
+                    if (status == vk::Result::eSuccess && alternate) {
+                        mali_matrix_pipeline = std::move(alternate);
+                        mali_matrix_guards = candidate->guards;
+                        std::printf("GOW3_MALI_MATRIX_PIPELINE groups=%u guards=%zu\n",
+                                    candidate->groups, mali_matrix_guards.size());
+                    }
+                }
+            }
+        }
+    }
+#endif
     g_gow3_pipeline_total_ns += NsSince(started);
     ++g_gow3_pipelines_built;
+}
+
+vk::Pipeline GraphicsPipeline::MaliGuardedHandle(const DescriptorWrites& writes,
+    const Shader::PushData& push) const noexcept {
+    if (!mali_matrix_pipeline || mali_matrix_guards.empty()) return Handle();
+    static_assert(Shader::PushData::BufOffsetIndex == 8);
+    for (const auto& g : mali_matrix_guards) {
+        if (g.binding >= writes.size() || g.push_index >= push.buf_offsets.size()) return Handle();
+        const auto& w = writes[g.binding];
+        if (w.dstBinding != g.binding || w.dstArrayElement || w.descriptorCount != 1 || w.pNext ||
+            w.descriptorType != vk::DescriptorType::eStorageBuffer || !w.pBufferInfo) return Handle();
+        const auto& b = *w.pBufferInfo;
+        if (!Ub2Matrix::SafeRange(bool(b.buffer), true, b.offset, b.range, push.buf_offsets[g.push_index]))
+            return Handle();
+    }
+    return *mali_matrix_pipeline;
 }
 
 GraphicsPipeline::~GraphicsPipeline() = default;

@@ -30,6 +30,12 @@ namespace Vulkan {
 
 std::mutex Scheduler::submit_mutex;
 
+struct Scheduler::MaliPushTemplateState {
+    using Schema = std::vector<std::pair<u32, vk::DescriptorType>>;
+    struct Entry { Schema schema; unsigned visits = 0; vk::UniqueDescriptorUpdateTemplate update; };
+    std::unordered_map<u64, std::vector<Entry>> by_layout;
+};
+
 Scheduler::Scheduler(const Instance& instance, bool threaded_recording)
     : instance{instance}, work_semaphore{instance}, command_pool{instance, &work_semaphore} {
     const char* unlocked_throttle = std::getenv("GOW3_MALI_UNLOCKED_SUBMIT_THROTTLE");
@@ -825,6 +831,107 @@ void Scheduler::QueueNativeDraw(vk::CommandBuffer cmdbuf, bool indexed, u32 coun
     ++native_draw_count;
 }
 
+void Scheduler::ClearMaliPushTemplates() {
+    SyncRecording();
+    mali_push_templates.reset();
+    last_graphics_resource_layout = vk::PipelineLayout{};
+}
+
+bool Scheduler::TryMaliPushTemplate(vk::CommandBuffer cmdbuf, vk::PipelineLayout layout,
+                                   std::span<const vk::WriteDescriptorSet> writes) {
+#ifdef __ANDROID__
+    static const bool enabled = [] {
+        const char* opt = std::getenv("GOW3_MALI_PUSH_TEMPLATES");
+        return opt && opt[0] == '1';
+    }();
+    const auto& dispatch = VULKAN_HPP_DEFAULT_DISPATCHER;
+    constexpr size_t MaxWrites = 64;
+    if (!enabled || writes.empty() || writes.size() > MaxWrites ||
+        instance.ApiVersion() < VK_API_VERSION_1_1 ||
+        !dispatch.vkCreateDescriptorUpdateTemplate || !dispatch.vkDestroyDescriptorUpdateTemplate ||
+        !dispatch.vkCmdPushDescriptorSetWithTemplateKHR) return false;
+    // All data is consumed synchronously by the recorder command. Only simple
+    // scalar descriptor writes with increasing binding indices qualify.
+    std::array<const void*, MaxWrites> data;
+    std::array<size_t, MaxWrites> sizes;
+    for (size_t i = 0; i < writes.size(); ++i) {
+        const auto& w = writes[i];
+        if (w.pNext || w.descriptorCount != 1 || w.dstArrayElement ||
+            (i && w.dstBinding <= writes[i-1].dstBinding)) return false;
+        switch (w.descriptorType) {
+        case vk::DescriptorType::eUniformBuffer:
+        case vk::DescriptorType::eStorageBuffer:
+            data[i] = w.pBufferInfo; sizes[i] = sizeof(vk::DescriptorBufferInfo); break;
+        case vk::DescriptorType::eSampledImage:
+        case vk::DescriptorType::eStorageImage:
+        case vk::DescriptorType::eSampler:
+        case vk::DescriptorType::eCombinedImageSampler:
+            data[i] = w.pImageInfo; sizes[i] = sizeof(vk::DescriptorImageInfo); break;
+        default: return false;
+        }
+        if (!data[i]) return false;
+    }
+    if (!mali_push_templates) mali_push_templates = std::make_unique<MaliPushTemplateState>();
+    auto& cache = mali_push_templates->by_layout;
+    const u64 key = std::bit_cast<u64>(layout);
+    auto it = cache.find(key);
+    if (it == cache.end()) {
+        // Bound extra driver allocations; uncommon layouts keep the old path.
+        if (cache.size() >= 256) return false;
+        it = cache.try_emplace(key).first;
+    }
+    auto& entries = it->second;
+    auto found = std::ranges::find_if(entries, [&](const auto& entry) {
+        if (entry.schema.size() != writes.size()) return false;
+        for (size_t i = 0; i < writes.size(); ++i)
+            if (entry.schema[i] != std::pair{writes[i].dstBinding, writes[i].descriptorType}) return false;
+        return true;
+    });
+    if (found == entries.end()) {
+        if (entries.size() >= 8) return false;
+        auto& entry = entries.emplace_back();
+        entry.schema.reserve(writes.size());
+        for (const auto& w : writes) entry.schema.emplace_back(w.dstBinding, w.descriptorType);
+        entry.visits = 1;
+        return false;
+    }
+    constexpr size_t SlotSize = std::max(sizeof(vk::DescriptorBufferInfo), sizeof(vk::DescriptorImageInfo));
+    constexpr size_t SlotAlignment = std::max(alignof(vk::DescriptorBufferInfo), alignof(vk::DescriptorImageInfo));
+    struct alignas(SlotAlignment) Slot { std::array<std::byte, SlotSize> bytes; };
+    if (!found->update) {
+        // Only create on the third identical full/partial descriptor schema.
+        // Cache rejection too: never retry a failing driver call on each draw.
+        if (found->visits >= 3 || ++found->visits < 3) return false;
+        std::array<vk::DescriptorUpdateTemplateEntry, MaxWrites> definitions;
+        for (size_t i = 0; i < writes.size(); ++i) {
+            definitions[i] = {.dstBinding = writes[i].dstBinding, .dstArrayElement = 0,
+                .descriptorCount = 1, .descriptorType = writes[i].descriptorType,
+                .offset = i * sizeof(Slot), .stride = sizeof(Slot)};
+        }
+        const vk::DescriptorUpdateTemplateCreateInfo ci{
+            .descriptorUpdateEntryCount = static_cast<u32>(writes.size()),
+            .pDescriptorUpdateEntries = definitions.data(),
+            .templateType = vk::DescriptorUpdateTemplateType::ePushDescriptorsKHR,
+            .pipelineBindPoint = vk::PipelineBindPoint::eGraphics,
+            .pipelineLayout = layout, .set = 0,
+        };
+        auto [result, update] = instance.GetDevice().createDescriptorUpdateTemplateUnique(ci);
+        if (result != vk::Result::eSuccess || !update) return false;
+        found->update = std::move(update);
+    }
+    std::array<Slot, MaxWrites> payload;
+    for (size_t i = 0; i < writes.size(); ++i)
+        std::memcpy(payload[i].bytes.data(), data[i], sizes[i]);
+    dispatch.vkCmdPushDescriptorSetWithTemplateKHR(static_cast<VkCommandBuffer>(cmdbuf),
+        static_cast<VkDescriptorUpdateTemplate>(*found->update),
+        static_cast<VkPipelineLayout>(layout), 0, payload.data());
+    return true;
+#else
+    (void)cmdbuf; (void)layout; (void)writes;
+    return false;
+#endif
+}
+
 void Scheduler::BindGraphicsResourcesCached(vk::CommandBuffer cmdbuf,
     vk::PipelineLayout layout, vk::ShaderStageFlags stages,
     std::span<const vk::WriteDescriptorSet> writes, const void* push_data, size_t push_size) {
@@ -923,9 +1030,9 @@ void Scheduler::BindGraphicsResourcesCached(vk::CommandBuffer cmdbuf,
                 begin = end;
                 old_begin = old_end;
             }
-            if (!changed.empty())
+            if (!changed.empty() && !TryMaliPushTemplate(cmdbuf, layout, changed))
                 cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eGraphics, layout, 0, changed);
-        } else {
+        } else if (!cacheable || !TryMaliPushTemplate(cmdbuf, layout, writes)) {
             cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eGraphics, layout, 0, writes);
         }
     }
