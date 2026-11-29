@@ -151,6 +151,17 @@ class R10Priorities(unittest.TestCase):
         self.assertIn("runtime.AccessBuffer(in_buffer, in_offset, info.guest_size",tile)
         self.assertIn("return !image_barriers.empty();",RT)
         self.assertIn("last_state.pl_stage |= dst_stage",(T/"image.cpp").read_text())
+    def test_default_linear_upload_only_trims_the_unused_suffix(self):
+        r=C.split("static const char partial_linear_mode",1)[1].split("runtime.UploadImage",1)[0]
+        self.assertIn("const bool beta_linear_prefix = first_upload_byte == 0",r)
+        self.assertIn("num_layers == 1 && image.info.num_samples == 1",r)
+        self.assertIn("!image.info.props.is_depth && !image.info.props.is_block",r)
+        self.assertIn("!image.info.props.is_volume",r)
+        self.assertIn("block_size * 8 == image.info.num_bits",r)
+        self.assertIn("(partial_linear_mode == '1' || beta_linear_prefix)",r)
+        self.assertIn("last_upload_byte <= image.info.guest_size",r)
+        self.assertIn("GOW3_MALI_PARTIAL_LINEAR_UPLOAD:-2",
+                      (R/"tools/android/bionic/run-bionic.sh").read_text())
     def test_r13_padded_exposure_exact_bytes(self):
         policy=C.split("static bool IsMaliExposureReadback",1)[1].split("TextureCache::TextureCache",1)[0]
         self.assertIn("i.pitch >= 1",policy)

@@ -423,6 +423,9 @@ case "${GOW3_VULKAN_DRIVER:-}" in
       echo "Mali R18: inline_resolved_copy=$GOW3_MALI_INLINE_RESOLVED_SMALL_COPY submit_history=$GOW3_MALI_SUBMIT_HISTORY tiny_first=$GOW3_MALI_TINY_READBACK_FIRST version_dedup=$GOW3_MALI_READBACK_VERSION_DEDUP upload_stripes=$GOW3_MALI_UPLOAD_STRIPES producer_prefetch=$GOW3_MALI_TINY_PRODUCER_PREFETCH"
       echo "Mali R9: native_draw_batch=$GOW3_MALI_NATIVE_DRAW_BATCH coalesce_eop=$GOW3_MALI_COALESCE_EOP_READBACK"
       export GOW3_MALI_TEXTURE_BATCH_MIB=${GOW3_MALI_TEXTURE_BATCH_MIB:-16}
+      # Copy only the prefix needed by changed linear color mips. Keep image
+      # offsets and use the full path for tiled, converted or depth images.
+      export GOW3_MALI_PARTIAL_LINEAR_UPLOAD=${GOW3_MALI_PARTIAL_LINEAR_UPLOAD:-2}
       echo "Mali texture-cache safety: early_readback_submit=$GOW3_MALI_EARLY_READBACK_SUBMIT texture_batch_mib=$GOW3_MALI_TEXTURE_BATCH_MIB exact_pool_only=$([ "$GOW3_MALI_REBIND_RETIRED_MEMORY" = 0 ] && echo yes || echo no)"
       export GOW3_MALI_CANONICAL_INDEX_BIND=${GOW3_MALI_CANONICAL_INDEX_BIND:-1}
       export GOW3_MALI_PROTECT_HOT_IMAGE_SHAPES=${GOW3_MALI_PROTECT_HOT_IMAGE_SHAPES:-1}

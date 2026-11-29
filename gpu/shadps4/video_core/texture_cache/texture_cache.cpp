@@ -2002,13 +2002,22 @@ void TextureCache::RefreshImage(Image& image) {
     // untouched leading/trailing mips into host staging. Tiled images still
     // need the full allocation and original offsets for the detile shader.
     const u64 block_size = vk::blockSize(image.info.pixel_format);
-    static const bool partial_linear_enabled = [] {
+    static const char partial_linear_mode = [] {
         const char* opt = std::getenv("GOW3_MALI_PARTIAL_LINEAR_UPLOAD");
-        return opt && opt[0] == '1';
+        return opt ? opt[0] : '0';
     }();
+    const bool partial_linear_enabled = partial_linear_mode == '1' || partial_linear_mode == '2';
+    // Beta 3 only trims the suffix. For the default Mali path keep every
+    // buffer offset intact and require a single-layer linear color upload
+    // with an identical guest/host texel footprint.
+    const bool beta_linear_prefix = first_upload_byte == 0 &&
+        !image.info.props.is_depth && !image.info.props.is_block &&
+        !image.info.props.is_volume && num_layers == 1 && image.info.num_samples == 1 &&
+        block_size * 8 == image.info.num_bits;
     const bool partial_linear_upload = partial_linear_enabled && mali_exact_readback_ranges &&
         !image.info.props.is_tiled && !image.transcoded_snorm2101010 &&
         !image.transcoded_bc_to_etc2 && block_size &&
+        (partial_linear_mode == '1' || beta_linear_prefix) &&
         first_upload_byte % std::max<u64>(4, block_size) == 0 &&
         last_upload_byte <= image.info.guest_size && last_upload_byte > first_upload_byte &&
         last_upload_byte - first_upload_byte < image.info.guest_size;
