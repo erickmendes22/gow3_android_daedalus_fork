@@ -1,4 +1,4 @@
-name: GoW III UB2 stable depth-store recovery APK
+name: GoW III UB2 full shader export and sampled group cost APK
 
 on:
   push:
@@ -53,6 +53,7 @@ jobs:
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_ub2_qcom_gpu_policy.cpp -o /tmp/ub2-qcom-gpu-test
           /tmp/ub2-qcom-gpu-test
           python3 -m unittest discover -s tests -p test_ub2_depth_store_regression.py
+          python3 -m unittest discover -s tests -p test_ub2_shader_diagnostics.py
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_ub2_cpu_binding_memo.cpp -o /tmp/ub2-bind-memo-test
           /tmp/ub2-bind-memo-test
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_ub2_resource_memo.cpp -o /tmp/ub2-resource-memo-test
@@ -122,12 +123,12 @@ jobs:
           bash android-launcher/gradlew -p android-launcher :app:assembleRelease -Pgow3Bionic=true -Pgow3BionicUboTest=true --no-daemon --max-workers=2
           mkdir -p out/ub2-delivery
           bt="$ANDROID_HOME/build-tools/36.0.0"
-          apk=out/ub2-delivery/GoW3-UB2-Depth-Recovery-unsigned.apk
+          apk=out/ub2-delivery/GoW3-UB2-Shader-Census-unsigned.apk
           "$bt/zipalign" -P 16 -f 4 android-launcher/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk "$apk"
           "$bt/zipalign" -P 16 -c -v 4 "$apk"
           python3 tools/android/bionic/validate_apk.py "$apk" --aapt "$bt/aapt" --ubo-test
           "$bt/aapt" dump badging "$apk" > out/ub2-delivery/badging.txt
-          grep "name='com.gow3.android.bionic.ub2' versionCode='2010830'" out/ub2-delivery/badging.txt
+          grep "name='com.gow3.android.bionic.ub2' versionCode='2010831'" out/ub2-delivery/badging.txt
           unzip -l "$apk" | grep 'lib/arm64-v8a/libbbrecomp.so'
           if [ '${{ steps.ui_only.outputs.reuse }}' = true ]; then
             python3 tools/android/bionic/reuse_ub2_ui_runtime.py verify out/ub2-ui-base/GoW3-UB2-Combined-unsigned.apk "$apk"
@@ -137,7 +138,7 @@ jobs:
           (cd out/ub2-delivery && sha256sum *.apk apksigner.jar > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: gow3-ub2-depth-recovery-unsigned
+          name: gow3-ub2-shader-census-unsigned
           path: out/ub2-delivery/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4

@@ -652,6 +652,34 @@ GraphicsPipeline::GraphicsPipeline(
                vk::to_string(pipeline_result));
     pipeline = std::move(pipe);
     SetObjectName(device, *pipeline, "Graphics Pipeline {}", debug_str);
+#ifdef __ANDROID__
+    if (std::getenv("BB_AOT")) {
+        for (const auto& stage_ci:shader_stages) {
+            for (u32 i=0;i<LogicalStageToStageBit.size();++i) {
+                if (stage_ci.stage!=LogicalStageToStageBit[i]) continue;
+                ub2_shader_digests[i]=GetUb2ShaderDigest(stage_ci.module);
+                ReportUb2ShaderCost(stage_ci.module,infos[i] ? infos[i]->pgm_hash : 0,i);
+                break;
+            }
+        }
+        std::array<u64,MaxShaderStages+2> identity{};
+        identity[0]=XXH3_64bits(&key,sizeof(key));
+        identity[1]=ub2_wave_stages;
+        std::copy(ub2_shader_digests.begin(),ub2_shader_digests.end(),identity.begin()+2);
+        ub2_pipeline_id=XXH3_64bits(identity.data(),sizeof(identity));
+        for (u32 i=0;i<ub2_shader_digests.size();++i) {
+            if (!ub2_shader_digests[i]) continue;
+            std::printf("UB2_PIPELINE_STAGE pipeline=%016llx stage=%u guest=%016llx spirv=%016llx\n",
+                static_cast<unsigned long long>(ub2_pipeline_id),i,
+                static_cast<unsigned long long>(infos[i] ? infos[i]->pgm_hash : 0),
+                static_cast<unsigned long long>(ub2_shader_digests[i]));
+        }
+        if (instance.Ub2ExecutableStatsSupported())
+            ReportUb2DriverStats(device,pipeline_info,ub2_pipeline_id,
+                infos[u32(Shader::SwStage::Vertex)] ? infos[u32(Shader::SwStage::Vertex)]->pgm_hash : 0,
+                ps ? ps->pgm_hash : 0,false);
+    }
+#endif
 
     if (ub2_vrs_shader_safe && !needs_square_pass) {
         // Exactly the same shaders, layout and attachment state. Only the
@@ -666,6 +694,12 @@ GraphicsPipeline::GraphicsPipeline(
                                          instance.GetPipelineBinaryGlobalKey(), binary_directory);
         if (coarse_result == vk::Result::eSuccess && coarse) {
             ub2_coarse_pipeline = std::move(coarse);
+#ifdef __ANDROID__
+            if (instance.Ub2ExecutableStatsSupported() && ub2_pipeline_id)
+                ReportUb2DriverStats(device,coarse_info,ub2_pipeline_id,
+                    infos[u32(Shader::SwStage::Vertex)] ? infos[u32(Shader::SwStage::Vertex)]->pgm_hash : 0,
+                    ps ? ps->pgm_hash : 0,true);
+#endif
         } else {
             // No dynamic state is required on the original 1x1 pipeline.
             // Fail open to native shading on a driver rejecting this variant.

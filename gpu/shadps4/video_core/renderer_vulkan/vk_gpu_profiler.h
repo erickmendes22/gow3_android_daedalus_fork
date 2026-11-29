@@ -45,7 +45,8 @@ public:
     void SetPass(u64 key) noexcept { pass_key = key; }
     void ObserveDraw(u64 vs, u64 ps, u64 config, u32 pipeline_reject, u32 draw_reject,
                      u32 wave_reject, u64 resources, u64 input_elements, u32 instances,
-                     u32 indirect_max);
+                     u32 indirect_max, u64 pipeline_id, u64 vs_spv, u64 ps_spv);
+    void CloseShaderGroup();
     // CPU durations are sampled on the same producer/slice as GPU timestamps.
     // Phases: mutex, bounded wait, render preparation, recorder, copies,
     // command end/setup, queue submit, command allocation/deferred operations.
@@ -97,7 +98,31 @@ private:
         u64 segments = 0;
     };
     std::unordered_map<u64, Total> totals;
-    using DrawKey = std::array<u64, 7>;
+    using DrawKey = std::array<u64, 10>;
+    static constexpr u32 GroupBudget=48;
+    static constexpr u32 GroupQueries=GroupBudget*2;
+    struct ShaderGroup {
+        DrawKey key{};
+        u32 first_query=0;
+        u64 draws=0, elements=0;
+    };
+    struct GroupTotal {
+        double ms=0, max_ms=0;
+        u64 intervals=0, draws=0, elements=0;
+    };
+    void ObserveShaderGroup(const DrawKey& key, u64 elements);
+    void WriteGroupTimestamp(u32 query);
+    void CollectShaderGroups(u32 which);
+    vk::UniqueQueryPool group_pool;
+    bool group_active=false, group_key_valid=false, group_open=false;
+    DrawKey group_key{};
+    u32 group_seen=0, group_offset=0, group_next_offset=0;
+    std::array<std::vector<ShaderGroup>,NumSlices> shader_groups;
+    std::array<u32,NumSlices> group_seen_counts{};
+    std::array<bool,NumSlices> group_sample{};
+    std::map<DrawKey,GroupTotal> group_totals;
+    u64 group_frames=0, group_total_seen=0, group_total_measured=0, group_failed=0;
+    u64 group_total_draws=0;
     struct DrawWork {
         u64 draws = 0, elements = 0, instances = 0, indirect_max = 0;
         void Add(const DrawWork& b) {

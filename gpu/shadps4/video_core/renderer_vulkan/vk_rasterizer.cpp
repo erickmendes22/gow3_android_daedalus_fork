@@ -1017,7 +1017,9 @@ static void Ub2ObserveCostDraw(const GraphicsPipeline* pipeline, bool eligible, 
         (u64(ps ? ps->buffers.size() : 0)<<32) | (u64(ps ? ps->images.size() : 0)<<48);
     profiler->ObserveDraw(vs.pgm_hash, ps ? ps->pgm_hash : 0, config,
         pipeline->Ub2VrsRejectMask(),draw_reject,pipeline->Ub2WaveRejectMask(),resources,
-        elements,instances,indirect_max);
+        elements,instances,indirect_max,pipeline->Ub2PipelineId(),
+        pipeline->Ub2ShaderDigest(Shader::SwStage::Vertex),
+        pipeline->Ub2ShaderDigest(Shader::SwStage::Fragment));
 }
 
 void Rasterizer::Draw(bool is_indexed, u32 index_offset, const PreparedDraw* prepared) {

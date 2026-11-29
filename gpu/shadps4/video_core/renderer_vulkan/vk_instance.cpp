@@ -229,7 +229,8 @@ bool Instance::CreateDevice() {
         vk::PhysicalDevicePipelineBinaryFeaturesKHR,
         vk::PhysicalDeviceMaintenance5FeaturesKHR,
         vk::PhysicalDeviceConditionalRenderingFeaturesEXT,
-        vk::PhysicalDeviceFragmentShadingRateFeaturesKHR>();
+        vk::PhysicalDeviceFragmentShadingRateFeaturesKHR,
+        vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR>();
     features = feature_chain.get().features;
 
     const vk::StructureChain properties_chain = physical_device.getProperties2<
@@ -291,6 +292,14 @@ bool Instance::CreateDevice() {
                "Required Vulkan feature unavailable: nullDescriptor");
 
     // Optional
+#ifdef __ANDROID__
+    const char* stats_env=std::getenv("GOW3_UB2_DRIVER_STATS");
+    ub2_executable_stats=std::getenv("BB_AOT") && (!stats_env || stats_env[0]!='0') &&
+        feature_chain.get<vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR>().pipelineExecutableInfo &&
+        enabled_extensions.size()<enabled_extensions.capacity() &&
+        add_extension(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
+    std::printf("UB2_DRIVER_STATS_CAPS enabled=%u\n",unsigned(ub2_executable_stats));
+#endif
     maintenance_5 = add_extension(VK_KHR_MAINTENANCE_5_EXTENSION_NAME);
     pipeline_binaries = maintenance_5 &&
         feature_chain.get<vk::PhysicalDeviceMaintenance5FeaturesKHR>().maintenance5 &&
@@ -666,6 +675,9 @@ bool Instance::CreateDevice() {
         vk::PhysicalDeviceFragmentShadingRateFeaturesKHR{
             .pipelineFragmentShadingRate = true,
         },
+        vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR{
+            .pipelineExecutableInfo = true,
+        },
     };
 
     if (!custom_border_color) {
@@ -733,6 +745,9 @@ bool Instance::CreateDevice() {
         device_chain.unlink<vk::PhysicalDeviceFragmentShadingRateFeaturesKHR>();
     }
 
+    if (!ub2_executable_stats) {
+        device_chain.unlink<vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR>();
+    }
     auto [device_result, dev] = physical_device.createDeviceUnique(device_chain.get());
     if (device_result != vk::Result::eSuccess) {
         LOG_CRITICAL(Render_Vulkan, "Failed to create device: {}", vk::to_string(device_result));
@@ -741,6 +756,12 @@ bool Instance::CreateDevice() {
     device = std::move(dev);
 
     VULKAN_HPP_DEFAULT_DISPATCHER.init(*device);
+    if (ub2_executable_stats &&
+        (!VULKAN_HPP_DEFAULT_DISPATCHER.vkGetPipelineExecutablePropertiesKHR ||
+         !VULKAN_HPP_DEFAULT_DISPATCHER.vkGetPipelineExecutableStatisticsKHR)) {
+        ub2_executable_stats=false;
+        std::printf("UB2_DRIVER_STATS_CAPS enabled=0 reason=missing_device_command\n");
+    }
     if (ub2_vrs_2x2 && !VULKAN_HPP_DEFAULT_DISPATCHER.vkCmdSetFragmentShadingRateKHR) {
         ub2_vrs_2x2 = false;
         std::printf("UB2_VRS fallback=missing-device-command\n");

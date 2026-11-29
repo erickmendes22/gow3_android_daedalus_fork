@@ -114,6 +114,8 @@ public:
     bool IsUb2DepthOnly() const noexcept { return ub2_depth_only; }
     bool IsUb2Wave32() const noexcept { return ub2_wave32; }
     u32 Ub2HostSamples() const noexcept { return ub2_host_samples; }
+    u64 Ub2PipelineId() const noexcept { return ub2_pipeline_id; }
+    u64 Ub2ShaderDigest(Shader::SwStage stage) const noexcept { return ub2_shader_digests[u32(stage)]; }
     u32 Ub2VrsRejectMask() const noexcept { return ub2_vrs_reject; }
     u32 Ub2WaveRejectMask() const noexcept { return ub2_wave_reject; }
     u32 Ub2WaveStageMask() const noexcept { return ub2_wave_stages; }
@@ -146,6 +148,8 @@ private:
     bool ub2_depth_only = false;
     bool ub2_wave32 = false;
     u32 ub2_host_samples = 1;
+    u64 ub2_pipeline_id = 0;
+    std::array<u64,MaxShaderStages> ub2_shader_digests{};
     u32 ub2_vrs_reject = 1;
     u32 ub2_wave_reject = 0;
     u32 ub2_wave_stages = 0;
