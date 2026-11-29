@@ -4,7 +4,10 @@
 #pragma once
 
 #include <cstddef>
+#include <array>
+#include <cstdint>
 #include <optional>
+#include <memory>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -148,6 +151,11 @@ struct StreamBuffer : public Buffer {
         return last_tick;
     }
 
+    // Immutable, CPU-owned descriptor constants only. A reuse is restricted
+    // to the same submission tick and ring generation; never reuse live
+    // guest memory or extend the lifetime of an older allocation.
+    u64 CopyReadOnlyCached(const void* src, size_t size, size_t alignment,
+                           std::uintptr_t identity);
     /// Maps and commits a memory region with user provided data
     u64 Copy(auto src, size_t size, size_t alignment = 0) {
         const auto [data, offset] = Map(size, alignment);
@@ -182,6 +190,16 @@ private:
     u64 offset{};
     u64 mapped_size{};
     u64 last_tick{};
+    u64 wrap_generation{};
+    struct ReadOnlyMemo {
+        std::uintptr_t identity{};
+        u64 tick{},generation{},offset{};
+        size_t size{},alignment{};
+        std::array<u8,1024> bytes{};
+        bool valid=false;
+    };
+    // Only allocated on the qualified GPU command thread, not per staging ring.
+    std::unique_ptr<std::array<ReadOnlyMemo,64>> readonly_memo;
     std::vector<Watch> current_watches;
     std::size_t current_watch_cursor{};
     std::optional<size_t> invalidation_mark;

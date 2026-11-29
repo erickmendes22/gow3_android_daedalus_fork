@@ -170,6 +170,7 @@ def derive(game, config, state_path, env, regional_out=None, patches_dir=None, p
                     'patch_disable_dof': 'Disable Depth of Field',
                     'patch_disable_bloom': 'Disable Bloom',
                     'patch_disable_soft_particles': 'Disable Soft Particles',
+                    'patch_msaa_1x': 'Disable MSAA (1x)',
                 }
                 for key, patch in optional.items():
                     if key not in ini:
@@ -189,6 +190,10 @@ def derive(game, config, state_path, env, regional_out=None, patches_dir=None, p
             device_mem = env.get('GOW3_DEVICE_MEM_MB')
             if not regional and dmem and device_mem and str(device_mem).isdigit() and dmem > int(device_mem):
                 names, dmem, vblank, reason = [], None, None, 'insufficient-memory-budget'
+    if android_port:
+        # Renderer quality controls are independent of guest code patches.
+        updates['GOW3_UB2_EFFECT_VRS']='1' if ini.get('ub2_effect_vrs')=='1' else '0'
+        updates['GOW3_UB2_TEXTURE_LOD']='1' if ini.get('ub2_texture_lod')=='1' else '0'
     if regional:
         physical=env.get('GOW3_DEVICE_MEM_MB','')
         report=generate_regional_patches(game,regional_out,names,

@@ -239,4 +239,13 @@
         </PatchList>
     </Metadata>
 
+    <!-- Same single-sample scene branch used by the existing 8K template.
+         Resolve the original instruction locally; leave geometry and arena unchanged. -->
+    <Metadata Title="God of War III Remastered" Name="Disable MSAA (1x)"
+        Note="Experimental single-sample scene buffers. Independent of resolution; may increase aliasing."
+        Author="erickmendes22" PatchVer="1.0" AppVer="01.02" AppElf="eboot.bin" isEnabled="false">
+        <PatchList>
+            <Line Type="bytes" Address="0x0055a876" Value="9090" Pattern="48 8d 05 ?? ?? ?? ?? 83 38 00 74 1e 41 c7 44 24 7c 00 00 00 00" At="10"/>
+        </PatchList>
+    </Metadata>
 </Patch>

@@ -1292,7 +1292,9 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         !is_display_draw && db_desc.first && state.depth_stencil_attachment.has_depth &&
         regs.depth_control.depth_enable && !regs.depth_render_control.depth_clear_enable &&
         !regs.depth_render_control.stencil_clear_enable && !attachment_feedback_loop &&
-        !pred.predicated && !square && !FrameCapture::Active();
+        !pred.predicated && !square && !FrameCapture::Active() &&
+        (!pipeline->IsUb2VrsEffects() || (!regs.depth_control.depth_write_enable &&
+            !regs.depth_control.stencil_enable && (num_indices>6 || num_instances>1)));
     const vk::Pipeline handle = coarse ? pipeline->Ub2CoarseHandle() : pipeline->Handle();
     if (Gow3Stats::enabled) {
         if (pipeline->IsUb2DepthOnly())
@@ -1307,6 +1309,8 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         if (vrs_eligible) Gow3Stats::ub2_vrs_eligible.fetch_add(1, std::memory_order_relaxed);
         if (coarse) {
             Gow3Stats::ub2_vrs_coarse.fetch_add(1, std::memory_order_relaxed);
+            if (pipeline->IsUb2VrsExtended())
+                Gow3Stats::ub2_vrs_extended_draws.fetch_add(1,std::memory_order_relaxed);
             if (pipeline->GetGraphicsKey().num_color_attachments == 2)
                 Gow3Stats::ub2_vrs_mrt.fetch_add(1, std::memory_order_relaxed);
         }
@@ -2402,7 +2406,8 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
                                          stage.FlatUserData().data(), ubo_size);
                 }
                 const u64 offset =
-                    vk_buffer.Copy(stage.FlatUserData().data(), ubo_size, alignment);
+                    vk_buffer.CopyReadOnlyCached(stage.FlatUserData().data(), ubo_size, alignment,
+                        reinterpret_cast<std::uintptr_t>(&stage));
                 buffer_infos.emplace_back(vk_buffer.Handle(), offset, ubo_size);
             } else if (desc.buffer_type == Shader::BufferType::ClipPlanes) {
                 // Permutations compiled without enabled planes never read the buffer, so the
@@ -2884,12 +2889,23 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
 
 void Rasterizer::BindSamplers(const Shader::Info& stage, const PreparedStage* prepared,
                               Shader::Backend::Bindings& binding, u32& write_index) {
+    static const bool mip_opt=[] {
+        const char* opt=std::getenv("GOW3_UB2_TEXTURE_LOD");
+        return opt&&opt[0]=='1';
+    }();
+    const bool world=mip_opt && scheduler.Ub2BindingMemoEnabled() &&
+        stage.sw_stage==Shader::SwStage::Fragment && db_desc.first &&
+        Regs().depth_control.depth_enable && !Regs().IsClipDisabled() &&
+        !upscaler->Enabled() && !FrameCapture::Active();
     for (u32 sampler_index = 0; sampler_index < stage.samplers.size(); ++sampler_index) {
         const auto& sampler = stage.samplers[sampler_index];
         auto ssharp =
             prepared ? prepared->sampler_sharps[sampler_index] : sampler.GetSharp(stage);
-        const auto vk_sampler = texture_cache.GetSampler(
-            ssharp, Regs().ta_bc_base, sampler.is_depth, sampler.is_depth ? 0.0f : sampler_lod_bias);
+        const float texture_bias=world && !sampler.is_depth &&
+            ssharp.mip_filter!=AmdGpu::MipFilter::None &&
+            ssharp.xy_min_filter!=AmdGpu::Filter::Point ? 0.5f : 0.0f;
+        const auto vk_sampler = texture_cache.GetSampler(ssharp, Regs().ta_bc_base,
+            sampler.is_depth ? true : false, sampler.is_depth ? 0.0f : sampler_lod_bias+texture_bias);
         image_infos.emplace_back(vk_sampler, VK_NULL_HANDLE, vk::ImageLayout::eGeneral);
         auto& set_write = set_writes[write_index++];
         set_write.dstSet = VK_NULL_HANDLE;

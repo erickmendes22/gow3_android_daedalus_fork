@@ -105,6 +105,10 @@ final class UiText {
         PT.put("Show FPS", "Mostrar FPS");
         PT.put("Game effects", "Efeitos do jogo");
         PT.put("Disable dynamic shadows", "Desativar sombras dinâmicas");
+        PT.put("MSAA 1x (experimental)","MSAA 1x (experimental)");
+        PT.put("Coarse shading of transparent effects","VRS em efeitos transparentes");
+        PT.put("Texture LOD +0.5","LOD de texturas +0,5");
+        PT.put("Optional quality reductions. Transparent VRS is not particle count; texture LOD is not geometry LOD. Restart required.","Reduções opcionais de qualidade. VRS transparente não reduz a quantidade de partículas; LOD de texturas não altera a geometria. Requer reinício.");
         PT.put("FPS limit", "Limite de FPS");
         PT.put("Unlimited", "Sem limite");
         PT.put("30 (the game's own)", "30 (original do jogo)");

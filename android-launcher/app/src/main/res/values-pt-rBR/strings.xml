@@ -335,4 +335,10 @@
     <string name="home_cpu_standard">Processo padrão (FEX)</string>
     <string name="home_cpu_aot">ARM64 AOT (sem TSO)</string>
     <string name="home_cpu_summary">Modo de CPU · %1$s</string>
+    <string name="param_ub2_msaa">MSAA 1x (experimental)</string>
+    <string name="param_desc_ub2_msaa">Patch de cena com uma amostra, localizado no executável instalado. Pode aumentar o serrilhado. Requer reinício.</string>
+    <string name="param_ub2_effect_vrs">VRS em efeitos transparentes</string>
+    <string name="param_desc_ub2_effect_vrs">VRS 2x2 experimental em geometria transparente elegível nas GPUs Qualcomm compatíveis. Não reduz a quantidade de partículas.</string>
+    <string name="param_ub2_texture_lod">LOD de texturas +0,5</string>
+    <string name="param_desc_ub2_texture_lod">Usa mipmaps menos detalhados em texturas de cenário elegíveis. Não altera o LOD geométrico. Requer reinício.</string>
 </resources>

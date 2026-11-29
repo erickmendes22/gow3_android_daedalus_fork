@@ -592,6 +592,22 @@ void VideoOutDriver::Flip(const Request& req) {
                     static_cast<unsigned long long>(pipeline_hits),
                     static_cast<unsigned long long>(sampler_hits),
                     static_cast<unsigned long long>(wakes_avoided));
+            const auto set_hits=Gow3Stats::ub2_descriptor_pushes_avoided.exchange(0);
+            const auto descriptor_hits=Gow3Stats::ub2_descriptors_avoided.exchange(0);
+            const auto push_hits=Gow3Stats::ub2_push_constants_avoided.exchange(0);
+            const auto flat_hits=Gow3Stats::ub2_flat_copy_hits.exchange(0);
+            const auto flat_bytes=Gow3Stats::ub2_flat_copy_bytes.exchange(0);
+            const auto adaptive=Gow3Stats::ub2_copy_adaptive_batches.exchange(0);
+            const auto extended=Gow3Stats::ub2_vrs_extended_draws.exchange(0);
+            if (set_hits || descriptor_hits || push_hits || flat_hits || adaptive || extended)
+                std::printf("UB2_COMBINED sets_avoided=%llu descriptors_avoided=%llu push_constants_avoided=%llu flat_copy_hits=%llu flat_bytes_avoided=%llu adaptive_copy_batches=%llu extended_vrs=%llu\n",
+                    static_cast<unsigned long long>(set_hits),
+                    static_cast<unsigned long long>(descriptor_hits),
+                    static_cast<unsigned long long>(push_hits),
+                    static_cast<unsigned long long>(flat_hits),
+                    static_cast<unsigned long long>(flat_bytes),
+                    static_cast<unsigned long long>(adaptive),
+                    static_cast<unsigned long long>(extended));
             presenter->GetRasterizer().GetPipelineCache().ReportCompilerStats();
             Vulkan::WaitDiagnostics::Report();
             // Frame pacing: spread of the guest flip intervals (judder that the mean hides).

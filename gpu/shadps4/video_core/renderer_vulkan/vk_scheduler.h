@@ -30,6 +30,7 @@
 #include "video_core/renderer_vulkan/host_copy_wait.h"
 #include "video_core/renderer_vulkan/ub2_descriptor_payload.h"
 #include "video_core/renderer_vulkan/ub2_cpu_binding_memo.h"
+#include "video_core/renderer_vulkan/ub2_resource_memo.h"
 
 namespace tracy {
 class VkCtxScope;
@@ -754,7 +755,14 @@ public:
     [[nodiscard]] bool Ub2BindingMemoEnabled() const noexcept { return ub2_binding_memo; }
     [[nodiscard]] u64 GraphicsBindingEpoch() const noexcept { return graphics_bindings.Epoch(); }
     void InvalidateGraphicsBindings() noexcept {
-        if (ub2_binding_memo) graphics_bindings.Invalidate();
+        if (ub2_binding_memo) {
+            graphics_bindings.Invalidate();
+            resource_memo.Invalidate();
+        }
+    }
+    void InvalidateResourceMemo() noexcept { resource_memo.Invalidate(); }
+    Ub2ResourceMemo::State<vk::PipelineLayout>& ResourceMemo() noexcept {
+        return resource_memo;
     }
     [[nodiscard]] bool ShouldBindGraphicsPipeline(vk::Pipeline pipeline) {
         if (!ub2_binding_memo || graphics_bindings.Change(pipeline)) return true;
@@ -1036,6 +1044,7 @@ private:
     bool is_rendering = false;
     bool ub2_binding_memo = false;
     Ub2CpuBindingMemo::State<vk::Pipeline> graphics_bindings;
+    Ub2ResourceMemo::State<vk::PipelineLayout> resource_memo;
     // gow3: threaded recording
     std::unique_ptr<RecordChunk> record_chunk;
     std::vector<std::unique_ptr<RecordChunk>> full_chunks;

@@ -372,4 +372,10 @@
     <string name="home_cpu_standard">Standard process (FEX)</string>
     <string name="home_cpu_aot">ARM64 AOT (no TSO)</string>
     <string name="home_cpu_summary">CPU mode · %1$s</string>
+    <string name="param_ub2_msaa">MSAA 1x (experimental)</string>
+    <string name="param_desc_ub2_msaa">Single-sample scene patch, discovered on the installed executable. May increase aliasing. Restart required.</string>
+    <string name="param_ub2_effect_vrs">Coarse shading of transparent effects</string>
+    <string name="param_desc_ub2_effect_vrs">Experimental 2x2 VRS for eligible blended geometry on supported Qualcomm GPUs. Does not reduce particle count.</string>
+    <string name="param_ub2_texture_lod">Texture LOD +0.5</string>
+    <string name="param_desc_ub2_texture_lod">Use coarser mipmaps for eligible world textures. Does not change geometry LOD. Restart required.</string>
 </resources>

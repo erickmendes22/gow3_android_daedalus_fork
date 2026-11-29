@@ -104,6 +104,9 @@ inline std::atomic<std::uint64_t> ub2_pipeline_binds_avoided{0}, ub2_vertex_inpu
     ub2_vertex_buffers_avoided{0}, ub2_index_binds_avoided{0}, ub2_direct_payload_bytes{0},
     ub2_fragment_memo_hits{0}, ub2_pipeline_lookup_hits{0}, ub2_sampler_memo_hits{0},
     ub2_copy_wakes_avoided{0};
+inline std::atomic<std::uint64_t> ub2_descriptor_pushes_avoided{0}, ub2_descriptors_avoided{0},
+    ub2_push_constants_avoided{0}, ub2_flat_copy_hits{0}, ub2_flat_copy_bytes{0},
+    ub2_copy_adaptive_batches{0}, ub2_vrs_extended_draws{0};
 inline std::atomic<std::uint64_t> ub2_static_hits{0}, ub2_static_saved_bytes{0},
     ub2_static_promoted{0}, ub2_static_demoted{0}, ub2_static_extra_bytes{0};
 /// Frames the GPU command thread has started (display pass), for per-frame diagnostics.

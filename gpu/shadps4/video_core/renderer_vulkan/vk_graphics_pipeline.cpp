@@ -221,19 +221,49 @@ GraphicsPipeline::GraphicsPipeline(
         };
         const bool single = key.num_color_attachments == 1 && key.mrt_mask == 1 &&
                             opaque_color(0) && Ub2Vrs::AllowsCoarse(type, allow_position);
+        static const bool extended_vrs=[] {
+            const char* opt=std::getenv("GOW3_UB2_VRS_EXTENDED");
+            return !(opt&&opt[0]=='0');
+        }();
+        const auto opaque_fp16=[&](u32 cb) {
+            const auto& color=key.color_buffers[cb];
+            return color.data_format==AmdGpu::DataFormat::Format16_16_16_16 &&
+                   color.num_format==AmdGpu::NumberFormat::Float &&
+                   !key.blend_controls[cb].enable;
+        };
+        const bool extended=allow_position && extended_vrs && scheduler.Ub2BindingMemoEnabled() &&
+            type==Ub2Vrs::FragmentClass::Color && key.num_color_attachments==1 &&
+            key.mrt_mask==1 && opaque_fp16(0);
         const bool dual = allow_position && key.num_color_attachments == 2 && key.mrt_mask == 3 &&
                           Ub2Vrs::AllowsCoarse(type, allow_position) &&
                           opaque_color(0) && opaque_color(1);
-        ub2_vrs_shader_safe = ps && (single || dual) &&
+        static const bool effect_vrs=[] {
+            const char* opt=std::getenv("GOW3_UB2_EFFECT_VRS");
+            return opt&&opt[0]=='1';
+        }();
+        const bool rgba8=key.num_color_attachments==1 && key.mrt_mask==1 &&
+            key.color_buffers[0].data_format==AmdGpu::DataFormat::Format8_8_8_8 &&
+            (key.color_buffers[0].num_format==AmdGpu::NumberFormat::Unorm ||
+             key.color_buffers[0].num_format==AmdGpu::NumberFormat::Srgb);
+        // Optional coarse shading of actual blended geometry, not a change
+        // in particle count. Only verified color exports with no side effects.
+        const bool effects=effect_vrs && allow_position && scheduler.Ub2BindingMemoEnabled() &&
+            type==Ub2Vrs::FragmentClass::Color && IsUb2ColorExportsOnly(modules[stage]) &&
+            rgba8 && key.blend_controls[0].enable &&
+            !sdata.multisampling.alphaToCoverageEnable && !sdata.multisampling.alphaToOneEnable;
+        ub2_vrs_shader_safe = ps && (single || dual || extended || effects) &&
             key.num_samples == 1 &&
             key.z_format != AmdGpu::DepthBuffer::ZFormat::Invalid &&
             (key.prim_type == AmdGpu::PrimitiveType::TriangleList ||
              key.prim_type == AmdGpu::PrimitiveType::TriangleStrip) &&
-            key.logic_op == AmdGpu::ColorControl::LogicOp::Copy && !key.blend_controls[0].enable &&
+            key.logic_op == AmdGpu::ColorControl::LogicOp::Copy &&
+            (!key.blend_controls[0].enable || effects) &&
             !key.motion_vectors && !sdata.multisampling.sampleShadingEnable &&
             !ps->uses_dma &&
             std::ranges::none_of(ps->buffers, [](const auto& b) { return b.is_written; }) &&
-            std::ranges::none_of(ps->images, [](const auto& i) { return i.is_written; });
+            std::ranges::none_of(ps->images, [](const auto& i) { return i.is_written || i.is_atomic; });
+        ub2_vrs_extended=ub2_vrs_shader_safe && (extended || effects);
+        ub2_vrs_effects=ub2_vrs_shader_safe && effects;
         // Both variants bake their fragment rate. Draws select a handle,
         // avoiding a driver dynamic-state call for every eligible draw.
     }

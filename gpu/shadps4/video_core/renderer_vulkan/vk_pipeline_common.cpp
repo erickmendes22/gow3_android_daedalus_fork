@@ -121,13 +121,47 @@ bool Pipeline::TryBindUb2PushTemplate(const DescriptorWrites& writes, const Shad
     }
     const auto layout = *pipeline_layout;
     const auto update = *ub2_push_template;
+    static const bool memo_enabled = [] {
+        const char* env=std::getenv("GOW3_UB2_RESOURCE_MEMO");
+        return !(env && env[0]=='0');
+    }();
+    const bool memo = memo_enabled && !IsCompute() && scheduler.Ub2BindingMemoEnabled();
+    bool write_constants=true;
+    if (memo) {
+        auto& cache=scheduler.ResourceMemo();
+        const auto changes=cache.Update(layout,
+            std::span<const void* const>{sources.data(),writes.size()},
+            std::as_bytes(std::span{&push_data,1u}));
+        write_constants=changes.constants;
+        if (Gow3Stats::enabled && !write_constants)
+            Gow3Stats::ub2_push_constants_avoided.fetch_add(1,std::memory_order_relaxed);
+        if (!changes.descriptors) {
+            if (write_constants)
+                scheduler.RecordPreservingGraphicsBindings([layout,stage_flags,push_data](vk::CommandBuffer cmd) {
+                    cmd.pushConstants(layout,stage_flags,0u,sizeof(push_data),&push_data);
+                });
+            if (Gow3Stats::enabled) {
+                Gow3Stats::ub2_descriptor_pushes_avoided.fetch_add(1,std::memory_order_relaxed);
+                Gow3Stats::ub2_descriptors_avoided.fetch_add(writes.size(),std::memory_order_relaxed);
+            }
+            return true;
+        }
+    } else {
+        scheduler.InvalidateResourceMemo();
+    }
     const auto fill = [&](std::span<Ub2DescriptorPayload::Slot> dst) {
+        if (memo) {
+            const auto slots=scheduler.ResourceMemo().Slots();
+            std::memcpy(dst.data(),slots.data(),dst.size_bytes());
+            return;
+        }
         for (size_t i = 0; i < dst.size(); ++i)
             std::memcpy(dst[i].data, sources[i], sizeof(dst[i]));
     };
-    const auto record = [layout, update, stage_flags, push_data](vk::CommandBuffer cmd,
+    const auto record = [layout, update, stage_flags, push_data, write_constants](vk::CommandBuffer cmd,
                 std::span<const Ub2DescriptorPayload::Slot> data) {
-            cmd.pushConstants(layout, stage_flags, 0u, sizeof(push_data), &push_data);
+            if (write_constants)
+                cmd.pushConstants(layout, stage_flags, 0u, sizeof(push_data), &push_data);
             VULKAN_HPP_DEFAULT_DISPATCHER.vkCmdPushDescriptorSetWithTemplateKHR(
                 static_cast<VkCommandBuffer>(cmd), static_cast<VkDescriptorUpdateTemplate>(update),
                 static_cast<VkPipelineLayout>(layout), 0, data.data());
@@ -156,6 +190,8 @@ void Pipeline::BindResources(DescriptorWrites& set_writes,
     const auto stage_flags = IsCompute() ? vk::ShaderStageFlagBits::eCompute : AllGraphicsStageBits;
     const vk::PipelineLayout layout = *pipeline_layout;
     if (TryBindUb2PushTemplate(set_writes, push_data, stage_flags)) return;
+    // Any fallback update or bind may disturb the cached push set/layout.
+    scheduler.InvalidateResourceMemo();
     scheduler.RecordPreservingGraphicsBindings([layout, stage_flags, push_data](vk::CommandBuffer cmdbuf) {
         cmdbuf.pushConstants(layout, stage_flags, 0u, sizeof(push_data), &push_data);
     });

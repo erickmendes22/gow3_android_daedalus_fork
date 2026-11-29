@@ -54,6 +54,10 @@ public:
         return !threads.empty();
     }
 
+    bool CopyBacklog() const noexcept {
+        return outstanding_batches.load(std::memory_order_relaxed)>=2;
+    }
+
     void Async(std::function<void()> task) {
         bool wake;
         {
@@ -79,6 +83,7 @@ public:
             const u64 epoch = epoch_base + epochs.size() - 1;
             ++epochs.back().pending;
             ++pending;
+            outstanding_batches.fetch_add(1,std::memory_order_relaxed);
             async_tasks.push_back({{}, epoch, std::move(items)});
             if (!recycled_batches.empty()) {
                 items = std::move(recycled_batches.back());
@@ -184,6 +189,7 @@ private:
             task.run();
         } else {
             for (const auto& item : task.items) item.run(item);
+            outstanding_batches.fetch_sub(1,std::memory_order_relaxed);
         }
         in_copy_thread = was;
         Complete(task.epoch, std::move(task.items));
@@ -291,6 +297,7 @@ private:
     std::deque<Epoch> epochs; ///< back() is open for new copies
     u64 epoch_base = 0;       ///< epoch number of epochs.front()
     std::size_t pending = 0;
+    std::atomic<unsigned> outstanding_batches{0};
     bool draining = false;
 };
 
@@ -380,6 +387,21 @@ void QueueCopy(const Item& item) {
     const auto max_bytes = ub2_pool_small ? 128 * 1024ULL : 512 * 1024ULL;
     const auto max_items = ub2_pool_small ? 64u : 256u;
     if (batch.bytes >= max_bytes || batch.items.size() >= max_items) {
+        // If both copy workers already have batches, amortize the next
+        // publication. An empty queue keeps the measured early handoff;
+        // AfterCopies and WaitAsync retain their unconditional flushes.
+        static const bool adaptive=[] {
+            const char* opt=std::getenv("GOW3_UB2_ADAPTIVE_COPY");
+            const char* low=std::getenv("GOW3_ANDROID_8GB_MEMORY");
+            return !(opt&&opt[0]=='0') && !(low&&low[0]=='1') &&
+                   !std::getenv("GOW3_ARENA_PAGE_MB");
+        }();
+        if (ub2_pool_small && adaptive && batch.bytes < 192*1024ULL &&
+            batch.items.size() < 96 && GetPool().CopyBacklog())
+            return;
+        if (Gow3Stats::enabled && ub2_pool_small &&
+            (batch.bytes>=192*1024ULL || batch.items.size()>=96))
+            Gow3Stats::ub2_copy_adaptive_batches.fetch_add(1,std::memory_order_relaxed);
         FlushBatch();
     }
 }

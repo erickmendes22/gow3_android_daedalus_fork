@@ -104,6 +104,28 @@ internal object LaunchParams {
                 LaunchOption("16", R.string.param_option_16x)),
             defaultValue = "0", descriptionRes = R.string.param_desc_anisotropy,
         ),
+        // All performance quality options are independent and default off.
+        LaunchParam(
+            key = "patch_msaa_1x", labelRes = R.string.param_ub2_msaa,
+            groupRes = R.string.param_group_performance,
+            options = listOf(LaunchOption("0", R.string.param_option_off),
+                LaunchOption("1", R.string.param_option_on)), defaultValue = "0",
+            descriptionRes = R.string.param_desc_ub2_msaa,
+        ),
+        LaunchParam(
+            key = "ub2_effect_vrs", labelRes = R.string.param_ub2_effect_vrs,
+            groupRes = R.string.param_group_performance,
+            options = listOf(LaunchOption("0", R.string.param_option_off),
+                LaunchOption("1", R.string.param_option_on)), defaultValue = "0",
+            descriptionRes = R.string.param_desc_ub2_effect_vrs,
+        ),
+        LaunchParam(
+            key = "ub2_texture_lod", labelRes = R.string.param_ub2_texture_lod,
+            groupRes = R.string.param_group_performance,
+            options = listOf(LaunchOption("0", R.string.param_option_off),
+                LaunchOption("1", R.string.param_option_on)), defaultValue = "0",
+            descriptionRes = R.string.param_desc_ub2_texture_lod,
+        ),
         LaunchParam(
             key = "fps_limit", labelRes = R.string.param_fps_limit, groupRes = R.string.param_group_performance,
             options = listOf(

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <cstdlib>
+#include <cstring>
+#include "gow3_toggles.h"
 #include <numeric>
 #include <string_view>
 
@@ -239,6 +241,7 @@ bool StreamBuffer::PrepareMap(u64 size, u64 alignment, bool allow_wait) {
     }
 
     if (offset + size > this->size_bytes) {
+        ++wrap_generation;
         // The buffer would overflow, save the amount of used watches and reset the state.
         invalidation_mark = current_watch_cursor;
         current_watch_cursor = 0;
@@ -264,6 +267,34 @@ std::pair<u8*, u64> StreamBuffer::Map(u64 size, u64 alignment, bool allow_wait) 
     }
     u8* const data = mapped_data.empty() ? nullptr : mapped_data.data() + offset;
     return {data, offset};
+}
+
+u64 StreamBuffer::CopyReadOnlyCached(const void* src,size_t size,size_t alignment,
+                                      std::uintptr_t identity) {
+    static const bool enabled=[] {
+        const char* opt=std::getenv("GOW3_UB2_FLAT_COPY_MEMO");
+        return !(opt&&opt[0]=='0');
+    }();
+    if (!enabled || !scheduler.Ub2BindingMemoEnabled() || !size ||
+        size>1024 || mapped_data.empty() || mem_type==MemoryType::HostCached)
+        return Copy(src,size,alignment);
+    if (!readonly_memo) readonly_memo=std::make_unique<std::array<ReadOnlyMemo,64>>();
+    auto& entry=(*readonly_memo)[((identity>>4)^(identity>>11))%readonly_memo->size()];
+    if (entry.valid && entry.identity==identity && entry.tick==scheduler.CurrentTick() &&
+        entry.generation==wrap_generation && entry.size==size && entry.alignment==alignment &&
+        std::memcmp(entry.bytes.data(),src,size)==0) {
+        if (Gow3Stats::enabled) {
+            Gow3Stats::ub2_flat_copy_hits.fetch_add(1,std::memory_order_relaxed);
+            Gow3Stats::ub2_flat_copy_bytes.fetch_add(size,std::memory_order_relaxed);
+        }
+        return entry.offset;
+    }
+    const u64 result=Copy(src,size,alignment);
+    std::memcpy(entry.bytes.data(),src,size);
+    entry.identity=identity; entry.tick=scheduler.CurrentTick();
+    entry.generation=wrap_generation; entry.size=size; entry.alignment=alignment;
+    entry.offset=result; entry.valid=true;
+    return result;
 }
 
 void StreamBuffer::Commit() {

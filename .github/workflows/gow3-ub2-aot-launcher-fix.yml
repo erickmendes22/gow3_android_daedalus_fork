@@ -1,4 +1,4 @@
-name: GoW III UB2 CPU memo and regional AOT compilation APK
+name: GoW III UB2 combined CPU and GPU optimization APK
 
 on:
   push:
@@ -41,6 +41,9 @@ jobs:
           /tmp/ub2-qcom-gpu-test
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_ub2_cpu_binding_memo.cpp -o /tmp/ub2-bind-memo-test
           /tmp/ub2-bind-memo-test
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_ub2_resource_memo.cpp -o /tmp/ub2-resource-memo-test
+          /tmp/ub2-resource-memo-test
+          python3 -m unittest discover -s tests -p test_ub2_optional_msaa.py
           python3 -m unittest discover -s tests -p test_ub2_aot_local.py
           python3 -m unittest discover -s tests -p test_ub2_regional_patches.py
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -I cpu tests/test_fex_android_va_probe.cpp -o /tmp/ub2-fex-va-test
@@ -92,19 +95,19 @@ jobs:
           bash android-launcher/gradlew -p android-launcher :app:assembleRelease -Pgow3Bionic=true -Pgow3BionicUboTest=true --no-daemon --max-workers=2
           mkdir -p out/ub2-delivery
           bt="$ANDROID_HOME/build-tools/36.0.0"
-          apk=out/ub2-delivery/GoW3-UB2-CPU-Memo-AOT-unsigned.apk
+          apk=out/ub2-delivery/GoW3-UB2-Combined-unsigned.apk
           "$bt/zipalign" -P 16 -f 4 android-launcher/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk "$apk"
           "$bt/zipalign" -P 16 -c -v 4 "$apk"
           python3 tools/android/bionic/validate_apk.py "$apk" --aapt "$bt/aapt" --ubo-test
           "$bt/aapt" dump badging "$apk" > out/ub2-delivery/badging.txt
-          grep "name='com.gow3.android.bionic.ub2' versionCode='2010823'" out/ub2-delivery/badging.txt
+          grep "name='com.gow3.android.bionic.ub2' versionCode='2010824'" out/ub2-delivery/badging.txt
           unzip -l "$apk" | grep 'lib/arm64-v8a/libbbrecomp.so'
           cp "$bt/lib/apksigner.jar" out/ub2-delivery/apksigner.jar
           git rev-parse HEAD > out/ub2-delivery/source-commit.txt
           (cd out/ub2-delivery && sha256sum *.apk apksigner.jar > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: gow3-ub2-cpu-memo-aot-unsigned
+          name: gow3-ub2-combined-unsigned
           path: out/ub2-delivery/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
