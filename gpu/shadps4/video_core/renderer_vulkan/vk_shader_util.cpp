@@ -21,6 +21,8 @@ struct Ub2ShaderProperties {
     bool color_exports_only;
     bool independent_wave;
     bool exact_optimized;
+    bool refined;
+    std::shared_ptr<const Ub2Matrix::Candidate> matrix;
 };
 std::unordered_map<VkShaderModule, Ub2ShaderProperties> ub2_shader_classes;
 #ifdef __ANDROID__
@@ -50,6 +52,17 @@ bool IsUb2ShaderExactOptimized(vk::ShaderModule module) {
     return it!=ub2_shader_classes.end() && it->second.exact_optimized;
 }
 
+bool IsUb2ShaderRefined(vk::ShaderModule module) {
+    std::scoped_lock lock{ub2_shader_mutex};
+    const auto it=ub2_shader_classes.find(static_cast<VkShaderModule>(module));
+    return it!=ub2_shader_classes.end() && it->second.refined;
+}
+std::shared_ptr<const Ub2Matrix::Candidate> GetUb2MatrixCandidate(vk::ShaderModule module) {
+    std::scoped_lock lock{ub2_shader_mutex};
+    const auto it=ub2_shader_classes.find(static_cast<VkShaderModule>(module));
+    return it==ub2_shader_classes.end()?nullptr:it->second.matrix;
+}
+
 vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device) {
     auto submitted=code;
 #ifdef __ANDROID__
@@ -58,7 +71,30 @@ vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device) {
         return std::getenv("BB_AOT") && (!opt || opt[0]!='0');
     }();
     Ub2ShaderExact::Result exact;
-    if(exact_enabled) exact=Ub2ShaderExact::Optimize(code);
+    bool refined=false;
+    std::vector<u32> prior_words;
+    unsigned prior_removed=0;
+    static const bool refinement_enabled=[] {
+        const char* opt=std::getenv("GOW3_UB2_SHADER_REFINED");
+        return !opt || opt[0]!='0';
+    }();
+    if(exact_enabled) {
+        exact=Ub2ShaderExact::Optimize(code);
+        if(refinement_enabled) {
+            const auto input=exact.words.empty()?code:std::span<const u32>{exact.words};
+            auto color=Ub2Matrix::ColorExact(input);
+            if(!color.words.empty()) {
+                prior_words=std::move(exact.words);
+                prior_removed=exact.removed;
+                exact.words=std::move(color.words);
+                exact.removed+=color.removed;
+                refined=true;
+            } else if(exact.words.empty()) {
+                exact.words=Ub2Matrix::DepthResolve(code);
+                if(!exact.words.empty()) {exact.removed=6;refined=true;}
+            }
+        }
+    }
     bool changed=!exact.words.empty();
     if(changed) submitted=std::span<const u32>{exact.words};
 #endif
@@ -69,6 +105,21 @@ vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device) {
 
     auto [module_result, module] = device.createShaderModule(shader_info);
 #ifdef __ANDROID__
+    if(changed && refined && !prior_words.empty() &&
+       (module_result!=vk::Result::eSuccess || !module)) {
+        if(module) device.destroyShaderModule(module);
+        exact.words=std::move(prior_words);
+        exact.removed=prior_removed;
+        submitted=std::span<const u32>{exact.words};
+        shader_info.codeSize=submitted.size_bytes();
+        shader_info.pCode=submitted.data();
+        const auto fallback=device.createShaderModule(shader_info);
+        module_result=fallback.result;
+        module=fallback.value;
+        refined=false;
+        std::printf("UB2_SHADER_EXACT fallback=previous_exact digest=%016llx\n",
+            static_cast<unsigned long long>(Ub2ShaderExact::Hash(code)));
+    }
     if(changed && (module_result!=vk::Result::eSuccess || !module)) {
         if(module) device.destroyShaderModule(module);
         shader_info.codeSize=code.size_bytes();
@@ -91,9 +142,19 @@ vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device) {
             type == Ub2Vrs::FragmentClass::Position) && Ub2QcomGpu::ColorExportsOnly(code);
         const bool independent_wave=color_exports_only ||
             (type==Ub2Vrs::FragmentClass::Unknown && Ub2QcomGpu::IndependentGraphicsWave(code));
+        static const bool matrix_enabled=[] {
+            const char* opt=std::getenv("GOW3_UB2_MATRIX");
+            return opt && opt[0]=='1';
+        }();
+        std::shared_ptr<const Ub2Matrix::Candidate> matrix;
+        if(matrix_enabled && changed) {
+            auto candidate=Ub2Matrix::Rewrite(submitted);
+            if(!candidate.words.empty())
+                matrix=std::make_shared<const Ub2Matrix::Candidate>(std::move(candidate));
+        }
         std::scoped_lock lock{ub2_shader_mutex};
         ub2_shader_classes.insert_or_assign(static_cast<VkShaderModule>(module),
-            Ub2ShaderProperties{type, color_exports_only, independent_wave, changed});
+            Ub2ShaderProperties{type, color_exports_only, independent_wave, changed,changed&&refined,std::move(matrix)});
         if(changed && ub2_exact_reported.insert(Ub2ShaderExact::Hash(code)).second) {
             std::printf("UB2_SHADER_EXACT digest=%016llx removed=%u early_sums=%u words=%zu->%zu\n",
                 static_cast<unsigned long long>(Ub2ShaderExact::Hash(code)),

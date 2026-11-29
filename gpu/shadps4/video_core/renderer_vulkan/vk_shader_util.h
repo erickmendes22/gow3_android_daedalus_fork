@@ -4,6 +4,8 @@
 #pragma once
 
 #include <span>
+#include <memory>
+#include "video_core/renderer_vulkan/ub2_matrix_exact.h"
 
 #include "common/types.h"
 #include "video_core/renderer_vulkan/vk_common.h"
@@ -21,5 +23,7 @@ Ub2Vrs::FragmentClass GetUb2VrsFragmentClass(vk::ShaderModule module);
 bool IsUb2ColorExportsOnly(vk::ShaderModule module);
 bool IsUb2IndependentGraphicsWave(vk::ShaderModule module);
 bool IsUb2ShaderExactOptimized(vk::ShaderModule module);
+std::shared_ptr<const Ub2Matrix::Candidate> GetUb2MatrixCandidate(vk::ShaderModule module);
+bool IsUb2ShaderRefined(vk::ShaderModule module);
 
 } // namespace Vulkan

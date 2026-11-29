@@ -1344,7 +1344,9 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         !predicate_blocks_vrs && !square && !FrameCapture::Active() &&
         (!pipeline->IsUb2VrsEffects() || (!regs.depth_control.depth_write_enable &&
             !regs.depth_control.stencil_enable && (num_indices>6 || num_instances>1)));
-    const vk::Pipeline handle = coarse ? pipeline->Ub2CoarseHandle() : pipeline->Handle();
+    const vk::Pipeline handle = (!square && !FrameCapture::Active())
+        ? pipeline->Ub2GuardedHandle(coarse,set_writes,push_data)
+        : (coarse?pipeline->Ub2CoarseHandle():pipeline->Handle());
     if (auto* profile=GpuProfiler::Get(); profile && profile->CensusEnabled()) {
         u32 reject=0;
         if (!vrs_eligible) reject|=1u<<0;

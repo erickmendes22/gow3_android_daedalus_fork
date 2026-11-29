@@ -4,6 +4,7 @@
 #pragma once
 
 #include <algorithm>
+#include "video_core/renderer_vulkan/ub2_matrix_exact.h"
 
 #include <boost/container/static_vector.hpp>
 #include <xxhash.h>
@@ -120,6 +121,8 @@ public:
     bool IsUb2VrsExtended() const noexcept { return ub2_vrs_extended; }
     bool IsUb2VrsEffects() const noexcept { return ub2_vrs_effects; }
     vk::Pipeline Ub2CoarseHandle() const noexcept { return *ub2_coarse_pipeline; }
+    vk::Pipeline Ub2GuardedHandle(bool coarse, const DescriptorWrites& writes,
+                                 const Shader::PushData& push) const noexcept;
 
     u16 UniformBufferMask(Shader::SwStage stage) const {
         return uniform_buffer_masks[u32(stage)];
@@ -155,6 +158,8 @@ private:
     std::optional<const Shader::Gcn::FetchShaderData> fetch_shader{};
     vk::UniquePipeline square_pipeline;
     vk::UniquePipeline ub2_coarse_pipeline;
+    vk::UniquePipeline ub2_matrix_pipeline,ub2_matrix_coarse_pipeline;
+    std::vector<Ub2Matrix::Guard> ub2_matrix_guards;
 };
 
 struct ClipDistanceShaderKey {

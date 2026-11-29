@@ -620,6 +620,9 @@ GraphicsPipeline::GraphicsPipeline(
     if (std::ranges::any_of(shader_stages, [](const auto& s) {
             return IsUb2ShaderExactOptimized(s.module);
         })) binary_directory /= "ub2-exact-v1";
+    if (std::ranges::any_of(shader_stages, [](const auto& s) {
+            return IsUb2ShaderRefined(s.module);
+        })) binary_directory /= "ub2-refined-v1";
 #endif
     auto [pipeline_result, pipe] =
         CreateCachedGraphicsPipeline(device, pipeline_cache, pipeline_info, key,
@@ -691,8 +694,67 @@ GraphicsPipeline::GraphicsPipeline(
         square_pipeline = std::move(square);
         SetObjectName(device, *square_pipeline, "Graphics Pipeline {} squaring pass", debug_str);
     }
+#ifdef __ANDROID__
+    if(qcom_qualified && scheduler.Ub2BindingMemoEnabled() && !needs_square_pass &&
+       !key.motion_vectors) {
+        auto variant_stages=shader_stages;
+        const auto vertex=std::ranges::find_if(variant_stages,[](const auto& stage){
+            return stage.stage==vk::ShaderStageFlagBits::eVertex;
+        });
+        if(vertex!=variant_stages.end()) {
+            if(const auto candidate=GetUb2MatrixCandidate(vertex->module)) {
+                const vk::ShaderModuleCreateInfo module_ci{
+                    .codeSize=candidate->words.size()*sizeof(u32),
+                    .pCode=candidate->words.data(),
+                };
+                auto [module_status,matrix_module]=device.createShaderModuleUnique(module_ci);
+                if(module_status==vk::Result::eSuccess && matrix_module) {
+                    vertex->module=*matrix_module;
+                    auto matrix_info=pipeline_info;
+                    matrix_info.pStages=variant_stages.data();
+                    const auto directory=binary_directory/"ub2-matrix-v1";
+                    auto [status,alternative]=CreateCachedGraphicsPipeline(device,pipeline_cache,
+                        matrix_info,key,instance.GetPipelineBinaryGlobalKey(),directory);
+                    if(status==vk::Result::eSuccess && alternative) {
+                        ub2_matrix_pipeline=std::move(alternative);
+                        ub2_matrix_guards=candidate->guards;
+                        if(ub2_coarse_pipeline) {
+                            auto coarse_rate=shading_rate_ci;
+                            coarse_rate.fragmentSize=vk::Extent2D{2,2};
+                            matrix_info.pNext=&coarse_rate;
+                            auto [coarse_status,alternative_coarse]=CreateCachedGraphicsPipeline(
+                                device,pipeline_cache,matrix_info,key,instance.GetPipelineBinaryGlobalKey(),directory);
+                            if(coarse_status==vk::Result::eSuccess && alternative_coarse)
+                                ub2_matrix_coarse_pipeline=std::move(alternative_coarse);
+                        }
+                        std::printf("UB2_MATRIX_PIPELINE groups=%u guards=%zu coarse=%u\n",
+                            candidate->groups,ub2_matrix_guards.size(),unsigned(bool(ub2_matrix_coarse_pipeline)));
+                    }
+                }
+            }
+        }
+    }
+#endif
     g_gow3_pipeline_total_ns += NsSince(started);
     ++g_gow3_pipelines_built;
+}
+
+vk::Pipeline GraphicsPipeline::Ub2GuardedHandle(bool coarse,const DescriptorWrites& writes,
+                                                 const Shader::PushData& push) const noexcept {
+    const auto original=coarse?Ub2CoarseHandle():Handle();
+    const auto& alternate=coarse?ub2_matrix_coarse_pipeline:ub2_matrix_pipeline;
+    if(!alternate || ub2_matrix_guards.empty())return original;
+    static_assert(Shader::PushData::BufOffsetIndex==8);
+    for(const auto& g:ub2_matrix_guards) {
+        if(g.binding>=writes.size()||g.push_index>=push.buf_offsets.size())return original;
+        const auto& w=writes[g.binding];
+        if(w.dstBinding!=g.binding||w.dstArrayElement||w.descriptorCount!=1||w.pNext||
+           w.descriptorType!=vk::DescriptorType::eStorageBuffer||!w.pBufferInfo)
+            return original;
+        const auto& b=*w.pBufferInfo;
+        if(!Ub2Matrix::SafeRange(bool(b.buffer),true,b.offset,b.range,push.buf_offsets[g.push_index]))return original;
+    }
+    return *alternate;
 }
 
 GraphicsPipeline::~GraphicsPipeline() = default;
