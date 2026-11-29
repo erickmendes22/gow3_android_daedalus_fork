@@ -30,7 +30,7 @@ class SubmitThrottleR6(unittest.TestCase):
         self.assertIn('WaitDiagnostics::Get().Add("submit_throttle", 0, 0, elapsed)',S)
         self.assertIn("GOW3_MALI_UNLOCKED_SUBMIT_THROTTLE:-1",RUN)
         self.assertIn("PANVK_KBASE_GPU_SEMAPHORE_WAITS:-0",RUN)
-        self.assertIn("GOW3_VK_MAX_IN_FLIGHT:-2",RUN)
+        self.assertIn("GOW3_VK_MAX_IN_FLIGHT:-8",RUN)
     def test_failure_reports_original_wait_site(self):
         sem=(V/"vk_semaphore.cpp").read_text()
         self.assertIn("caller.file_name(), caller.line(), caller.function_name()",sem)
@@ -41,5 +41,5 @@ class SubmitThrottleR6(unittest.TestCase):
         for flag in ("GOW3_MALI_BC_ALIAS_RETIRE","GOW3_MALI_EAGER_COMPLETED_RETIRE"):
             self.assertIn(flag+":-2",RUN)
         self.assertIn("GOW3_DEFERRED_READBACK:-1",RUN)
-        self.assertIn("export GOW3_STALE_READBACK=0",RUN)
+        self.assertIn("export GOW3_STALE_READBACK=${GOW3_STALE_READBACK:-1}",RUN)
 if __name__=="__main__": unittest.main()

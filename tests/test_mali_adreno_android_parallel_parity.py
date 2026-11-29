@@ -8,12 +8,11 @@ H=(R/'gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.h').read_text()
 D=(R/'gpu/shadps4/video_core/renderer_vulkan/vk_draw_prep.cpp').read_text()
 S=(R/'gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp').read_text()
 class MaliParity(unittest.TestCase):
-    def test_android_adreno_8_and_2_defaults(self):
+    def test_android_bounded_submission_defaults(self):
         self.assertIn('GOW3_VK_MAX_IN_FLIGHT=${GOW3_VK_MAX_IN_FLIGHT:-8}',SH)
         # PanVK reverted its explicitly observed 1-worker baseline; Adreno
         # stays on the renderer's ordinary two-worker fallback.
         self.assertIn('GOW3_GPU_COMPILER_WORKERS=${GOW3_GPU_COMPILER_WORKERS:-1}',SH)
-        self.assertIn('GOW3_VK_MAX_IN_FLIGHT=${GOW3_VK_MAX_IN_FLIGHT:-2}',SH)
         self.assertIn('work_semaphore.Wait(signal_value - MaxAndroidInFlightSubmissions);',S)
         self.assertIn('return u64{8};',S)
     def test_both_android_drivers_use_zero_prep_by_default(self):

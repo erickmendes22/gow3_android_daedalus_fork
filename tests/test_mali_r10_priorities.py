@@ -55,7 +55,7 @@ class R10Priorities(unittest.TestCase):
     def test_r11_preserves_strict_cpu_faults_and_canonical_state(self):
         header=(T/"texture_cache.h").read_text()
         self.assertIn("stale_readbacks || mali_exact_readback_ranges",header)
-        self.assertIn("stale_readbacks && source == ReadbackSource::CpuWrite",C)
+        self.assertIn("stale_readbacks && !UsesMaliStaleReadbacks() && source == ReadbackSource::CpuWrite",C)
         self.assertIn("source == ReadbackSource::BufferForImage",C)
         self.assertNotIn("source == ReadbackSource::ImageRefresh ||",C)
         self.assertIn("source == ReadbackSource::ImageFree",C)

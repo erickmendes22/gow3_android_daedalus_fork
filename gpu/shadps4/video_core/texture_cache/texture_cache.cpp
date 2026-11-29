@@ -205,10 +205,10 @@ bool TextureCache::ResolveReadbacks(VAddr address, u64 size, bool assume_locks,
         (source == ReadbackSource::BufferForImage || source == ReadbackSource::ImageFree);
     {
         std::scoped_lock lock{readback_mutex};
-        // Stale mode, byte rule: God of War III writes every frame to the page that holds a
-        // 1x1 exposure copy, but not to its bytes. That write need not wait for the GPU: the
-        // copy only stops protecting its page and is still published when the GPU is done.
-        if (stale_readbacks && source == ReadbackSource::CpuWrite) {
+        // Keep Mali pages write-protected until publication. Releasing the
+        // page for a disjoint write also leaves later overlapping writes
+        // unprotected against the copy that is still pending.
+        if (stale_readbacks && !UsesMaliStaleReadbacks() && source == ReadbackSource::CpuWrite) {
             readbacks_released += pending_readbacks.ReleaseOutside(address, size, 64_KB,
                 [this](auto& entry) { WatchReadback<false>(entry.address, entry.size); });
         }
@@ -357,6 +357,9 @@ void TextureCache::ReportImageCreates() {
 }
 
 void TextureCache::PrefetchTinyReadback(ImageId image_id) {
+    // The guest can read the last published value in this mode. Batch the
+    // next copy with ordinary EOP work instead of submitting at the draw.
+    if (UsesMaliStaleReadbacks()) return;
     static const bool enabled = [] {
         const char* opt = std::getenv("GOW3_MALI_TINY_PRODUCER_PREFETCH");
         const char* pipe = std::getenv("GOW3_DRAW_PIPE");
@@ -651,6 +654,9 @@ void TextureCache::ProcessDownloadImages(bool tiny_only) {
 }
 
 void TextureCache::SubmitPendingReadbacks(bool tiny_only) {
+    // Beta 3 records downloads at EOP. Normal submissions, explicit
+    // consumers and queue-budget pressure still send the pending copies.
+    if (UsesMaliStaleReadbacks()) return;
     static const bool enabled = [] {
         const char* value = std::getenv("GOW3_MALI_EARLY_READBACK_SUBMIT");
         return value && value[0] == '1';

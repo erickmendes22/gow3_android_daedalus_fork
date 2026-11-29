@@ -135,6 +135,9 @@ public:
 
     /// Schedules a copy of pending images for download back to CPU memory.
     void ProcessDownloadImages(bool tiny_only = false);
+    [[nodiscard]] bool UsesMaliStaleReadbacks() const noexcept {
+        return mali_exact_readback_ranges && stale_readbacks;
+    }
     void SubmitPendingReadbacks(bool tiny_only = false);
     void PrefetchTinyReadback(ImageId image_id);
     void MaybeSubmitTextureBatch();

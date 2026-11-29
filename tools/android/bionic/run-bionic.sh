@@ -365,16 +365,9 @@ case "${GOW3_VULKAN_DRIVER:-}" in
       export GOW3_MALI_ASYNC_DRAW_WAIT=${GOW3_MALI_ASYNC_DRAW_WAIT:-0}
       export GOW3_BACKGROUND_WARMUP=${GOW3_BACKGROUND_WARMUP:-1}
       export GOW3_MALI_PREPARE_CACHED_PIPELINES=${GOW3_MALI_PREPARE_CACHED_PIPELINES:-1}
-      # The measured submit_throttle total was <1 ms over several seconds
-      # even with cap=4. Restore the proven cap=2 to avoid changing two
-      # variables while verifying parallel GPU draw preparation.
-      # =4 remains available to benchmark the queue independently.
-      # On the 0c61ef0c G720 capture, queue depth 8 did not reduce
-      # submit_throttle (0.07 ms over the 780 ms allocation spike window)
-      # and PM4 wall still regressed. Revert to the prior conservative
-      # PanVK queue depth of 2; Adreno remains unchanged.
-      # =8 explicitly re-enables the parity experiment.
-      export GOW3_VK_MAX_IN_FLIGHT=${GOW3_VK_MAX_IN_FLIGHT:-2}
+      # Match Beta 3's bounded submission window. Host copies, Vulkan
+      # timeline waits and the separate guest-frame limit retain their order.
+      export GOW3_VK_MAX_IN_FLIGHT=${GOW3_VK_MAX_IN_FLIGHT:-8}
       # Bachata-style pending GPU tick cache; set 0 for old polling behavior.
       export GOW3_MALI_CACHED_PENDING_TICKS=${GOW3_MALI_CACHED_PENDING_TICKS:-1}
       # Avoid a global buffer barrier on unrelated image layout transitions.
@@ -412,11 +405,10 @@ case "${GOW3_VULKAN_DRIVER:-}" in
         *) mali_frames_ahead=2 ;;
       esac
       export GOW3_FRAMES_AHEAD=${GOW3_FRAMES_AHEAD:-$mali_frames_ahead}
-      # The latest log attributes >3 s per interval to synchronous
-      # ProcessDownloadImages -> Finish, not to uploads. Use the bounded,
-      # strictly watched readback queue; stale guest reads remain forbidden.
+      # Honor the persisted readback choice. Beta 3 lets CPU reads use the
+      # last published copy while deferred writes still wait on the GPU.
       export GOW3_DEFERRED_READBACK=${GOW3_DEFERRED_READBACK:-1}
-      export GOW3_STALE_READBACK=0
+      export GOW3_STALE_READBACK=${GOW3_STALE_READBACK:-1}
       export GOW3_MALI_COALESCE_DOWNLOADS=${GOW3_MALI_COALESCE_DOWNLOADS:-1}
       export GOW3_MALI_STAGING_PRESSURE_RECLAIM=${GOW3_MALI_STAGING_PRESSURE_RECLAIM:-1}
       echo "Mali Beta3 ports: coalesce_downloads=$GOW3_MALI_COALESCE_DOWNLOADS staging_pressure_reclaim=$GOW3_MALI_STAGING_PRESSURE_RECLAIM"
@@ -479,7 +471,7 @@ case "${GOW3_VULKAN_DRIVER:-}" in
           printf '%s\n' 'Previews at most 960x540 BMP; stage metadata and MALI_VIDEOOUT_SKIP recorded in android-game.log.'
         } > "$GOW3_MALI_CAPTURE_DIR/README.txt"
       fi
-      echo "PanVK Mali safety: compile=$GOW3_GPU_COMPILER_WORKERS async_worker_wait=$GOW3_MALI_ASYNC_DRAW_WAIT warmup=$([ "$GOW3_BACKGROUND_WARMUP" = 0 ] && echo off || echo safe) gpu_submits=$GOW3_VK_MAX_IN_FLIGHT pending_tick_cache=$GOW3_MALI_CACHED_PENDING_TICKS image_barrier_split=$GOW3_MALI_IMAGE_BARRIER_SPLIT local_buffer_barriers=$GOW3_MALI_LOCAL_BUFFER_BARRIERS image_rar_elide=$GOW3_MALI_IMAGE_RAR_ELIDE frames_ahead=$GOW3_FRAMES_AHEAD deferred=$GOW3_DEFERRED_READBACK stale=off canonical_index=$GOW3_MALI_CANONICAL_INDEX_BIND hot_shape_protect=$GOW3_MALI_PROTECT_HOT_IMAGE_SHAPES partial_views=off capture=$GOW3_MALI_AUTOCAPTURE cpu_snapshots=$GOW3_MALI_CPU_SNAPSHOTS trace=$GOW3_MALI_VISUAL_TRACE probe=$GOW3_MALI_PRESENT_PROBE app_trace=$GOW3_MALI_PRESENT_TRACE present_reduce=$GOW3_MALI_PRESENT_REDUCE gc_clean_first=$GOW3_MALI_GC_CLEAN_FIRST gc_pressure_pct=$GOW3_MALI_GC_PRESSURE_PCT gc_trigger_pct=$GOW3_MALI_GC_TRIGGER_PCT prep_workers=$GOW3_PREP_WORKERS pm4_checksum_always=$GOW3_PM4_CHECKSUM_ALWAYS pm4_dirty_always=$GOW3_PM4_DIRTY_ALWAYS fex_l2=$GOW3_FEX_L2_CACHE pm4_idle_us=$GOW3_MALI_PM4_IDLE_BACKOFF_US pm4_yield_batch=$GOW3_MALI_PM4_YIELD_BATCH inline_texture_sets=$GOW3_MALI_INLINE_TEXTURE_SETS ubo=$GOW3_UBO afbc_color_rt=$GOW3_MALI_AFBC_COLOR_RT bc_pool=$GOW3_MALI_BC_IMAGE_POOL rgba128_pool=$GOW3_MALI_RGBA128_IMAGE_POOL transient_pool=$GOW3_MALI_TRANSIENT_IMAGE_POOL transient_rebind_last=$GOW3_MALI_TRANSIENT_REBIND_LAST memory_rebind=$GOW3_MALI_REBIND_RETIRED_MEMORY scene_retention=$GOW3_MALI_SCENE_IMAGE_RETENTION bc_alias_retire=$GOW3_MALI_BC_ALIAS_RETIRE eager_completed_retire=$GOW3_MALI_EAGER_COMPLETED_RETIRE vma_block_mib=$GOW3_MALI_VMA_BLOCK_MIB async_ahb=$GOW3_MALI_ASYNC_PRESENT panvk_gpu_waits=$PANVK_KBASE_GPU_SEMAPHORE_WAITS panvk_tiler_recycle=$PANVK_KBASE_SKIP_HEAP_OPS panvk_zs_preload=$PANVK_ZS_PRELOAD_ALWAYS perf_stats=$GOW3_MALI_PERF_STATS frame_stats=$GOW3_FRAME_STATS videodec_nv12_direct=$GOW3_VIDEODEC_NV12_DIRECT sampling=1/32 report=5s native_ahb=$GOW3_MALI_NATIVE_AHB ahb_output=${GOW3_SCREEN_W:-0}x${GOW3_SCREEN_H:-0} buffers=$GOW3_PRESENT_BUFFERS fast_copy=$GOW3_MALI_AHB_FAST_COPY"
+      echo "PanVK Mali safety: compile=$GOW3_GPU_COMPILER_WORKERS async_worker_wait=$GOW3_MALI_ASYNC_DRAW_WAIT warmup=$([ "$GOW3_BACKGROUND_WARMUP" = 0 ] && echo off || echo safe) gpu_submits=$GOW3_VK_MAX_IN_FLIGHT pending_tick_cache=$GOW3_MALI_CACHED_PENDING_TICKS image_barrier_split=$GOW3_MALI_IMAGE_BARRIER_SPLIT local_buffer_barriers=$GOW3_MALI_LOCAL_BUFFER_BARRIERS image_rar_elide=$GOW3_MALI_IMAGE_RAR_ELIDE frames_ahead=$GOW3_FRAMES_AHEAD deferred=$GOW3_DEFERRED_READBACK stale=$GOW3_STALE_READBACK canonical_index=$GOW3_MALI_CANONICAL_INDEX_BIND hot_shape_protect=$GOW3_MALI_PROTECT_HOT_IMAGE_SHAPES partial_views=off capture=$GOW3_MALI_AUTOCAPTURE cpu_snapshots=$GOW3_MALI_CPU_SNAPSHOTS trace=$GOW3_MALI_VISUAL_TRACE probe=$GOW3_MALI_PRESENT_PROBE app_trace=$GOW3_MALI_PRESENT_TRACE present_reduce=$GOW3_MALI_PRESENT_REDUCE gc_clean_first=$GOW3_MALI_GC_CLEAN_FIRST gc_pressure_pct=$GOW3_MALI_GC_PRESSURE_PCT gc_trigger_pct=$GOW3_MALI_GC_TRIGGER_PCT prep_workers=$GOW3_PREP_WORKERS pm4_checksum_always=$GOW3_PM4_CHECKSUM_ALWAYS pm4_dirty_always=$GOW3_PM4_DIRTY_ALWAYS fex_l2=$GOW3_FEX_L2_CACHE pm4_idle_us=$GOW3_MALI_PM4_IDLE_BACKOFF_US pm4_yield_batch=$GOW3_MALI_PM4_YIELD_BATCH inline_texture_sets=$GOW3_MALI_INLINE_TEXTURE_SETS ubo=$GOW3_UBO afbc_color_rt=$GOW3_MALI_AFBC_COLOR_RT bc_pool=$GOW3_MALI_BC_IMAGE_POOL rgba128_pool=$GOW3_MALI_RGBA128_IMAGE_POOL transient_pool=$GOW3_MALI_TRANSIENT_IMAGE_POOL transient_rebind_last=$GOW3_MALI_TRANSIENT_REBIND_LAST memory_rebind=$GOW3_MALI_REBIND_RETIRED_MEMORY scene_retention=$GOW3_MALI_SCENE_IMAGE_RETENTION bc_alias_retire=$GOW3_MALI_BC_ALIAS_RETIRE eager_completed_retire=$GOW3_MALI_EAGER_COMPLETED_RETIRE vma_block_mib=$GOW3_MALI_VMA_BLOCK_MIB async_ahb=$GOW3_MALI_ASYNC_PRESENT panvk_gpu_waits=$PANVK_KBASE_GPU_SEMAPHORE_WAITS panvk_tiler_recycle=$PANVK_KBASE_SKIP_HEAP_OPS panvk_zs_preload=$PANVK_ZS_PRELOAD_ALWAYS perf_stats=$GOW3_MALI_PERF_STATS frame_stats=$GOW3_FRAME_STATS videodec_nv12_direct=$GOW3_VIDEODEC_NV12_DIRECT sampling=1/32 report=5s native_ahb=$GOW3_MALI_NATIVE_AHB ahb_output=${GOW3_SCREEN_W:-0}x${GOW3_SCREEN_H:-0} buffers=$GOW3_PRESENT_BUFFERS fast_copy=$GOW3_MALI_AHB_FAST_COPY"
     fi
     ;;
 esac

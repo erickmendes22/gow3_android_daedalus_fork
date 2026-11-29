@@ -12,21 +12,35 @@ import java.io.File
  */
 internal object Gow3Ini {
     private const val MALI_PROFILE_VERSION = "mali_performance_defaults_v1"
+    private const val MALI_READBACK_VERSION = "mali_beta_readback_defaults_v1"
 
     @Synchronized
     fun applyMaliPerformanceDefaults(path: File, isMali: () -> Boolean): Boolean {
-        if (read(path)[MALI_PROFILE_VERSION] == "1" || !isMali()) return true
-        return write(path, mapOf(
-            MALI_PROFILE_VERSION to "1",
-            "render_resolution" to "360p",
-            "restart_unconfirmed" to "0",
-            "patch_disable_ssao" to "1",
-            "patch_disable_motion_blur" to "1",
-            "patch_disable_dof" to "1",
-            "patch_disable_bloom" to "1",
-            "patch_disable_soft_particles" to "1",
-            "disable_dynamic_shadows" to "1",
-        ))
+        val existing = read(path)
+        val applyGraphics = existing[MALI_PROFILE_VERSION] != "1"
+        val applyReadback = existing[MALI_READBACK_VERSION] != "1"
+        if ((!applyGraphics && !applyReadback) || !isMali()) return true
+        val updates = mutableMapOf<String, String>()
+        if (applyGraphics) {
+            updates.putAll(mapOf(
+                MALI_PROFILE_VERSION to "1",
+                "render_resolution" to "360p",
+                "restart_unconfirmed" to "0",
+                "patch_disable_ssao" to "1",
+                "patch_disable_motion_blur" to "1",
+                "patch_disable_dof" to "1",
+                "patch_disable_bloom" to "1",
+                "patch_disable_soft_particles" to "1",
+                "disable_dynamic_shadows" to "1",
+            ))
+        }
+        if (applyReadback) {
+            // Older Mali builds forced the readback switch off at launch
+            // and could write that forced value back to the settings file.
+            updates[MALI_READBACK_VERSION] = "1"
+            updates["stale_readback"] = "1"
+        }
+        return write(path, updates)
     }
 
     /** 将 key=value 行解析为映射；`#` 注释和空行被忽略。文件缺失 -> 返回空映射。 */

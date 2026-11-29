@@ -30,7 +30,7 @@ class TickPriority(unittest.TestCase):
         self.assertIn('std::getenv("GOW3_MALI_GPU_TICK_PROFILE")',d)
         self.assertIn("if (!TickProfileEnabled()) return;",d)
         sh=(ROOT/"tools/android/bionic/run-bionic.sh").read_text()
-        self.assertIn('GOW3_VK_MAX_IN_FLIGHT:-2',sh)
+        self.assertIn('GOW3_VK_MAX_IN_FLIGHT:-8',sh)
         self.assertIn('GOW3_MALI_SHADER_STAGE_BARRIERS:-1',sh)
     def test_bulk_upload_keeps_completion_epoch(self):
         pool=(ROOT/"gpu/shim/gow3_copy.cpp").read_text()
@@ -58,7 +58,7 @@ class TickPriority(unittest.TestCase):
         self.assertIn("FreeDeferred(entry.payload, entry.tick)",c)
         sh=(ROOT/"tools/android/bionic/run-bionic.sh").read_text()
         self.assertIn("GOW3_DEFERRED_READBACK:-1",sh)
-        self.assertIn("export GOW3_STALE_READBACK=0",sh)
+        self.assertIn("export GOW3_STALE_READBACK=${GOW3_STALE_READBACK:-1}",sh)
     def test_canonical_direct_index_not_indirect(self):
         r=(V/"vk_rasterizer.cpp").read_text()
         self.assertIn("CanonicalMaliDirectIndexBind(index_bind.offset",r)

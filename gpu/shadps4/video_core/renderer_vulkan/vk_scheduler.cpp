@@ -980,7 +980,6 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
                 (unsigned long long)info.diagnostic_upload_bytes, phase);
     };
     heavy_phase("begin");
-    // Compare Bachata's deeper timeline queue with GoW3's old PanVK cap=2.
     // Only one out of 32 lock/record/submit operations are timed.
     const bool mali_submit_sample = MaliPerfStats::SampleSubmit();
     std::unique_lock order{mali_submission_order_mutex, std::defer_lock};
@@ -1003,9 +1002,6 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
     // exact, already submitted GPU tick only if the producer outruns the GPU.
     // Readback demand paths retain their own mandatory waits; no guest memory
     // becomes visible until its matching timeline tick is complete.
-    // PanVK's experimental Mali path needs a shallower GPU queue to avoid
-    // building up driver allocations and unbounded outstanding work.
-    // Default is unchanged for Adreno/desktop.
     static const u64 MaxAndroidInFlightSubmissions = [] {
         const char* value = std::getenv("GOW3_VK_MAX_IN_FLIGHT");
         if (value && *value) {

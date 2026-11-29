@@ -43,6 +43,22 @@ class Gow3IniTest {
         assertFalse(file.exists())
         assertTrue(Gow3Ini.applyMaliPerformanceDefaults(file) { true })
         assertEquals("360p", Gow3Ini.read(file)["render_resolution"])
+        assertEquals("1", Gow3Ini.read(file)["stale_readback"])
+    }
+
+    @Test
+    fun `Mali upgrade enables Beta readback once and preserves current graphics choices`() {
+        val file = File(tempDir(), "gow3.ini")
+        file.writeText("mali_performance_defaults_v1=1\nrender_resolution=540p\npatch_disable_bloom=0\nstale_readback=0\n")
+        assertTrue(Gow3Ini.applyMaliPerformanceDefaults(file) { true })
+        val migrated = Gow3Ini.read(file)
+        assertEquals("540p", migrated["render_resolution"])
+        assertEquals("0", migrated["patch_disable_bloom"])
+        assertEquals("1", migrated["stale_readback"])
+
+        assertTrue(Gow3Ini.write(file, mapOf("stale_readback" to "0")))
+        assertTrue(Gow3Ini.applyMaliPerformanceDefaults(file) { error("already migrated") })
+        assertEquals("0", Gow3Ini.read(file)["stale_readback"])
     }
 
     @Test

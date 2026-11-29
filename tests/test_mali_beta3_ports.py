@@ -36,10 +36,26 @@ class Beta3Ports(unittest.TestCase):
         s=(V/"buffer_cache/buffer_cache.cpp").read_text().split("void BufferCache::DownloadMemory(",1)[1].split("namespace {",1)[0]
         self.assertLess(s.index("CoalesceAdjacentCopies(copies)"),s.index("runtime.CopyBuffer("))
         self.assertLess(s.index("scheduler.Finish();"),s.index("memory->TryWriteBacking"))
-    def test_beta_frame_overlap_preserves_exact_readbacks(self):
+    def test_beta_frame_overlap_and_readback_defaults(self):
         r=(R/"tools/android/bionic/run-bionic.sh").read_text()
         self.assertIn("GOW3_MALI_COALESCE_DOWNLOADS:-1",r)
         self.assertIn("GOW3_MALI_STAGING_PRESSURE_RECLAIM:-1",r)
-        self.assertIn("export GOW3_STALE_READBACK=0",r)
+        self.assertIn("GOW3_VK_MAX_IN_FLIGHT:-8",r)
+        self.assertIn("export GOW3_STALE_READBACK=${GOW3_STALE_READBACK:-1}",r)
         self.assertIn("export GOW3_FRAMES_AHEAD=${GOW3_FRAMES_AHEAD:-$mali_frames_ahead}",r)
+
+    def test_beta_readback_batches_at_eop_without_dropping_write_protection(self):
+        cache = (V/"texture_cache/texture_cache.cpp").read_text()
+        prefetch = cache.split("void TextureCache::PrefetchTinyReadback(",1)[1].split(
+            "TextureCache::TakeTinyPrefetch",1)[0]
+        submit = cache.split("void TextureCache::SubmitPendingReadbacks(",1)[1].split(
+            "TextureCache::RecordImageDownload",1)[0]
+        for path in (prefetch, submit):
+            self.assertLess(path.index("if (UsesMaliStaleReadbacks()) return;"),
+                            path.index("scheduler.Flush();"))
+        self.assertIn("stale_readbacks && !UsesMaliStaleReadbacks() && source == ReadbackSource::CpuWrite",cache)
+        self.assertIn("tracker.UpdatePageWatchers<track, false>(address, size)",cache)
+        self.assertIn("if (entry.watched) WatchReadback<false>(entry.address, entry.size)",cache)
+        raster = (V/"renderer_vulkan/vk_rasterizer.cpp").read_text()
+        self.assertIn("if (tiny_first && !texture_cache.UsesMaliStaleReadbacks())",raster)
 if __name__=="__main__": unittest.main()

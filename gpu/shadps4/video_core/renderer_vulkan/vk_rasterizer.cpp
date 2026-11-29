@@ -3881,7 +3881,7 @@ void Rasterizer::ProcessDownloadImages() {
         const char* opt = std::getenv("GOW3_MALI_TINY_READBACK_FIRST");
         return opt && opt[0] == '1';
     }();
-    if (tiny_first) {
+    if (tiny_first && !texture_cache.UsesMaliStaleReadbacks()) {
         texture_cache.ProcessDownloadImages(true);
         texture_cache.SubmitPendingReadbacks(true);
     }
