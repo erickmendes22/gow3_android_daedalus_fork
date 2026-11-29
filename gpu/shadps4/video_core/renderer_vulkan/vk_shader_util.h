@@ -16,7 +16,9 @@ namespace Vulkan {
  * @param code The SPIR-V bytecode data.
  * @param device The vulkan device handle
  */
-vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device);
+vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device, u64 guest_hash = 0);
+void ConfigureUb2ShaderPolicy(vk::Device device, bool enabled);
+vk::UniqueShaderModule CreateUb2EarlyModule(vk::Device device, vk::ShaderModule original);
 Ub2Vrs::FragmentClass GetUb2VrsFragmentClass(vk::ShaderModule module);
 
 } // namespace Vulkan

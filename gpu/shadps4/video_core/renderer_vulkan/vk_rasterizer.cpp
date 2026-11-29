@@ -1164,7 +1164,10 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     }
 
     if (needs_barrier) {
-        runtime.FlushBarriers();
+        runtime.FlushBarriers(scheduler.Ub2GpuPassPolicy() &&
+                              !buffer_cache.UsesDenseArenas() && !draw_pipe &&
+                              !upscaler->Enabled() && !scene_targets->Reduced() &&
+                              !FrameCapture::Active());
     }
 
     // gow3: screen-space (clip disabled) draws into the upscaler's output-size images.
@@ -3297,12 +3300,24 @@ RenderState Rasterizer::BeginRenderingFull(const GraphicsPipeline* pipeline) {
                                     ? vk::ImageLayout::eDepthReadOnlyStencilAttachmentOptimal
                                 : has_stencil ? vk::ImageLayout::eDepthStencilReadOnlyOptimal
                                               : vk::ImageLayout::eDepthReadOnlyOptimal;
+        // Match the actual STORE_OP_NONE policy on read-only depth/stencil
+        // attachments. Do not advertise a write when neither aspect changes.
+        const bool readonly = new_layout == vk::ImageLayout::eDepthStencilReadOnlyOptimal ||
+            (new_layout == vk::ImageLayout::eDepthReadOnlyOptimal &&
+             !regs.depth_buffer.StencilValid());
+        const bool skip_store = !reduced && !upscaler->Enabled() &&
+            Ub2RenderPolicy::SkipDepthStore(scheduler.Ub2GpuPassPolicy(), readonly,
+                regs.depth_buffer.DepthValid() || regs.depth_buffer.StencilValid(),
+                is_depth_clear, is_stencil_clear);
+        vk::AccessFlags2 depth_access = vk::AccessFlagBits2::eDepthStencilAttachmentRead;
+        if (!skip_store)
+            depth_access |= vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
+        else if (Gow3Stats::enabled)
+            Gow3Stats::ub2_readonly_depth_accesses.fetch_add(1, std::memory_order_relaxed);
         if (!reduced) needs_barrier |= runtime.Transit(&image, new_layout,
                                          vk::PipelineStageFlagBits2::eEarlyFragmentTests |
                                              vk::PipelineStageFlagBits2::eLateFragmentTests,
-                                         vk::AccessFlagBits2::eDepthStencilAttachmentWrite |
-                                             vk::AccessFlagBits2::eDepthStencilAttachmentRead,
-                                         desc.view_info.range);
+                                         depth_access, desc.view_info.range);
 
         state.width = std::min<u32>(state.width, image.info.size.width);
         state.height = std::min<u32>(state.height, image.info.size.height);

@@ -13,6 +13,13 @@ struct State {
     unsigned width=1280,height=720,num_layers=1,num_color_attachments=1;
 };
 int main() {
+    static_assert(RetainBufferReads(true,true,false,false,0));
+    static_assert(RetainBufferReads(true,true,false,false,63));
+    static_assert(!RetainBufferReads(true,true,false,false,64));
+    static_assert(!RetainBufferReads(false,true,false,false,0));
+    static_assert(!RetainBufferReads(true,false,false,false,0));
+    static_assert(!RetainBufferReads(true,true,true,false,0));
+    static_assert(!RetainBufferReads(true,true,false,true,0));
     State a;
     a.color_attachments[0]={1,2,1};
     a.depth_stencil_attachment={3,4,0,true,true,true,false};

@@ -29,4 +29,10 @@ constexpr bool SkipDepthStore(bool qualified, bool readonly_layout, bool attache
                               bool depth_clear, bool stencil_clear) {
     return qualified && readonly_layout && attached && !depth_clear && !stencil_clear;
 }
+// Read-only execution dependencies may be retained only when every
+// tracked hazard is absent. Limit the number of retained epochs.
+constexpr bool RetainBufferReads(bool qualified, bool has_reads, bool has_writes,
+                                  bool hazard, unsigned retained) noexcept {
+    return qualified && has_reads && !has_writes && !hazard && retained < 64;
+}
 } // namespace Vulkan::Ub2RenderPolicy

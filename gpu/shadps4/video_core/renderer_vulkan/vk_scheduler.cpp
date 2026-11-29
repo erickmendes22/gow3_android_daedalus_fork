@@ -527,7 +527,17 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
                !(opt_out && opt_out[0] == '1');
     }();
     if (bounded_submit && signal_value > MaxAndroidInFlightSubmissions) {
-        work_semaphore.Wait(signal_value - MaxAndroidInFlightSubmissions);
+        const u64 oldest = signal_value - MaxAndroidInFlightSubmissions;
+        // Publish the remaining commands before an unavoidable GPU wait.
+        // Recorder work can overlap the wait, without changing the limit,
+        // submission order, or guest visibility of any memory.
+        if (ub2_gpu_pass_policy && recording_threaded && !work_semaphore.IsFree(oldest) &&
+            (!full_chunks.empty() || !CurrentChunk().Empty())) {
+            KickRecording(true);
+            if (Gow3Stats::enabled)
+                Gow3Stats::ub2_submit_overlap.fetch_add(1, std::memory_order_relaxed);
+        }
+        work_semaphore.Wait(oldest);
     }
 
 #if TRACY_GPU_ENABLED

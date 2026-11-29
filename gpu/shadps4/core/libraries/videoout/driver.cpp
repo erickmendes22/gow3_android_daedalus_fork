@@ -581,6 +581,16 @@ void VideoOutDriver::Flip(const Request& req) {
                 std::printf("UB2_CPU_DIRECT payload_bytes_saved=%llu copy_wakes_avoided=%llu\n",
                     static_cast<unsigned long long>(direct_bytes),
                     static_cast<unsigned long long>(avoided_wakes));
+            const auto skipped_lookup = Gow3Stats::ub2_no_writer_lookups.exchange(0);
+            const auto avoided_global = Gow3Stats::ub2_readonly_global_barriers_avoided.exchange(0);
+            const auto readonly_access = Gow3Stats::ub2_readonly_depth_accesses.exchange(0);
+            const auto overlapped = Gow3Stats::ub2_submit_overlap.exchange(0);
+            if (skipped_lookup || avoided_global || readonly_access || overlapped)
+                std::printf("UB2_GPU_SYNC skipped_writer_lookups=%llu readonly_global_avoided=%llu readonly_depth_accesses=%llu submit_overlap=%llu\n",
+                    static_cast<unsigned long long>(skipped_lookup),
+                    static_cast<unsigned long long>(avoided_global),
+                    static_cast<unsigned long long>(readonly_access),
+                    static_cast<unsigned long long>(overlapped));
             presenter->GetRasterizer().GetPipelineCache().ReportCompilerStats();
             Vulkan::WaitDiagnostics::Report();
             // Frame pacing: spread of the guest flip intervals (judder that the mean hides).

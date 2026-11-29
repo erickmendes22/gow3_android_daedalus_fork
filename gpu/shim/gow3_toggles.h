@@ -102,6 +102,9 @@ inline std::atomic<std::uint64_t> ub2_compact_kicks{0}, ub2_compact_kick_bytes{0
 inline std::atomic<std::uint64_t> ub2_gpu_pass_begins{0}, ub2_gpu_pass_merges{0},
     ub2_gpu_readonly_stores{0}, ub2_gpu_barriers_merged{0}, ub2_direct_payload_bytes{0},
     ub2_copy_wakes_avoided{0};
+inline std::atomic<std::uint64_t> ub2_no_writer_lookups{0},
+    ub2_readonly_global_barriers_avoided{0}, ub2_readonly_depth_accesses{0},
+    ub2_submit_overlap{0};
 inline std::atomic<std::uint64_t> ub2_static_hits{0}, ub2_static_saved_bytes{0},
     ub2_static_promoted{0}, ub2_static_demoted{0}, ub2_static_extra_bytes{0};
 /// Frames the GPU command thread has started (display pass), for per-frame diagnostics.
