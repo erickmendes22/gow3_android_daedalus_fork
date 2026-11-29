@@ -91,15 +91,34 @@ jobs:
       - name: Verify active launcher performance controls
         run: python3 -m unittest discover -s tests -p test_ub2_performance_ui.py
       - name: Stage exact 2010836 native runtime with new AOT scripts
+        id: staged_runtime
         if: steps.ui_only.outputs.reuse == 'true'
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download 46322296931 --repo "$GITHUB_REPOSITORY" --name gow3-ub2-native-only-unsigned --dir out/ub2-aot-base
-          (cd out/ub2-aot-base && sha256sum -c SHA256SUMS)
-          python3 tools/android/bionic/reuse_ub2_aot_launcher_runtime.py stage out/ub2-aot-base/GoW3-UB2-Native-Only-2010836-unsigned.apk
+          set -eo pipefail
+          mkdir -p out/ub2-aot-base
+          # Pin the immutable artifact ID and verify the archive before extraction.
+          # No reuse on any download, identity, integrity or staging failure.
+          archive=out/ub2-aot-base.zip
+          if curl -fLsS --retry 3 --retry-all-errors --max-time 180 \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/15334887337/zip" \
+              -o "$archive" &&
+              echo 'f3e3cb86a763f30bab2a4f12066ef9e7edd66f81b9c3c64a67bcd1de52591e00  out/ub2-aot-base.zip' | sha256sum -c - &&
+              unzip -q "$archive" -d out/ub2-aot-base &&
+              (cd out/ub2-aot-base && sha256sum -c SHA256SUMS) &&
+              python3 tools/android/bionic/reuse_ub2_aot_launcher_runtime.py stage out/ub2-aot-base/GoW3-UB2-Native-Only-2010836-unsigned.apk; then
+            echo "reuse=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Pinned artifact reuse rejected; rebuilding the complete current native runtime from the verified release inputs."
+            rm -rf out/android-release/assets out/bionic/apk-jni/arm64-v8a
+            echo "reuse=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Recover SHA-pinned release inputs
-        if: steps.ui_only.outputs.reuse != 'true'
+        if: steps.staged_runtime.outputs.reuse != 'true'
         run: |
           set -euo pipefail
           mkdir -p out/baseline
@@ -112,13 +131,13 @@ jobs:
           echo 'bffc0edf6e70738423963ede8a76a2a0274320f6e18671302a0a589a6dcc879f  out/baseline/gow3.apk' | sha256sum -c -
           echo '7a06c68cc005c3855f176458dce88d216ab63dd47f5f0be147e7452578fe15e6  out/baseline/tlou.apk' | sha256sum -c -
       - uses: mamba-org/setup-micromamba@v2
-        if: steps.ui_only.outputs.reuse != 'true'
+        if: steps.staged_runtime.outputs.reuse != 'true'
         with:
           environment-file: ci/environment.yml
           cache-environment: true
           init-shell: bash
       - name: Validate synthetic SPIR-V rewrite with SPIRV-Tools
-        if: steps.ui_only.outputs.reuse != 'true'
+        if: steps.staged_runtime.outputs.reuse != 'true'
         shell: bash -el {0}
         run: |
           spirv-val --target-env vulkan1.3 /tmp/ub2-exact-original.spv
@@ -126,7 +145,7 @@ jobs:
           spirv-val --target-env vulkan1.3 /tmp/ub2-matrix-original.spv
           spirv-val --target-env vulkan1.3 /tmp/ub2-matrix-rewritten.spv
       - name: Compile renderer and probe with NDK 29
-        if: steps.ui_only.outputs.reuse != 'true'
+        if: steps.staged_runtime.outputs.reuse != 'true'
         shell: bash -el {0}
         run: |
           set -eo pipefail
@@ -155,7 +174,7 @@ jobs:
           "$bt/aapt" dump badging "$apk" > out/ub2-delivery/badging.txt
           grep "name='com.gow3.android.bionic.ub2' versionCode='2010837'" out/ub2-delivery/badging.txt
           unzip -l "$apk" | grep 'lib/arm64-v8a/libbbrecomp.so'
-          if [ '${{ steps.ui_only.outputs.reuse }}' = true ]; then
+          if [ '${{ steps.staged_runtime.outputs.reuse }}' = true ]; then
             python3 tools/android/bionic/reuse_ub2_aot_launcher_runtime.py verify out/ub2-aot-base/GoW3-UB2-Native-Only-2010836-unsigned.apk "$apk"
           fi
           cp "$bt/lib/apksigner.jar" out/ub2-delivery/apksigner.jar

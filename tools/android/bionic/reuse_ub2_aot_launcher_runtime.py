@@ -51,8 +51,10 @@ def eligible(parent, changed):
     return parent == BASE and bool(changed) and set(changed) <= ALLOWED
 
 def check_base(apk):
-    if digest(apk.read_bytes()) != APK_SHA:
-        raise ValueError('2010836 base APK hash mismatch')
+    actual = digest(apk.read_bytes())
+    if actual != APK_SHA:
+        raise ValueError(f'2010836 base APK hash mismatch: expected {APK_SHA}, actual {actual}')
+    print(f'Verified pinned 2010836 APK SHA-256: {actual}')
     if (apk.parent / 'source-commit.txt').read_text().strip() != BASE:
         raise ValueError('2010836 base source commit mismatch')
 
