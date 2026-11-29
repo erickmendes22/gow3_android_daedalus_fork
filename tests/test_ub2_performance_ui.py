@@ -15,7 +15,10 @@ class ActivePerformanceMenu(unittest.TestCase):
         self.assertIn('LauncherTab.MODS -> ModsScreen()', launcher)
         home=(JAVA/'feature/home/HomeScreen.kt').read_text()
         mods=(JAVA/'feature/mods/ModsScreen.kt').read_text()
-        self.assertIn('Ub2PerformanceOptions(iniValues, enabled = true, onToggle = ::save)',home)
+        self.assertNotIn('Ub2PerformanceOptions(',home)
+        self.assertIn('R.string.patch_effect_note_regional',mods)
+        self.assertIn('val isUb2 = context.packageName == "com.gow3.android.bionic.ub2"',mods)
+        self.assertLess(mods.index('Ub2PerformanceOptions(ini,'),mods.index('for (option in options)'))
         self.assertIn('Gow3Ini.write(gow3IniFile(context), mapOf(key to value))',home)
         self.assertIn('iniValues = loadIni(context)',home)
         self.assertIn('Ub2PerformanceOptions(ini, enabled = loaded && !saving, onToggle = ::saveOption)',mods)
@@ -36,7 +39,7 @@ class ActivePerformanceMenu(unittest.TestCase):
         for folder in ('values','values-pt-rBR','values-zh-rCN'):
             root=ET.parse(MAIN/'res'/folder/'strings.xml').getroot()
             names=[x.get('name') for x in root if x.tag=='string']
-            for key in ('ub2_performance_title','ub2_performance_note','param_ub2_msaa',
+            for key in ('patch_effect_note_regional','ub2_performance_title','ub2_performance_note','param_ub2_msaa',
                         'param_desc_ub2_msaa','param_ub2_effect_vrs','param_desc_ub2_effect_vrs',
                         'param_ub2_texture_lod','param_desc_ub2_texture_lod'):
                 self.assertEqual(names.count(key),1,(folder,key))

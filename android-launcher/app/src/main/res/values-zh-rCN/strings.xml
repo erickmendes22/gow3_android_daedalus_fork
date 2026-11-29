@@ -171,4 +171,5 @@
     <string name="param_desc_ub2_effect_vrs">支持的 Qualcomm GPU 上对符合条件的混合几何使用实验性 2x2 VRS。不减少粒子数量。</string>
     <string name="param_ub2_texture_lod">纹理 LOD +0.5</string>
     <string name="param_desc_ub2_texture_lod">对符合条件的场景纹理使用较低精度的 mipmap。不改变几何 LOD。需要重启。</string>
+    <string name="patch_effect_note_regional">在已安装的游戏可执行文件中查找补丁地址。只应用签名验证通过的补丁；渲染器选项还取决于 GPU 支持。</string>
 </resources>

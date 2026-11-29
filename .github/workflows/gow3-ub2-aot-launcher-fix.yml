@@ -23,14 +23,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Select exact UI-only runtime reuse
         id: ui_only
         shell: bash
         run: |
-          parent=$(git rev-parse HEAD^)
-          mapfile -t changed < <(git diff --name-only HEAD^ HEAD)
-          echo "reuse=$(python3 tools/android/bionic/reuse_ub2_ui_runtime.py eligible "$parent" "${changed[@]}")" >> "$GITHUB_OUTPUT"
+          base=15b026e8859b2bfb81fabdcb6a08ee16ac5ac468
+          if git merge-base --is-ancestor "$base" HEAD; then
+            mapfile -t changed < <(git diff --name-only "$base" HEAD)
+            echo "reuse=$(python3 tools/android/bionic/reuse_ub2_ui_runtime.py eligible "$base" "${changed[@]}")" >> "$GITHUB_OUTPUT"
+          else
+            echo "reuse=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-java@v5
         with:
           distribution: temurin

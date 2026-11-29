@@ -39,6 +39,7 @@ private val options = listOf(
 @Composable
 internal fun ModsScreen() {
     val context = LocalContext.current
+    val isUb2 = context.packageName == "com.gow3.android.bionic.ub2"
     val config = remember(context) { File(context.filesDir, "gow3port/gow3.ini") }
     var ini by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var saving by remember { mutableStateOf(false) }
@@ -70,9 +71,10 @@ internal fun ModsScreen() {
         Text(stringResource(R.string.nav_mods), color = LauncherColors.textPrimary,
             fontFamily = FontFamily.Serif, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Text(stringResource(R.string.patch_next_launch), color = LauncherColors.textMuted, fontSize = 13.sp)
-        Text(stringResource(R.string.patch_effect_note), color = LauncherColors.textMuted, fontSize = 12.sp)
+        Text(stringResource(if (isUb2) R.string.patch_effect_note_regional else R.string.patch_effect_note),
+            color = LauncherColors.textMuted, fontSize = 12.sp)
         if (failed) Text(stringResource(R.string.patch_save_failed), color = LauncherColors.gold)
-        if (context.packageName == "com.gow3.android.bionic.ub2") {
+        if (isUb2) {
             Text(stringResource(R.string.ub2_performance_title), color = LauncherColors.gold,
                 fontSize = 17.sp, fontWeight = FontWeight.Bold)
             Ub2PerformanceOptions(ini, enabled = loaded && !saving, onToggle = ::saveOption)

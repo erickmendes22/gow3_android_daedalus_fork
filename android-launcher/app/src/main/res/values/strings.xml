@@ -380,4 +380,5 @@
     <string name="param_desc_ub2_texture_lod">Use coarser mipmaps for eligible world textures. Does not change geometry LOD. Restart required.</string>
     <string name="ub2_performance_title">Performance options (optional)</string>
     <string name="ub2_performance_note">Changes take effect the next time the game starts. All three options are off by default.</string>
+    <string name="patch_effect_note_regional">Effect patches are located in the installed executable. Only patches with validated signatures are applied; renderer options also depend on GPU support.</string>
 </resources>

@@ -343,4 +343,5 @@
     <string name="param_desc_ub2_texture_lod">Usa mipmaps menos detalhados em texturas de cenário elegíveis. Não altera o LOD geométrico. Requer reinício.</string>
     <string name="ub2_performance_title">Desempenho (opcional)</string>
     <string name="ub2_performance_note">As alterações entram em vigor na próxima abertura do jogo. As três opções vêm desativadas por padrão.</string>
+    <string name="patch_effect_note_regional">Os endereços dos patches são localizados no executável instalado. Apenas assinaturas validadas são aplicadas; as opções do renderer também dependem da compatibilidade da GPU.</string>
 </resources>

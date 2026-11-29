@@ -44,7 +44,6 @@ import com.gow3.android.data.Gow3Ini
 import com.gow3.android.feature.about.LanguageSetting
 import com.gow3.android.ui.components.LauncherColors
 import com.gow3.android.ui.components.ScreenColumn
-import com.gow3.android.ui.components.Ub2PerformanceOptions
 import java.io.File
 
 @Composable
@@ -130,11 +129,6 @@ internal fun HomeScreen(
             }
             HomeAction(stringResource(R.string.home_resolution_summary_fmt, iniValues["render_resolution"] ?: "720p")) {
                 popup = HomePopupKind.VIDEO
-            }
-        }
-        if (supportsAot) {
-            HomeSection(stringResource(R.string.ub2_performance_title)) {
-                Ub2PerformanceOptions(iniValues, enabled = true, onToggle = ::save)
             }
         }
         HomeSection {
