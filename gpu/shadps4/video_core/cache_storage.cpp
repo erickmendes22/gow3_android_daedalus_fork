@@ -27,6 +27,12 @@
 #include <string>
 #include <system_error>
 
+#ifdef __ANDROID__
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
+
 namespace {
 
 std::condition_variable_any request_cv{};
@@ -131,6 +137,20 @@ void DataBase::Open() {
         const bool first_driver_open = cache_path != legacy_path &&
                                        !std::filesystem::exists(cache_path);
         std::filesystem::create_directories(cache_path);
+#ifdef __ANDROID__
+        if (cache_path != legacy_path) {
+            // A launch and an exiting process must not rotate/restore the
+            // same shader generation while the other is writing its blobs.
+            const auto lock_path = cache_path / ".shader-cache.lock";
+            cache_lock_fd = ::open(lock_path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+            if (cache_lock_fd < 0 || ::flock(cache_lock_fd, LOCK_EX | LOCK_NB) != 0) {
+                if (cache_lock_fd >= 0) ::close(cache_lock_fd);
+                cache_lock_fd = -1;
+                LOG_WARNING(Render, "PanVK shader cache busy or unavailable; using live compilation");
+                return;
+            }
+        }
+#endif
         if (first_driver_open && std::filesystem::exists(legacy_path)) {
             // Copy legacy metadata once, never move it: CheckCacheProfile()
             // will discard incompatible profiles but can preserve a valid
@@ -179,6 +199,12 @@ void DataBase::Close() {
         mz_zip_writer_finalize_archive(&zip_ar);
         mz_zip_writer_end(&zip_ar);
     }
+#ifdef __ANDROID__
+    if (cache_lock_fd >= 0) {
+        ::close(cache_lock_fd);
+        cache_lock_fd = -1;
+    }
+#endif
 
     LOG_INFO(Render, "Shader cache writes flushed and database closed");
 }
@@ -540,7 +566,7 @@ bool DataBase::RestoreCompatibleArchive(const std::vector<u8>& profile_bytes,
 }
 
 void DataBase::FinishPreload() {
-    if (EmulatorSettings.IsPipelineCacheArchived()) {
+    if (IsOpened() && EmulatorSettings.IsPipelineCacheArchived()) {
         mz_zip_writer_init_from_reader(&zip_ar, cache_path.string().c_str());
         ar_is_read_only = false;
     }

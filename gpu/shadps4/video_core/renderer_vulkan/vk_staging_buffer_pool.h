@@ -74,7 +74,7 @@ private:
                                      VideoCore::MemoryType type);
     StagingBufferRef RequestLarge(u64 size, VideoCore::MemoryType type, bool deferred);
 
-    void ReclaimForAllocation(u64 requested);
+    bool ReclaimForAllocation(u64 requested, bool after_oom = false);
     void TrimRing(Ring& ring, u64 retained_blocks);
     void TrimLarge(std::vector<LargeBuffer>& cache);
 

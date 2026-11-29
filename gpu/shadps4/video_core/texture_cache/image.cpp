@@ -915,6 +915,13 @@ void PrewarmMaliImagePool(VmaAllocator allocator, bool feedback_loop_supported) 
     etc2_512.mipLevels = 9;
     auto etc2_512x1024 = etc2_512;
     etc2_512x1024.extent.height = 1024;
+    // Identical byte counts can describe different Vulkan shapes. R23's
+    // 332.69 ms allocation was 1024x512, not the warmed 512x1024.
+    auto etc2_1024x512 = etc2_512;
+    etc2_1024x512.extent.width = 1024;
+    // This request missed a retained image with one more mip level on G615.
+    auto etc2_2048x1024 = etc2_1024;
+    etc2_2048x1024.extent = vk::Extent3D{2048, 1024, 1};
     // Latest log: a first ETC2 128x128 mip7 allocation took 423.71 ms.
     auto etc2_128 = etc2;
     etc2_128.extent = vk::Extent3D{128, 128, 1};
@@ -926,7 +933,8 @@ void PrewarmMaliImagePool(VmaAllocator allocator, bool feedback_loop_supported) 
     // The G720 R14 trace also has repeated 2048-square ETC2 cold
     // allocations. Retain an extra exact shape within existing pool limits.
     for (const auto& ci : {etc2, etc2_1024, etc2_square1024, etc2_256, etc2_512, etc2_512x1024,
-                           etc2_128, etc2, rgba208, rgba, rgba232, rgba168, rgba184, rgba208}) {
+                           etc2_1024x512, etc2_2048x1024, etc2_128, etc2,
+                           rgba208, rgba, rgba232, rgba168, rgba184, rgba208}) {
         if ((ci.format == etc2.format && !bc_enabled) ||
             (ci.format == rgba.format && !rgba_enabled)) continue;
         // Never allocate extra memory once VMA's shared heap is pressured.

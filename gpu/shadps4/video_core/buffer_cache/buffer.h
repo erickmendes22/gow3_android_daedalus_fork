@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -69,7 +70,7 @@ struct UniqueBuffer {
     }
 
     void Create(vk::BufferCreateInfo& buffer_ci, MemoryType mem_type,
-                VmaAllocationInfo* out_alloc_info);
+                VmaAllocationInfo* out_alloc_info, const std::function<bool()>& reclaim);
 
     void Destroy();
 
@@ -83,7 +84,8 @@ struct UniqueBuffer {
 struct Buffer {
     explicit Buffer(const Vulkan::Instance& instance, VAddr cpu_addr_, u64 size_bytes_,
                     MemoryType mem_type, std::string_view debug_name = "",
-                    vk::BufferUsageFlags usage = AllFlags);
+                    vk::BufferUsageFlags usage = AllFlags,
+                    const std::function<bool()>& reclaim = {});
 
     Buffer& operator=(const Buffer&) = delete;
     Buffer(const Buffer&) = delete;
@@ -136,7 +138,8 @@ struct Buffer {
 
 struct StreamBuffer : public Buffer {
     explicit StreamBuffer(const Vulkan::Instance& instance, Vulkan::Scheduler& scheduler,
-                          MemoryType mem_type, u64 size_bytes);
+                          MemoryType mem_type, u64 size_bytes,
+                          const std::function<bool()>& reclaim = {});
 
     /// Reserves a region of memory from the stream buffer. Must be followed by Commit().
     std::pair<u8*, u64> Map(u64 size, u64 alignment = 0, bool allow_wait = true);

@@ -895,6 +895,7 @@ bool PipelineCache::CheckCacheProfile() {
 
     auto& db = Storage::DataBase::Instance();
     db.Open();
+    if (!db.IsOpened()) return false;
 
     // A matching Shader::Profile does not imply compatible serialized
     // resources: v7 raw-copied Boost small_vector internal pointers, and

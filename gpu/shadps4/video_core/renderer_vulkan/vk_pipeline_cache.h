@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <unordered_map>
 #include <shared_mutex>
@@ -240,7 +241,7 @@ private:
     bool mali_sync_draws = false;
     bool mali_async_draw_wait = false; // No-drop background shader/pipeline mode.
     std::vector<vk::UniquePipelineCache> worker_pipeline_caches;
-    bool worker_caches_seeded = false;
+    std::atomic_bool worker_caches_seeded{false};
     /// gow3: GOW3_PARALLEL_WARMUP: WarmUp builds the cached pipelines on these threads.
     struct WarmupPool;
     WarmupPool* warmup_pool = nullptr;

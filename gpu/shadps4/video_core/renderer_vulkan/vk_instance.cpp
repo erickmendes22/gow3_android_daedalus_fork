@@ -993,8 +993,15 @@ void Instance::CreateAllocator() {
         std::printf("GOW3_MALI_VMA_BLOCK preferred_mib=%lu (0=VMA default)\n", mib);
     }
 
+    VmaAllocatorCreateFlags allocator_flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
+    // The Mali pressure paths and WITHIN_BUDGET use VMA's heap data.
+    // Let VMA consume the advertised driver budget instead of estimating it.
+    if (std::getenv("GOW3_ANDROID_PORT") && properties.vendorID == 0x13B5 &&
+        supports_memory_budget) {
+        allocator_flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
+    }
     const VmaAllocatorCreateInfo allocator_info = {
-        .flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT,
+        .flags = allocator_flags,
         .physicalDevice = physical_device,
         .device = *device,
         .preferredLargeHeapBlockSize = preferred_block_size,

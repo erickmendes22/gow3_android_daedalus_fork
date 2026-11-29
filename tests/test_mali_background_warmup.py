@@ -156,6 +156,22 @@ class MaliWarmupSafetyTest(unittest.TestCase):
         sync = self.code.split("void PipelineCache::Sync()", 1)[1]
         self.assertLess(sync.index("StopWarmUp()"), sync.index("SaveDriverCache()"))
 
+    def test_panvk_cache_lock_covers_generation_and_writer(self):
+        storage = (ROOT / "gpu/shadps4/video_core/cache_storage.cpp").read_text()
+        opened = storage.split("void DataBase::Open()", 1)[1].split("void DataBase::Close()", 1)[0]
+        self.assertLess(opened.index("LOCK_EX | LOCK_NB"), opened.index("copy_file("))
+        self.assertLess(opened.index("LOCK_EX | LOCK_NB"), opened.index("accepting_requests = true;"))
+        closed = storage.split("void DataBase::Close()", 1)[1]
+        self.assertLess(closed.index("io_worker.join()"), closed.index("::close(cache_lock_fd)"))
+        self.assertIn("db.Open();\n    if (!db.IsOpened()) return false;", self.code)
+
+    def test_sync_mali_draws_do_not_seed_an_unused_worker_cache(self):
+        code = (ROOT / "gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp").read_text()
+        self.assertIn("if (!mali_sync_draws) SeedWorkerCaches();", code)
+        queued = code.split("if (!pending_graphics.contains(sel.graphics_key)", 1)[1]
+        self.assertLess(queued.index("SeedWorkerCaches();"), queued.index("build->job.Start"))
+        self.assertIn("driver_cache->Save(instance.GetDevice(), worker_caches_seeded.load())", code)
+
 
 if __name__ == "__main__":
     unittest.main()

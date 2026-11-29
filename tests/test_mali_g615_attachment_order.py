@@ -8,7 +8,7 @@ class G615AttachmentOrder(unittest.TestCase):
         s = (VK / "vk_scheduler.cpp").read_text()
         self.assertIn('GetModelName().find("Mali-G615")', s)
         self.assertIn('GOW3_MALI_G615_ATTACHMENT_ORDER', s)
-        scope = s.split("void Scheduler::EndRendering()", 1)[1].split("void Scheduler::TraceDirectRecording", 1)[0]
+        scope = s.split("void Scheduler::EndRendering(bool switching_attachments)", 1)[1].split("void Scheduler::TraceDirectRecording", 1)[0]
         self.assertLess(scope.index("cmdbuf.endRendering()"), scope.index("cmdbuf.pipelineBarrier2("))
         self.assertIn("eColorAttachmentWrite", scope)
         self.assertIn("eDepthStencilAttachmentWrite", scope)
@@ -19,4 +19,12 @@ class G615AttachmentOrder(unittest.TestCase):
         self.assertNotIn("waitIdle(", scope)
         self.assertNotIn("work_semaphore.Wait(", scope)
         self.assertIn("u64{1} << 61", scope)
+    def test_g720_orders_direct_render_scope_switches(self):
+        s = (VK / "vk_scheduler.cpp").read_text()
+        self.assertIn('GetModelName().find("Mali-G720")', s)
+        self.assertIn("GOW3_MALI_G720_ATTACHMENT_ORDER", s)
+        self.assertIn("mali_g615_attachment_order || (mali_g720_attachment_order && switching_attachments)", s)
+        begin = s.split("void Scheduler::BeginRendering", 1)[1].split("void Scheduler::EndRendering", 1)[0]
+        self.assertLess(begin.index("EndRendering(true);"), begin.index("is_rendering = true;"))
+        self.assertEqual(s.count("EndRendering(true);"), 1)
 if __name__ == "__main__": unittest.main()

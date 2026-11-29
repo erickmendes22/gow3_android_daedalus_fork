@@ -45,6 +45,11 @@ Scheduler::Scheduler(const Instance& instance, bool threaded_recording)
         instance.GetVendorID() == 0x13B5 &&
         instance.GetModelName().find("Mali-G615") != std::string_view::npos &&
         (!attachment_order || attachment_order[0] != '0');
+    const char* g720_attachment_order = std::getenv("GOW3_MALI_G720_ATTACHMENT_ORDER");
+    mali_g720_attachment_order = std::getenv("GOW3_ANDROID_PORT") &&
+        instance.GetVendorID() == 0x13B5 &&
+        instance.GetModelName().find("Mali-G720") != std::string_view::npos &&
+        (!g720_attachment_order || g720_attachment_order[0] != '0');
     native_draw_batch_limit = instance.NativeDrawBatchLimit();
     const char* resource_cache = std::getenv("GOW3_MALI_GRAPHICS_RESOURCE_CACHE");
     graphics_resource_cache_enabled = std::getenv("GOW3_ANDROID_PORT") &&
@@ -197,7 +202,9 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
     if (is_rendering && render_state == effective_state) {
         return;
     }
-    EndRendering();
+    // A direct switch can end a scope without Runtime::FlushBarriers.
+    // Order its stores before the next scope loads from the same memory.
+    EndRendering(true);
     is_rendering = true;
     render_state = effective_state;
 
@@ -272,13 +279,13 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
     });
 }
 
-void Scheduler::EndRendering() {
+void Scheduler::EndRendering(bool switching_attachments) {
     if (!is_rendering) {
         return;
     }
     is_rendering = false;
     vk::MemoryBarrier2 attachment_dependency{};
-    if (mali_g615_attachment_order) {
+    if (mali_g615_attachment_order || (mali_g720_attachment_order && switching_attachments)) {
         for (u32 i = 0; i < render_state.num_color_attachments; ++i) {
             if (!render_state.color_attachments[i].image_view) continue;
             attachment_dependency.srcStageMask |= vk::PipelineStageFlagBits2::eColorAttachmentOutput;

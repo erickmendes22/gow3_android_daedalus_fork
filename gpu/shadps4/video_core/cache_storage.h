@@ -61,6 +61,9 @@ private:
     std::jthread io_worker{};
     std::filesystem::path cache_path{};
     std::atomic_bool opened{};
+#ifdef __ANDROID__
+    int cache_lock_fd = -1;
+#endif
 };
 
 } // namespace Storage

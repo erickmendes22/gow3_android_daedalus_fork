@@ -14,7 +14,7 @@ class Beta3Ports(unittest.TestCase):
         self.assertIn("vmaGetHeapBudgets(instance.GetAllocator(), budgets)",s)
     def test_reclaim_never_touches_live_or_same_frame(self):
         s=(V/"renderer_vulkan/vk_staging_buffer_pool.cpp").read_text()
-        p=s.split("void StagingBufferPool::ReclaimForAllocation(",1)[1].split("void StagingBufferPool::TickFrame",1)[0]
+        p=s.split("bool StagingBufferPool::ReclaimForAllocation(",1)[1].split("void StagingBufferPool::TickFrame",1)[0]
         for x in ("e.held || e.last_used_frame == frame","e.tick >= current || e.tick > completed",
                   "tick >= current || tick > completed","ring.blocks.size() <= 1",
                   "vmaGetHeapBudgets", "128_MB"):
@@ -22,6 +22,16 @@ class Beta3Ports(unittest.TestCase):
         self.assertNotIn("scheduler.Wait(",p)
         self.assertNotIn("scheduler.Finish(",p)
         self.assertNotIn("scheduler.Flush(",p)
+    def test_staging_retries_only_device_memory_exhaustion(self):
+        s=(V/"renderer_vulkan/vk_staging_buffer_pool.cpp").read_text()
+        buffer=(V/"buffer_cache/buffer.cpp").read_text()
+        self.assertIn("result == VK_ERROR_OUT_OF_DEVICE_MEMORY && reclaim && reclaim()",buffer)
+        self.assertIn("ReclaimForAllocation(BLOCK_SIZE, true)",s)
+        self.assertIn("ReclaimForAllocation(allocation_size, true)",s)
+        self.assertIn("!after_oom && (!found || headroom >= target)",s)
+        self.assertIn("return freed != 0;",s)
+        alloc=(V/"renderer_vulkan/vk_instance.cpp").read_text().split("void Instance::CreateAllocator()",1)[1]
+        self.assertIn("supports_memory_budget) {\n        allocator_flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;",alloc)
     def test_merge_before_gpu_copy_and_cpu_publication(self):
         s=(V/"buffer_cache/buffer_cache.cpp").read_text().split("void BufferCache::DownloadMemory(",1)[1].split("namespace {",1)[0]
         self.assertLess(s.index("CoalesceAdjacentCopies(copies)"),s.index("runtime.CopyBuffer("))

@@ -340,10 +340,11 @@ struct PipelineCache::DriverCacheState {
         if (worker.joinable()) { worker.request_stop(); wake.notify_all(); worker.join(); }
     }
     ~DriverCacheState() { Stop(); }
-    void Save(vk::Device device) {
+    void Save(vk::Device device, bool include_worker_caches) {
         std::scoped_lock lock{mutex};
         const auto& api = VULKAN_HPP_DEFAULT_DISPATCHER;
-        for (size_t index = 0; index < caches.size(); ++index) {
+        const size_t cache_count = include_worker_caches ? caches.size() : std::min<size_t>(1, caches.size());
+        for (size_t index = 0; index < cache_count; ++index) {
             size_t size = 0;
             auto result = api.vkGetPipelineCacheData(device, caches[index], &size, nullptr);
             if (result != VK_SUCCESS || size < 32 || size > DriverCacheFile::MaxBytes) continue;
@@ -420,7 +421,7 @@ void PipelineCache::StopDriverCache() {
 
 void PipelineCache::SaveDriverCache() {
     if (!driver_cache) return;
-    try { driver_cache->Save(instance.GetDevice()); }
+    try { driver_cache->Save(instance.GetDevice(), worker_caches_seeded.load()); }
     catch (...) { LOG_WARNING(Render_Vulkan, "Driver pipeline cache checkpoint skipped"); }
 }
 
@@ -527,7 +528,7 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
         created_cache = instance.GetDevice().createPipelineCacheUnique({});
     auto [cache_result, cache] = std::move(created_cache);
     mali_driver_cache_restored = driver_cache_accepted;
-    if (cache_result == vk::Result::eSuccess && !driver_data.empty())
+    if (driver_cache_accepted)
         std::printf("Driver pipeline cache: loaded %zu bytes\n", driver_data.size());
     ASSERT_MSG(cache_result == vk::Result::eSuccess, "Failed to create pipeline cache: {}",
                vk::to_string(cache_result));
@@ -783,6 +784,7 @@ void PipelineCache::FinishCompilations() {
         compiler->Stop();
         PublishShaders(true);
         PublishGraphics(true);
+        if (!worker_caches_seeded.load()) return;
         std::vector<vk::PipelineCache> sources;
         for (const auto& cache : worker_pipeline_caches) {
             sources.push_back(*cache);
@@ -884,7 +886,7 @@ const GraphicsPipeline* PipelineCache::TryPreparedPipeline(const PreparedDraw& p
 
 const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectParams params,
                                                            const PreparedDraw* prepared) {
-    SeedWorkerCaches();
+    if (!mali_sync_draws) SeedWorkerCaches();
     PublishShaders();
     PublishGraphics();
     PumpWarmUp();
@@ -912,6 +914,9 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
             return found->second.get();
         }
         if (!pending_graphics.contains(sel.graphics_key) && compiler->HasCapacity()) {
+            // Strict synchronous Mali draws use only the live cache.
+            // Avoid seeding/checkpointing an unused copy of that cache.
+            SeedWorkerCaches();
             PhaseTimer capture{g_gow3_snapshot_ns};
             auto build = std::make_shared<AsyncGraphicsCompilation>();
             build->selection = sel;

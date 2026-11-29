@@ -96,9 +96,11 @@ StagingBufferRef StagingBufferPool::RequestFromRing(Ring& ring, u64 size, u64 al
 
     if (!best) {
         ReclaimForAllocation(BLOCK_SIZE);
+        auto buffer = std::make_unique<VideoCore::StreamBuffer>(
+            instance, scheduler, type, BLOCK_SIZE,
+            [this] { return ReclaimForAllocation(BLOCK_SIZE, true); });
         best = &ring.blocks.emplace_back(Block{
-            .buffer =
-                std::make_unique<VideoCore::StreamBuffer>(instance, scheduler, type, BLOCK_SIZE),
+            .buffer = std::move(buffer),
             .last_used_frame = frame,
         });
         ring.current = ring.blocks.size() - 1;
@@ -137,10 +139,13 @@ StagingBufferRef StagingBufferPool::RequestLarge(u64 size, MemoryType type, bool
     }
 
     if (!best) {
-        ReclaimForAllocation(RoundAllocationSize(size));
+        const u64 allocation_size = RoundAllocationSize(size);
+        ReclaimForAllocation(allocation_size);
+        auto buffer = std::make_unique<VideoCore::Buffer>(
+            instance, 0, allocation_size, type, "StagingBufferPool:Dedicated", VideoCore::AllFlags,
+            [this, allocation_size] { return ReclaimForAllocation(allocation_size, true); });
         best = &cache.emplace_back(LargeBuffer{
-            .buffer = std::make_unique<VideoCore::Buffer>(instance, 0, RoundAllocationSize(size),
-                                                          type, "StagingBufferPool:Dedicated"),
+            .buffer = std::move(buffer),
             .tick = 0,
             .last_used_frame = frame,
             .held = false,
@@ -178,7 +183,7 @@ void StagingBufferPool::FreeDeferred(const StagingBufferRef& ref, u64 completed_
     it->last_used_frame = frame;
 }
 
-void StagingBufferPool::ReclaimForAllocation(u64 requested) {
+bool StagingBufferPool::ReclaimForAllocation(u64 requested, bool after_oom) {
     // Beta 3 contains a G77-specific VMA pressure-reclaim path. Adapt its
     // safe subset to PanVK UMA: only completed, unheld, previous-frame
     // staging allocations. Never flush, wait or run a retirement callback
@@ -188,7 +193,7 @@ void StagingBufferPool::ReclaimForAllocation(u64 requested) {
         return opt && opt[0] == '1' && instance.IsIntegrated() &&
                instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5;
     }();
-    if (!enabled) return;
+    if (!enabled) return false;
     VmaBudget budgets[VK_MAX_MEMORY_HEAPS]{};
     vmaGetHeapBudgets(instance.GetAllocator(), budgets);
     const auto& mem = instance.GetMemoryProperties();
@@ -204,11 +209,12 @@ void StagingBufferPool::ReclaimForAllocation(u64 requested) {
         headroom = found ? std::min(headroom, free) : free;
         found = true;
     }
-    if (!found) return;
     constexpr u64 reserve = 64_MB;
     const u64 target = requested + reserve;
-    if (headroom >= target) return;
-    const u64 need = std::min<u64>(target-headroom, 128_MB);
+    if (!after_oom && (!found || headroom >= target)) return false;
+    // VMA's estimate can be above the request when the actual allocation
+    // fails (e.g. fragmentation). Reclaim completed staging and retry once.
+    const u64 need = std::min<u64>(after_oom ? target : target - headroom, 128_MB);
     // One poll, then use only confirmed ticks. Do not touch any allocation
     // used in the current frame, even when the GPU tick already completed.
     scheduler.GetWorkSemaphore()->Refresh();
@@ -240,8 +246,9 @@ void StagingBufferPool::ReclaimForAllocation(u64 requested) {
         if (ring.current >= ring.blocks.size()) ring.current = 0;
     }
     if (freed)
-        std::printf("GOW3_MALI_STAGING_PRESSURE requested_mib=%.2f headroom_mib=%.2f retired_mib=%.2f\n",
-                    requested/1048576.0, headroom/1048576.0, freed/1048576.0);
+        std::printf("GOW3_MALI_STAGING_PRESSURE requested_mib=%.2f headroom_mib=%.2f retired_mib=%.2f after_oom=%u\n",
+                    requested/1048576.0, headroom/1048576.0, freed/1048576.0, unsigned(after_oom));
+    return freed != 0;
 }
 
 void StagingBufferPool::TickFrame() {
