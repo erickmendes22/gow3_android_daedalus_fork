@@ -31,17 +31,20 @@ void Pipeline::BuildUb2PushTemplate(std::span<const vk::DescriptorSetLayoutBindi
 #ifdef __ANDROID__
     static const bool enabled = [] {
         const char* opt = std::getenv("GOW3_UB2_PUSH_TEMPLATE");
-        const char* low = std::getenv("GOW3_ANDROID_8GB_MEMORY");
-        return std::getenv("BB_AOT") && !(opt && opt[0] == '0') &&
-            !(low && low[0] == '1') && !std::getenv("GOW3_ARENA_PAGE_MB");
+        return std::getenv("BB_AOT") && !(opt && opt[0] == '0');
     }();
     const auto& dispatch = VULKAN_HPP_DEFAULT_DISPATCHER;
-    // Only extend descriptor update templates to the audited Turnip tier.
-    // Creation failure still falls back to ordinary push descriptors.
-    const bool supported_driver =
-        instance.GetDriverID() == vk::DriverId::eQualcommProprietary ||
-        (instance.GetDriverID() == vk::DriverId::eMesaTurnip && scheduler.Ub2BindingMemoEnabled());
-    if (!enabled || !instance.SupportsSparseBuffers() || !supported_driver ||
+    const char* low = std::getenv("GOW3_ANDROID_8GB_MEMORY");
+    const bool turnip = instance.GetDriverID() == vk::DriverId::eMesaTurnip;
+    const bool sparse_enabled = instance.SupportsSparseBuffers() &&
+        !(low && low[0] == '1') && !std::getenv("GOW3_ARENA_PAGE_MB") &&
+        (instance.GetDriverID() == vk::DriverId::eQualcommProprietary ||
+         (turnip && scheduler.Ub2BindingMemoEnabled()));
+    // Dense A6xx uses one full template per graphics layout, not the
+    // combinatorial partial-template cache. All Vulkan capability checks remain.
+    const bool dense_enabled = !instance.SupportsSparseBuffers() && turnip &&
+        !IsCompute() && scheduler.Ub2BindingMemoEnabled();
+    if (!enabled || !(sparse_enabled || dense_enabled) ||
         !uses_push_descriptors || bindings.empty() ||
         bindings.size() > Ub2DescriptorPayload::MaxBindings ||
         instance.ApiVersion() < VK_API_VERSION_1_1 ||
@@ -206,7 +209,7 @@ bool Pipeline::TryBindUb2PushTemplate(const DescriptorWrites& writes, const Shad
         // Use a compact partial template only when at least two bindings
         // remain unchanged. Same-layout identity was checked by the memo.
         const auto changed=static_cast<size_t>(std::popcount(changes.dirty_mask));
-        if (partial_enabled && changed && changed+2<=writes.size()) {
+        if (partial_enabled && instance.SupportsSparseBuffers() && changed && changed+2<=writes.size()) {
             if (auto candidate=FindUb2PartialTemplate(changes.dirty_mask)) {
                 update=candidate;
                 partial_mask=changes.dirty_mask;

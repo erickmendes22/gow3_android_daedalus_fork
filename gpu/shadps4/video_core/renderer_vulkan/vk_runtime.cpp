@@ -614,7 +614,8 @@ void Runtime::ResolveImage(VideoCore::Image* src, VideoCore::Image* dst,
     SetBackingSamples(dst, 1, false);
     scheduler.EndRendering();
 
-    const bool needs_resolve = src->backing->num_samples != 1;
+    // Guest samples can be clamped to a different count by the driver.
+    const bool needs_resolve = src->backing->image.image_ci.samples != vk::SampleCountFlagBits::e1;
     const auto dst_stage =
         needs_resolve ? vk::PipelineStageFlagBits2::eResolve : vk::PipelineStageFlagBits2::eCopy;
 
@@ -741,15 +742,27 @@ void Runtime::SetBackingSamples(VideoCore::Image* image, u32 num_samples, bool c
         scheduler.EndRendering();
         ASSERT(image->info.resources.levels == 1 && image->info.resources.layers == 1);
 
-        // Transition current backing to shader read layout
-        Transit(image, vk::ImageLayout::eShaderReadOnlyOptimal,
-                vk::PipelineStageFlagBits2::eFragmentShader, vk::AccessFlagBits2::eShaderRead);
+        // Equal physical sample counts admit an exact transfer, without
+        // allocating transient image views or invoking a graphics pipeline.
+        const auto src_samples = backing->image.image_ci.samples;
+        const auto dst_samples = new_backing->image.image_ci.samples;
+        const bool direct_copy = src_samples == dst_samples &&
+            (backing->image.image_ci.usage & vk::ImageUsageFlagBits::eTransferSrc) &&
+            (new_backing->image.image_ci.usage & vk::ImageUsageFlagBits::eTransferDst);
+        Transit(image, direct_copy ? vk::ImageLayout::eTransferSrcOptimal
+                                   : vk::ImageLayout::eShaderReadOnlyOptimal,
+                direct_copy ? vk::PipelineStageFlagBits2::eCopy
+                            : vk::PipelineStageFlagBits2::eFragmentShader,
+                direct_copy ? vk::AccessFlagBits2::eTransferRead
+                            : vk::AccessFlagBits2::eShaderRead);
 
-        // Transition dest backing to color attachment layout, not caring of previous contents
-        constexpr auto dst_stage = vk::PipelineStageFlagBits2::eColorAttachmentOutput;
-        constexpr auto dst_access =
-            vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eColorAttachmentWrite;
-        constexpr auto dst_layout = vk::ImageLayout::eColorAttachmentOptimal;
+        // Destination's previous contents are discarded, as before.
+        const auto dst_stage = direct_copy ? vk::PipelineStageFlagBits2::eCopy
+                                           : vk::PipelineStageFlagBits2::eColorAttachmentOutput;
+        const vk::AccessFlags2 dst_access = direct_copy ? vk::AccessFlags2{vk::AccessFlagBits2::eTransferWrite}
+            : vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eColorAttachmentWrite;
+        const auto dst_layout = direct_copy ? vk::ImageLayout::eTransferDstOptimal
+                                            : vk::ImageLayout::eColorAttachmentOptimal;
         image_barriers.push_back(vk::ImageMemoryBarrier2{
             .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
             .srcAccessMask = vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite,
@@ -770,10 +783,24 @@ void Runtime::SetBackingSamples(VideoCore::Image* image, u32 num_samples, bool c
         });
         FlushBarriers();
 
-        // Copy between ms and non ms backing images
-        blit_helper->CopyBetweenMsImages(
-            info.size.width, info.size.height, new_backing->num_samples, info.pixel_format,
-            backing->num_samples > 1, backing->image, new_backing->image);
+        if (direct_copy) {
+            const vk::ImageCopy region = {
+                .srcSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+                .dstSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+                .extent = {info.size.width, info.size.height, 1},
+            };
+            scheduler.RecordPreservingGraphicsBindings(
+                [src_image = static_cast<vk::Image>(backing->image),
+                 dst_image = static_cast<vk::Image>(new_backing->image), region](vk::CommandBuffer cb) {
+                    cb.copyImage(src_image, vk::ImageLayout::eTransferSrcOptimal, dst_image,
+                                 vk::ImageLayout::eTransferDstOptimal, region);
+                });
+        } else {
+            blit_helper->CopyBetweenMsImages(
+                info.size.width, info.size.height, static_cast<u32>(dst_samples),
+                new_backing->image.image_ci.format, src_samples != vk::SampleCountFlagBits::e1,
+                backing->image, new_backing->image);
+        }
 
         // Update current layout in tracker to new backings layout
         new_backing->state.layout = dst_layout;

@@ -52,6 +52,11 @@ jobs:
           /tmp/ub2-vrs-test
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_ub2_qcom_gpu_policy.cpp -o /tmp/ub2-qcom-gpu-test
           /tmp/ub2-qcom-gpu-test
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_ub2_dense_cpu_policy.cpp -o /tmp/ub2-dense-cpu-test
+          /tmp/ub2-dense-cpu-test
+          cc -std=c11 -O2 -Wall -Wextra -Werror -I src tests/test_ub2_aot_host.c -o /tmp/ub2-aot-host-test
+          /tmp/ub2-aot-host-test
+          python3 -m unittest discover -s tests -p test_ub2_a6xx_recovery.py
           python3 -m unittest discover -s tests -p test_ub2_depth_store_regression.py
           python3 -m unittest discover -s tests -p test_ub2_shader_diagnostics.py
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_ub2_shader_exact.cpp -o /tmp/ub2-exact-test

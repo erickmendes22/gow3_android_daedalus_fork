@@ -6,6 +6,7 @@
 #include "gow3_copy.h"
 #include "video_core/buffer_cache/copy_ranges.h"
 #include "video_core/buffer_cache/ub2_static_range.h"
+#include "video_core/buffer_cache/ub2_dense_cpu_policy.h"
 #include <atomic>
 
 #include <deque>
@@ -123,6 +124,7 @@ public:
     void SubmitPendingArenaBinds(Vulkan::SubmitInfo& info);
     void ReclaimDenseArenas();
     bool UsesDenseArenas() const noexcept { return dense_arenas; }
+    bool HasRetiredDenseArenas() const noexcept { return dense_arenas && !retired_dense.empty(); }
     // Resolve a binding captured before a same-command dense arena merge.
     const Buffer* CurrentDenseBuffer(const Buffer* buffer, u64& offset) const;
     bool RefreshDenseHandle(vk::Buffer& handle, u64& offset) const;
@@ -196,6 +198,7 @@ private:
     u64 dense_epoch{1}, dense_reclaim_age{6};
     struct DenseUse { u64 epoch; u64 tick; };
     std::unordered_map<const Buffer*, DenseUse> dense_use;
+    Ub2DenseCpu::TouchMemo dense_touch;
     struct RetiredDenseArena { Buffer* buffer; u64 release_tick; };
     std::vector<RetiredDenseArena> retired_dense;
     std::chrono::steady_clock::time_point dense_next_reclaim{};

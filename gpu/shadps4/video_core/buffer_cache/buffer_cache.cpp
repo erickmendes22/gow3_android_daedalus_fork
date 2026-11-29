@@ -707,9 +707,13 @@ void BufferCache::SynchronizeDmaBuffers() {
 // remapped to the same replacement, and resident GPU contents are copied
 // before BDA entries are rewritten. The sparse path below is unchanged.
 void BufferCache::TouchDenseArena(const Buffer* arena) {
-    if (arena) dense_use[arena] = {dense_epoch, scheduler.CurrentTick()};
+    if (!arena) return;
+    const u64 tick = scheduler.CurrentTick();
+    if (dense_touch.ShouldTouch(arena, dense_epoch, tick))
+        dense_use[arena] = {dense_epoch, tick};
 }
 void BufferCache::RetireDenseArena(const Buffer* arena) {
+    dense_touch.Forget(arena);
     dense_use.erase(arena);
     retired_dense.push_back({const_cast<Buffer*>(arena), scheduler.CurrentTick() + 2});
 }
@@ -729,7 +733,11 @@ bool BufferCache::RefreshDenseHandle(vk::Buffer& handle, u64& offset) const {
     if (!dense_arenas || !handle) return false;
     for (const auto& retired : retired_dense) {
         if (retired.buffer->Handle() != handle) continue;
-        handle = CurrentDenseBuffer(retired.buffer, offset)->Handle();
+        const u64 addr = retired.buffer->cpu_addr + offset;
+        const auto* current = address_space[addr >> arena_page_bits];
+        ASSERT_MSG(current, "Dense binding has no active replacement");
+        offset = addr - current->cpu_addr;
+        handle = current->Handle();
         return true;
     }
     return false;

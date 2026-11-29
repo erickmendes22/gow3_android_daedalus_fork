@@ -30,6 +30,14 @@ constexpr bool PortableQualified(bool aot, bool proprietary, bool turnip, bool s
     return Qualified(aot, proprietary, sparse, low_memory, dense_override, model) ||
            TurnipQualified(aot, turnip, sparse, low_memory, dense_override, model);
 }
+// Dense A6xx: only command-state caches; never qualify sparse allocations,
+ // proprietary layouts, or shader variants through this gate.
+constexpr bool DenseCpuQualified(bool aot, bool turnip, bool sparse, bool pipelined,
+                                 std::string_view model) {
+    return aot && turnip && !sparse && !pipelined &&
+        (model.find("Adreno (TM) 6") != std::string_view::npos ||
+         model.find("Adreno 6") != std::string_view::npos);
+}
 // Level 3 has its own disk cache namespace. Levels 1/2 retain the old Turnip path.
 constexpr unsigned UniformLevel(bool qualified, bool standard_layout, bool enabled,
                                 unsigned max_range, unsigned slots) {

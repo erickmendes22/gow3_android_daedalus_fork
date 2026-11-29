@@ -2264,21 +2264,26 @@ void Rasterizer::ResolveIndexBuffer(u32 index_offset) {
 }
 
 void Rasterizer::RefreshDenseBindings(bool vertices, bool indexed) {
-    if (!buffer_cache.UsesDenseArenas()) return;
+    if (!buffer_cache.HasRetiredDenseArenas()) return;
+    bool redirected = false;
     for (auto& info : buffer_infos)
-        needs_barrier |= buffer_cache.RefreshDenseHandle(info.buffer, info.offset);
+        redirected |= buffer_cache.RefreshDenseHandle(info.buffer, info.offset);
     for (auto& bound : bound_buffers) {
         const auto* old = bound.buffer;
         bound.buffer = buffer_cache.CurrentDenseBuffer(bound.buffer, bound.offset);
-        if (old != bound.buffer) needs_barrier = true;
+        redirected |= old != bound.buffer;
     }
     if (vertices) {
         for (u32 i = 0; i < vertex_binds.num_buffers; ++i)
-            needs_barrier |= buffer_cache.RefreshDenseHandle(vertex_binds.host_buffers[i], vertex_binds.host_offsets[i]);
+            redirected |= buffer_cache.RefreshDenseHandle(vertex_binds.host_buffers[i], vertex_binds.host_offsets[i]);
         if (indexed)
-            needs_barrier |= buffer_cache.RefreshDenseHandle(index_bind.handle, index_bind.offset);
+            redirected |= buffer_cache.RefreshDenseHandle(index_bind.handle, index_bind.offset);
     }
-    // Only a real redirect forces a barrier; retain existing render-pass batching.
+    // A moved arena invalidates any cached handles, even inside one command buffer.
+    if (redirected) {
+        needs_barrier = true;
+        scheduler.InvalidateGraphicsBindings();
+    }
 }
 
 void Rasterizer::ResetBindings(bool is_compute) {
@@ -2857,8 +2862,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
     for (u32 binding_index = 0; binding_index < image_bindings.size(); ++binding_index) {
         auto& [image_id, desc_ptr] = image_bindings[binding_index];
         auto* memo_entry = image_binding_entries[binding_index];
-        const auto& desc = *desc_ptr;
-        bool is_storage = desc.type == VideoCore::TextureCache::BindingType::Storage;
+        const bool is_storage = desc_ptr->type == VideoCore::TextureCache::BindingType::Storage;
         if (!image_id) {
             if (direct) set_ok = false;
             image_infos.emplace_back(VK_NULL_HANDLE, VK_NULL_HANDLE, vk::ImageLayout::eGeneral);
@@ -2866,13 +2870,15 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
             if (auto& old_image = texture_cache.GetImage(image_id);
                 old_image.binding.needs_rebind) {
                 old_image.binding = {};
-                auto& rebind_desc = image_desc_storage.emplace_back(desc);
+                auto& rebind_desc = image_desc_storage.emplace_back(*desc_ptr);
                 desc_ptr = &rebind_desc;
                 image_id = texture_cache.FindImage(rebind_desc);
                 memo_entry = nullptr;
                 set_ok = false;
             }
 
+            // FindImage can rewrite the view's mip/layer range on rebind.
+            const auto& desc = *desc_ptr;
             bound_images.emplace_back(image_id);
 
             auto& image = texture_cache.GetImage(image_id);

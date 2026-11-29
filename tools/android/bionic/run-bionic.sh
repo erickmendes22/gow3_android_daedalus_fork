@@ -129,6 +129,10 @@ fi
 # AOT preparation follows executable/module content, not the region's patch profile
 # or only the source timestamps. FEX keeps the existing preparation path.
 if [ "$mode" = aot-compile ] || [ "${GOW3_CPU_AOT:-0}" = 1 ]; then
+    "$probe" --aot-host-check || {
+        echo 'AOT: CPU does not meet the ARMv8.2 profile. Choose FEX in CPU mode.' >&2
+        exit 6
+    }
     "$python" "$base/scripts/aot_local.py" --prepare "$runtime/bin/gow3-prepare" \
         --game "$game" --out "$out"
 else

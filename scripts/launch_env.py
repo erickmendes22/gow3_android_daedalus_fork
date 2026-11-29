@@ -201,6 +201,10 @@ def derive(game, config, state_path, env, regional_out=None, patches_dir=None, p
             updates.get('GOW3_PATCH_INPUT_RES',''),graphics['expand_video_arena']!='0',
             int(physical) if str(physical).isdigit() else None,patches_dir,patches_config)
         names=report['applied']
+        # The validated branch is not proof that every game pass is single-sample.
+        updates['GOW3_MSAA_PATCH_STATUS']=('scene-branch-applied' if
+            'Disable MSAA (1x)' in names or 'Resolution Patch - 8K' in names else
+            'unresolved-signature' if ini.get('patch_msaa_1x')=='1' else 'off')
         dmem,vblank=report['dmem_mb'],report['vblank_hz']
         if discover and reason!='patch-conflict':
             reason=('partial-signature-discovery' if report['skipped'] and names else

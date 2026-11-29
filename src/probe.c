@@ -12,6 +12,7 @@
 #include <inttypes.h>
 #include "runtime.h"
 #include "guest_cpu.h"
+#include "ub2_aot_host.h"
 #include "fex_guest_hook.h"
 #include "orb_hook.h"
 #include "cheat_hook.h"
@@ -853,6 +854,16 @@ int main(int argc, char **argv) {
     }
 #endif
     if (argc == 2 && !strcmp(argv[1], "--vulkan-only")) return vulkan_smoke();
+#if defined(__ANDROID__) && defined(__aarch64__)
+    if ((argc == 2 && !strcmp(argv[1], "--aot-host-check")) || getenv("BB_AOT")) {
+        const unsigned long caps = getauxval(AT_HWCAP);
+        const unsigned long missing = ub2_aot_missing(caps);
+        fprintf(stderr, "UB2_AOT_HOST profile=armv8.2 hwcap=%#lx missing=%#lx supported=%d\n",
+                caps, missing, missing == 0);
+        if (missing) return 6;
+        if (argc == 2 && !strcmp(argv[1], "--aot-host-check")) return 0;
+    }
+#endif
 #ifndef _WIN32
     /* Keep host heap objects handed to the guest (thread handles, TLS) in the
        non-PIE brk heap, i.e. below 1 TiB: the guest packs pointers into 40 bits. */

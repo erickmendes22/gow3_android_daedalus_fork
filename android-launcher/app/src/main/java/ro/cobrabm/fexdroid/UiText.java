@@ -77,6 +77,8 @@ final class UiText {
         PT.put("Compiling ARM64 on this device…", "Compilando ARM64 neste aparelho…");
         PT.put("Local ARM64 compilation complete. Choose AOT in CPU mode to play.",
                "Compilação ARM64 concluída. Selecione AOT em Modo de CPU para jogar.");
+        PT.put("ARM64 AOT is not supported on this CPU. Choose FEX in CPU mode.",
+               "ARM64 AOT não é compatível com esta CPU. Selecione FEX no modo de CPU.");
         PT.put("Local ARM64 compilation failed. See logs/android-game.log.",
                "A compilação ARM64 local falhou. Consulte logs/android-game.log.");
         PT.put("Exit", "Saída");

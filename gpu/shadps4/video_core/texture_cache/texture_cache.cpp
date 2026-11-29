@@ -1322,9 +1322,13 @@ ImageView& TextureCache::FindTexture(ImageId image_id, const ImageDesc& desc, Vi
         PublishAliasWrite(image_id);
     }
     if (memo && !Gow3Toggle::Disabled(Gow3Toggle::TextureViewMemo)) {
-        if (memo->image_id == image_id && memo->backing == image.backing && memo->view_id) {
+        if (memo->image_id == image_id && image.backing && memo->backing == image.backing &&
+            memo->view_id && ((image.backing->num_samples > 1) == (image.info.num_samples > 1)) &&
+            slot_image_views[memo->view_id].info == desc.view_info) {
             return slot_image_views[memo->view_id];
         }
+        // Let FindView restore the expected backing after a resolve or
+        // attachment change, and validate the complete view key.
         ImageView& view = image.FindView(desc.view_info);
         const auto& ids = image.backing->image_view_ids;
         const u32 last = image.backing->last_view;

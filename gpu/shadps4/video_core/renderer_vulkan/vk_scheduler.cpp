@@ -39,13 +39,18 @@ Scheduler::Scheduler(const Instance& instance, bool threaded_recording)
     const char* turnip_opt = std::getenv("GOW3_UB2_TURNIP");
     const bool turnip = instance.GetDriverID() == vk::DriverId::eMesaTurnip &&
         !(turnip_opt && turnip_opt[0] == '0');
+    const char* dense_opt = std::getenv("GOW3_UB2_A6XX_CPU");
+    const bool dense_cpu = !(dense_opt && dense_opt[0] == '0') &&
+        Ub2QcomGpu::DenseCpuQualified(std::getenv("BB_AOT") != nullptr, turnip,
+            instance.SupportsSparseBuffers(), pipe && pipe[0] == '1', instance.GetModelName());
     ub2_binding_memo = threaded_recording &&
-        Ub2QcomGpu::PortableQualified(std::getenv("BB_AOT") != nullptr,
+        (dense_cpu || Ub2QcomGpu::PortableQualified(std::getenv("BB_AOT") != nullptr,
             instance.GetDriverID() == vk::DriverId::eQualcommProprietary, turnip,
             instance.SupportsSparseBuffers(), low && low[0] == '1',
             std::getenv("GOW3_ARENA_PAGE_MB") || (pipe && pipe[0] == '1'),
-            instance.GetModelName()) && !(memo && memo[0] == '0');
-    std::printf("UB2_CPU_BIND_MEMO enabled=%d turnip=%d\n", int(ub2_binding_memo), int(turnip));
+            instance.GetModelName())) && !(memo && memo[0] == '0');
+    std::printf("UB2_CPU_BIND_MEMO enabled=%d turnip=%d dense_cpu=%d\n",
+                int(ub2_binding_memo), int(turnip), int(dense_cpu));
 #endif
     // gow3: GOW3_VK_RECORD_THREAD=0 records on the calling thread.
     const char* env = std::getenv("GOW3_VK_RECORD_THREAD");
@@ -557,10 +562,13 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
     const vk::Semaphore timeline = work_semaphore.Handle();
     info.AddSignal(timeline, signal_value);
 
-    static constexpr std::array<vk::PipelineStageFlags, 2> wait_stage_masks = {
+    static constexpr std::array<vk::PipelineStageFlags, 4> wait_stage_masks = {
         vk::PipelineStageFlagBits::eAllCommands,
         vk::PipelineStageFlagBits::eColorAttachmentOutput,
+        vk::PipelineStageFlagBits::eAllCommands,
+        vk::PipelineStageFlagBits::eAllCommands,
     };
+    static_assert(wait_stage_masks.size() == std::tuple_size_v<decltype(info.wait_semas)>);
 
     const vk::TimelineSemaphoreSubmitInfo timeline_si = {
         .waitSemaphoreValueCount = info.num_wait_semas,

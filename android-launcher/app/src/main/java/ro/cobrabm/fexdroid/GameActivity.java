@@ -1146,6 +1146,7 @@ public final class GameActivity extends Activity {
                             if (destroyed) return;
                             status.setText(UiText.get(this,"Local ARM64 compilation complete. Choose AOT in CPU mode to play."));
                         });
+                        else if (code==6) error("ARM64 AOT is not supported on this CPU. Choose FEX in CPU mode.");
                         else if (compileOnly || code==5) error("Local ARM64 compilation failed. See logs/android-game.log.");
                         else error("Game stopped ("+code+"). Open the menu to restart.");
                     }

@@ -22,6 +22,13 @@ int main() {
     static_assert(PortableQualified(true,false,true,true,false,false,"Turnip Adreno 830"));
     static_assert(PortableQualified(true,true,false,true,false,false,"Adreno (TM) 840"));
     static_assert(!PortableQualified(true,false,false,true,false,false,"Adreno 840"));
+    static_assert(DenseCpuQualified(true,true,false,false,"Turnip Adreno (TM) 640"));
+    static_assert(DenseCpuQualified(true,true,false,false,"Adreno 660"));
+    static_assert(!DenseCpuQualified(false,true,false,false,"Adreno 640"));
+    static_assert(!DenseCpuQualified(true,false,false,false,"Adreno 640"));
+    static_assert(!DenseCpuQualified(true,true,true,false,"Adreno 640"));
+    static_assert(!DenseCpuQualified(true,true,false,true,"Adreno 640"));
+    static_assert(!DenseCpuQualified(true,true,false,false,"Adreno 740"));
     static_assert(UniformLevel(true,true,true,65536,12)==3);
     static_assert(!UniformLevel(true,false,true,65536,12));
     static_assert(!UniformLevel(true,true,false,65536,12));
