@@ -1,4 +1,4 @@
-name: GoW3 Mali R25 - bounded linear texture uploads and Beta 3 ports
+name: GoW3 Mali R26 - 360p defaults and local patch verification
 
 on:
   push:
@@ -248,7 +248,7 @@ jobs:
           (cd out/release && sha256sum -c God-of-War-III-Mali-Diagnostic-v2.1.8-arm64.apk.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: GoW3-Mali-R25
+          name: GoW3-Mali-R26
           path: |
             out/release/God-of-War-III-Mali-Diagnostic-v2.1.8-arm64.apk
             out/release/God-of-War-III-Mali-Diagnostic-v2.1.8-arm64.apk.sha256
