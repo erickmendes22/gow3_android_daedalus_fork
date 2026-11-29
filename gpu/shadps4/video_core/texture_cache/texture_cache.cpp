@@ -1104,10 +1104,11 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
     // Only for 1-sample BC/non-BC layout transitions, release a clean image
     // after its GPU completion tick has *actually* retired. Never drop
     // GPU-written pixels or an image still bound by the current renderer.
-    static const bool fast_mali_bc_retire = [] {
+    static const bool fast_mali_bc_retire = [this] {
         const char* opt = std::getenv("GOW3_MALI_BC_ALIAS_RETIRE");
+        const bool g720 = instance.GetModelName().find("Mali-G720") != std::string_view::npos;
         return std::getenv("GOW3_ANDROID_PORT") != nullptr &&
-               (!opt || opt[0] != '0');
+               (opt && (opt[0] == '1' || (opt[0] == '2' && g720)));
     }();
     const auto& old_info = cache_image.info;
     const bool is_bc_layout_pair =
@@ -1119,7 +1120,8 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
         !safe_to_delete && fast_mali_bc_retire && is_bc_layout_pair &&
         instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5 &&
         cache_image.tick_accessed_last != 0 &&
-        False(cache_image.flags & ImageFlagBits::GpuModified) &&
+        cache_image.tick_accessed_last < scheduler.CurrentTick() &&
+        False(cache_image.flags & (ImageFlagBits::GpuDirty | ImageFlagBits::GpuModified)) &&
         !cache_image.binding.is_target && !cache_image.binding.is_bound &&
         scheduler.IsFree(cache_image.tick_accessed_last);
     const bool can_retire_alias = safe_to_delete || clean_alias_retirable;
@@ -1665,6 +1667,15 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
         image_id = ExpandImage(upgraded, image_id);
     }
 
+    // Count actual live wide-image reuse, independently of allocations from
+    // the retired Vulkan pool. Never equate distinct guest addresses.
+    if (image_id && info.pixel_format == vk::Format::eR32G32B32A32Uint) {
+        const auto count = ++wide_alias_reuses;
+        if (count <= 8 || (count & 1023u) == 0)
+            std::printf("GOW3_WIDE_ALIAS_REUSE count=%llu address=%llx registered_wide_bytes=%llu\n",
+                (unsigned long long)count, (unsigned long long)info.guest_address,
+                (unsigned long long)registered_wide_bytes);
+    }
     // Create and register a new image
     if (!image_id) {
         static u32 wide_alias_creates = 0;
@@ -1674,10 +1685,11 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
         const bool trace_wide = wide_alias && (++wide_alias_creates <= 12 ||
                                                 wide_alias_creates % 512 == 0);
         if (trace_wide)
-            std::printf("GOW3_WIDE_ALIAS_CREATE_BEGIN addr=%llx extent=%ux%ux%u guest_bytes=%llu cache_bytes=%llu tick=%llu\n",
+            std::printf("GOW3_WIDE_ALIAS_CREATE_BEGIN addr=%llx extent=%ux%ux%u guest_bytes=%llu cache_bytes=%llu registered_guest_bytes=%llu registered_wide_bytes=%llu tick=%llu\n",
                 (unsigned long long)info.guest_address, info.size.width, info.size.height,
                 info.size.depth, (unsigned long long)info.guest_size,
-                (unsigned long long)total_used_memory, (unsigned long long)scheduler.CurrentTick());
+                (unsigned long long)total_used_memory, (unsigned long long)registered_guest_bytes,
+                (unsigned long long)registered_wide_bytes, (unsigned long long)scheduler.CurrentTick());
         image_id = slot_images.insert(instance, runtime, slot_image_views, info);
         RegisterImage(image_id);
         if (trace_wide)
@@ -2098,7 +2110,11 @@ void TextureCache::RegisterImage(ImageId image_id) {
                "Trying to register an already registered image");
     image.flags |= ImageFlagBits::Registered;
     ++registry_generation;
-    total_used_memory += Common::AlignUp(image.info.guest_size, 1024);
+    const u64 registered_bytes = Common::AlignUp(image.info.guest_size, 1024);
+    total_used_memory += registered_bytes;
+    registered_guest_bytes += registered_bytes;
+    if (image.info.pixel_format == vk::Format::eR32G32B32A32Uint)
+        registered_wide_bytes += registered_bytes;
     image.lru_id = lru_cache.Insert(image_id, gc_tick);
     image.lru_touched_tick = gc_tick;
 
@@ -2134,7 +2150,14 @@ void TextureCache::UnregisterImage(ImageId image_id) {
     image.flags &= ~ImageFlagBits::Registered;
     ++registry_generation;
     lru_cache.Free(image.lru_id);
-    total_used_memory -= Common::AlignUp(image.info.guest_size, 1024);
+    const u64 registered_bytes = Common::AlignUp(image.info.guest_size, 1024);
+    total_used_memory = total_used_memory >= registered_bytes ? total_used_memory - registered_bytes : 0;
+    ASSERT(registered_guest_bytes >= registered_bytes);
+    registered_guest_bytes -= registered_bytes;
+    if (image.info.pixel_format == vk::Format::eR32G32B32A32Uint) {
+        ASSERT(registered_wide_bytes >= registered_bytes);
+        registered_wide_bytes -= registered_bytes;
+    }
     ForEachPage(image.info.guest_address, image.info.guest_size, [this, image_id](u64 page) {
         const auto page_it = page_table.find(page);
         if (page_it == nullptr) {

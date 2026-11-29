@@ -135,6 +135,7 @@ struct RetiredBcImage {
     // expensive allocation-info lookup once, instead of for every candidate
     // in each PanVK cold-image miss.
     VmaAllocationInfo2 memory_info{};
+    bool prewarmed{};
 };
 // Cached VkImage memory requirements are valid only for one Vulkan device
 // lifetime. Instance destruction bumps the generation, so a reused handle
@@ -151,6 +152,8 @@ struct BcPool {
     uint64_t etc2_hits = 0, etc2_misses = 0, etc2_stored = 0;
     uint64_t rebind_out = 0; // withdrawals for VMA rebind, not trim or purge
     uint64_t rebind_shape_reserved = 0; // exact images protected from rebind
+    uint64_t prewarm_hits = 0, prewarm_stored = 0, prewarm_evicted = 0;
+    uint64_t same_extent_key_misses = 0;
 };
 BcPool& GetBcPool() {
     // Deliberately never destroyed by static teardown. Instance::~Instance()
@@ -326,10 +329,12 @@ void TrimBcPool(BcPool& pool, VkDeviceSize need, const VkImageCreateInfo& ci) {
             for (size_t j = i + 1; j < pool.images.size(); ++j) {
                 if (candidate.allocator == pool.images[j].allocator &&
                     SameBcCreate(candidate.create, pool.images[j].create)) {
-                    if (++newer_copies >= 3) break;
+                    if (++newer_copies >= 1) break;
                 }
             }
-            if (newer_copies >= 3) {
+            // Prefer preserving at least one of every distinct shape.
+            // This cannot enlarge the pool or change Vulkan compatibility.
+            if (newer_copies >= 1) {
                 victim = i;
                 surplus_duplicate = true;
                 break;
@@ -353,6 +358,7 @@ void TrimBcPool(BcPool& pool, VkDeviceSize need, const VkImageCreateInfo& ci) {
         ++pool.discarded;
         ++pool.trim_limit;
         if (surplus_duplicate) ++pool.trim_duplicate;
+        if (e.prewarmed) ++pool.prewarm_evicted;
         DestroyBcEntry(e);
     }
 }
@@ -440,6 +446,23 @@ bool TakeBcImage(VmaAllocator allocator, const vk::ImageCreateInfo& ci,
         if (IsEtc2Image(raw)) ++pool.etc2_misses;
         if (pool.images.empty()) ++pool.miss_empty;
         else ++pool.miss_incompatible;
+        // Equal allocation bytes are not a Vulkan compatibility key. Report
+        // exact extent/format near misses with the actual differing fields.
+        const auto near = std::find_if(pool.images.begin(), pool.images.end(), [&](const RetiredBcImage& e) {
+            const auto& a = e.create;
+            return a.format == raw.format && a.extent.width == raw.extent.width &&
+                a.extent.height == raw.extent.height && a.extent.depth == raw.extent.depth;
+        });
+        if (near != pool.images.end()) {
+            const auto n = ++pool.same_extent_key_misses;
+            if (n <= 8 || (n & 127u) == 0)
+                std::printf("GOW3_MALI_POOL_KEY_MISS count=%llu format=%d extent=%ux%u same_allocator=%d flags=%x/%x usage=%x/%x mips=%u/%u layers=%u/%u samples=%u/%u type=%u/%u tiling=%u/%u\n",
+                    (unsigned long long)n, int(raw.format), raw.extent.width, raw.extent.height,
+                    int(near->allocator == allocator), unsigned(near->create.flags), unsigned(raw.flags),
+                    unsigned(near->create.usage), unsigned(raw.usage), near->create.mipLevels, raw.mipLevels,
+                    near->create.arrayLayers, raw.arrayLayers, unsigned(near->create.samples), unsigned(raw.samples),
+                    unsigned(near->create.imageType), unsigned(raw.imageType), unsigned(near->create.tiling), unsigned(raw.tiling));
+        }
         if ((pool.misses + pool.hits) % (IsRgba128Image(raw) ? 64 : 128) == 0)
             ReportImagePool(pool, IsRgba128Image(raw));
         return false;
@@ -451,6 +474,13 @@ bool TakeBcImage(VmaAllocator allocator, const vk::ImageCreateInfo& ci,
     allocation = e.allocation;
     bytes = e.bytes;
     ++pool.hits;
+    if (e.prewarmed) {
+        ++pool.prewarm_hits;
+        std::printf("GOW3_MALI_PREWARM_LOOKUP_HIT format=%d extent=%ux%u mips=%u hits=%llu stored=%llu trimmed=%llu\n",
+            int(raw.format), raw.extent.width, raw.extent.height, raw.mipLevels,
+            (unsigned long long)pool.prewarm_hits, (unsigned long long)pool.prewarm_stored,
+            (unsigned long long)pool.prewarm_evicted);
+    }
     if (IsEtc2Image(raw)) ++pool.etc2_hits;
     if ((pool.misses + pool.hits) % (IsRgba128Image(raw) ? 64 : 128) == 0)
         ReportImagePool(pool, IsRgba128Image(raw));
@@ -676,7 +706,7 @@ bool RebindRetiredImageMemory(vk::Device device, VmaAllocator allocator,
 }
 
 bool ReturnBcImage(VmaAllocator allocator, const vk::ImageCreateInfo& ci,
-                   VkImage image, VmaAllocation allocation, VkDeviceSize bytes) {
+                   VkImage image, VmaAllocation allocation, VkDeviceSize bytes, bool prewarmed = false) {
     auto raw = static_cast<VkImageCreateInfo>(ci);
     const auto max_entry = IsTransientImage(raw) ? TransientPoolEntryLimit :
                            IsRgba128Image(raw) ? Rgba128PoolEntryLimit : BcPoolEntryLimit;
@@ -713,7 +743,8 @@ bool ReturnBcImage(VmaAllocator allocator, const vk::ImageCreateInfo& ci,
     }();
     if (rebind_enabled)
         vmaGetAllocationInfo2(allocator, allocation, &memory_info);
-    pool.images.push_back({image, allocation, allocator, raw, bytes, memory_info});
+    pool.images.push_back({image, allocation, allocator, raw, bytes, memory_info, prewarmed});
+    if (prewarmed) ++pool.prewarm_stored;
     pool.bytes += bytes;
     ++pool.stored;
     if (IsEtc2Image(raw)) ++pool.etc2_stored;
@@ -882,6 +913,10 @@ void PrewarmMaliImagePool(VmaAllocator allocator, bool feedback_loop_supported) 
     etc2_512.mipLevels = 9;
     auto etc2_512x1024 = etc2_512;
     etc2_512x1024.extent.height = 1024;
+    // Latest log: a first ETC2 128x128 mip7 allocation took 423.71 ms.
+    auto etc2_128 = etc2;
+    etc2_128.extent = vk::Extent3D{128, 128, 1};
+    etc2_128.mipLevels = 7;
     auto rgba168 = rgba;
     rgba168.extent.height = 168;
     auto rgba184 = rgba;
@@ -889,7 +924,7 @@ void PrewarmMaliImagePool(VmaAllocator allocator, bool feedback_loop_supported) 
     // The G720 R14 trace also has repeated 2048-square ETC2 cold
     // allocations. Retain an extra exact shape within existing pool limits.
     for (const auto& ci : {etc2, etc2_1024, etc2_square1024, etc2_256, etc2_512, etc2_512x1024,
-                           etc2, rgba208, rgba, rgba232, rgba168, rgba184, rgba208}) {
+                           etc2_128, etc2, rgba208, rgba, rgba232, rgba168, rgba184, rgba208}) {
         if ((ci.format == etc2.format && !bc_enabled) ||
             (ci.format == rgba.format && !rgba_enabled)) continue;
         // Never allocate extra memory once VMA's shared heap is pressured.
@@ -909,7 +944,7 @@ void PrewarmMaliImagePool(VmaAllocator allocator, bool feedback_loop_supported) 
                         int(ci.format), int(result));
             continue;
         }
-        const bool retained = ReturnBcImage(allocator, ci, image, allocation, info.size);
+        const bool retained = ReturnBcImage(allocator, ci, image, allocation, info.size, true);
         if (!retained) vmaDestroyImage(allocator, image, allocation);
         std::printf("GOW3_MALI_VMA_PREWARM format=%d retained=%d bytes=%llu ms=%.2f\n",
                     int(ci.format), int(retained),

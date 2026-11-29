@@ -324,7 +324,7 @@ case "${GOW3_VULKAN_DRIVER:-}" in
       # Retire only clean, unbound BC<->RGBA aliases when their GPU tick has
       # actually completed; always preserve the layout/format reuse guard.
       # =0 restores the 32-tick lifetime without early retirement.
-      export GOW3_MALI_BC_ALIAS_RETIRE=${GOW3_MALI_BC_ALIAS_RETIRE:-0}
+      export GOW3_MALI_BC_ALIAS_RETIRE=${GOW3_MALI_BC_ALIAS_RETIRE:-2}
       # The G720 log has clean BC3->RGBA128 aliases whose GPU completion
       # tick is already retired. Release those images at the verified tick
       # rather than deferring clean BC handles to an unrelated future tick.

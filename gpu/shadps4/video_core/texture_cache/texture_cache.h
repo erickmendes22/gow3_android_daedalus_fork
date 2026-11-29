@@ -462,6 +462,10 @@ private:
     tsl::robin_map<u64, Sampler> samplers;
     std::unordered_set<ImageId> download_images;
     u64 total_used_memory = 0;
+    // Logical guest cache coverage is not the driver's physical heap usage.
+    u64 registered_guest_bytes = 0;
+    u64 registered_wide_bytes = 0;
+    u64 wide_alias_reuses = 0;
     u64 gc_evictions = 0, gc_downloads = 0, gc_dirty_deferred = 0; ///< gow3: pressure report
     std::chrono::steady_clock::time_point gc_report_time{};
     u64 trigger_gc_memory = 0;
