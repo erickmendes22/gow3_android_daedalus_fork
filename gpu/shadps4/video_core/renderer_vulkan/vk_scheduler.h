@@ -995,6 +995,7 @@ private:
     // of other schedulers sharing the Vulkan queue.
     std::mutex mali_submission_order_mutex;
     bool mali_unlocked_submit_throttle = false;
+    bool mali_g615_attachment_order = false;
     CommandPool command_pool;
     DynamicState dynamic_state;
     SubmitFunc on_submit{};

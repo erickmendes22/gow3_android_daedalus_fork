@@ -37,6 +37,14 @@ Scheduler::Scheduler(const Instance& instance, bool threaded_recording)
         std::getenv("GOW3_ANDROID_PORT") &&
         instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5 &&
         unlocked_throttle && unlocked_throttle[0] == '1';
+    // G615 R16/R19/R20 all lost the device within draw-heavy submissions.
+    // Explicitly order attachment STORE/LOAD across every scheduler render
+    // scope boundary, including BeginRendering splits not routed via Runtime.
+    const char* attachment_order = std::getenv("GOW3_MALI_G615_ATTACHMENT_ORDER");
+    mali_g615_attachment_order = std::getenv("GOW3_ANDROID_PORT") &&
+        instance.GetVendorID() == 0x13B5 &&
+        instance.GetModelName().find("Mali-G615") != std::string_view::npos &&
+        (!attachment_order || attachment_order[0] != '0');
     native_draw_batch_limit = instance.NativeDrawBatchLimit();
     const char* resource_cache = std::getenv("GOW3_MALI_GRAPHICS_RESOURCE_CACHE");
     graphics_resource_cache_enabled = std::getenv("GOW3_ANDROID_PORT") &&
@@ -269,8 +277,45 @@ void Scheduler::EndRendering() {
         return;
     }
     is_rendering = false;
-    RecordGraphicsOrdered([this](vk::CommandBuffer cmdbuf) {
+    vk::MemoryBarrier2 attachment_dependency{};
+    if (mali_g615_attachment_order) {
+        for (u32 i = 0; i < render_state.num_color_attachments; ++i) {
+            if (!render_state.color_attachments[i].image_view) continue;
+            attachment_dependency.srcStageMask |= vk::PipelineStageFlagBits2::eColorAttachmentOutput;
+            attachment_dependency.dstStageMask |= vk::PipelineStageFlagBits2::eColorAttachmentOutput;
+            attachment_dependency.srcAccessMask |= vk::AccessFlagBits2::eColorAttachmentWrite;
+            attachment_dependency.dstAccessMask |= vk::AccessFlagBits2::eColorAttachmentRead |
+                                                   vk::AccessFlagBits2::eColorAttachmentWrite;
+            break;
+        }
+        const auto& ds = render_state.depth_stencil_attachment;
+        if (ds.image_view && (ds.has_depth || ds.has_stencil)) {
+            const auto stages = vk::PipelineStageFlagBits2::eEarlyFragmentTests |
+                                vk::PipelineStageFlagBits2::eLateFragmentTests;
+            attachment_dependency.srcStageMask |= stages;
+            attachment_dependency.dstStageMask |= stages;
+            attachment_dependency.srcAccessMask |= vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
+            attachment_dependency.dstAccessMask |= vk::AccessFlagBits2::eDepthStencilAttachmentRead |
+                                                   vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
+        }
+    }
+    RecordGraphicsOrdered([this, attachment_dependency](vk::CommandBuffer cmdbuf) {
         cmdbuf.endRendering();
+        // A same-layout image transition may be elided and dynamic rendering
+        // supplies no implicit external dependencies. Make the preceding
+        // attachment stores visible before subsequent attachment accesses.
+        // No ALL_COMMANDS, queue idle, or host waits are introduced here.
+        if (attachment_dependency.srcStageMask) {
+            cmdbuf.pipelineBarrier2(vk::DependencyInfo{
+                .memoryBarrierCount = 1,
+                .pMemoryBarriers = &attachment_dependency,
+            });
+            if (SubmitHistoryEnabled())
+                TraceWork(6,
+                    static_cast<u64>(static_cast<VkPipelineStageFlags2>(attachment_dependency.srcStageMask)),
+                    static_cast<u64>(static_cast<VkAccessFlags2>(attachment_dependency.srcAccessMask)),
+                    u64{1} << 61);
+        }
         // Auxiliary render/transfer commands between passes may bind their own buffers.
         last_vertex_buffer_cmd = last_index_buffer_cmd = vk::CommandBuffer{};
     });
