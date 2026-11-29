@@ -1867,7 +1867,9 @@ void Runtime::FlushBarriers(bool force_buffer_barrier) {
     MaliPerfStats::CountBarrierFlush(scheduler.IsRendering(),
                                     decision.emit_memory && !local_buffers,
                                     local_buffers, static_cast<unsigned>(image_barriers.size()));
-    scheduler.EndRendering();
+    const bool orders_attachments = bool(attachment_memory.srcStageMask) ||
+        (force_buffer_barrier && decision.emit_memory && !local_buffers);
+    scheduler.EndRendering(false, orders_attachments);
     // A barrier orders memory but does not mutate graphics descriptors or
     // push constants. Flush pending draws, without invalidating their state.
     scheduler.RecordGraphicsOrdered([this, memory = memory_barrier,

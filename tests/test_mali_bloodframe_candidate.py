@@ -21,14 +21,13 @@ class MaliBloodframeCandidate(unittest.TestCase):
         self.assertIn('resetFences(output.done)', f)
         self.assertIn('info.AddSignal(output.done)', f)
         self.assertNotIn('resetFences(frame->present_done)', f)
-    def test_depth_extension_and_write_guards(self):
-        i = (VK / 'vk_instance.cpp').read_text()
+    def test_depth_stencil_store_is_preserved(self):
         r = (VK / 'vk_rasterizer.cpp').read_text()
         s = (VK / 'vk_scheduler.cpp').read_text()
-        self.assertIn('add_extension("VK_EXT_load_store_op_none")', i)
-        self.assertIn('instance.IsMaliReadonlyDepthSupported()', r)
-        self.assertIn('!is_stencil_clear && !regs.depth_control.depth_write_enable', r)
-        self.assertIn('readonly_store ? vk::AttachmentStoreOp::eNone', s)
+        self.assertNotIn('GOW3_MALI_READONLY_DEPTH', r)
+        for aspect in ('depth_attachment', 'stencil_attachment'):
+            attachment = s.split(f'vk::RenderingAttachmentInfo {aspect} =', 1)[1].split('};', 1)[0]
+            self.assertIn('.storeOp = vk::AttachmentStoreOp::eStore', attachment)
     def test_ci_packages_bloodframe(self):
         w = (ROOT / '.github/workflows/gow3-mali-double-fps-test-apk.yml').read_text()
         self.assertIn("GOW3_MALI_BLOODFRAME_BUILD: '1'", w)

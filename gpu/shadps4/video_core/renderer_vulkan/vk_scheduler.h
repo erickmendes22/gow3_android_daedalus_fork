@@ -703,7 +703,8 @@ public:
     void BeginRendering(const RenderState& new_state);
 
     /// Ends current rendering scope.
-    void EndRendering(bool switching_attachments = false);
+    void EndRendering(bool switching_attachments = false,
+                      bool attachment_dependency_provided = false);
     [[nodiscard]] bool IsRendering() const noexcept { return is_rendering; }
 
     /// Sets a function to be called on every scheduler submission.
@@ -1025,6 +1026,7 @@ private:
     bool mali_unlocked_submit_throttle = false;
     bool mali_g615_attachment_order = false;
     bool mali_g720_attachment_order = false;
+    bool mali_g720_mc7_attachment_order = false;
     CommandPool command_pool;
     DynamicState dynamic_state;
     SubmitFunc on_submit{};

@@ -8,7 +8,7 @@ class G615AttachmentOrder(unittest.TestCase):
         s = (VK / "vk_scheduler.cpp").read_text()
         self.assertIn('GetModelName().find("Mali-G615")', s)
         self.assertIn('GOW3_MALI_G615_ATTACHMENT_ORDER', s)
-        scope = s.split("void Scheduler::EndRendering(bool switching_attachments)", 1)[1].split("void Scheduler::TraceDirectRecording", 1)[0]
+        scope = s.split("void Scheduler::EndRendering(", 1)[1].split("void Scheduler::TraceDirectRecording", 1)[0]
         self.assertLess(scope.index("cmdbuf.endRendering()"), scope.index("cmdbuf.pipelineBarrier2("))
         self.assertIn("eColorAttachmentWrite", scope)
         self.assertIn("eDepthStencilAttachmentWrite", scope)
@@ -27,4 +27,33 @@ class G615AttachmentOrder(unittest.TestCase):
         begin = s.split("void Scheduler::BeginRendering", 1)[1].split("void Scheduler::EndRendering", 1)[0]
         self.assertLess(begin.index("EndRendering(true);"), begin.index("is_rendering = true;"))
         self.assertEqual(s.count("EndRendering(true);"), 1)
+
+    def test_panvk_mc7_also_orders_transfer_and_submit_boundaries(self):
+        scheduler = (VK / "vk_scheduler.cpp").read_text()
+        runtime = (VK / "vk_runtime.cpp").read_text()
+        self.assertIn('GetModelName().ends_with(" MC7")', scheduler)
+        self.assertIn("instance.GetDriverID() == vk::DriverId::eMesaPanvk", scheduler)
+        self.assertIn("(mali_g720_mc7_attachment_order && !attachment_dependency_provided)", scheduler)
+        flush = runtime.split("void Runtime::FlushBarriers(", 1)[1]
+        self.assertIn("bool(attachment_memory.srcStageMask)", flush)
+        self.assertIn("force_buffer_barrier && decision.emit_memory && !local_buffers", flush)
+        self.assertIn("scheduler.EndRendering(false, orders_attachments)", flush)
+
+    def test_snapdragon_sampler_memo_uses_exact_inputs_and_tracks_eviction(self):
+        texture_cache = (VK.parent / "texture_cache" / "texture_cache.cpp").read_text()
+        sampler = texture_cache.split("vk::Sampler TextureCache::GetSampler", 1)[1].split(
+            "void TextureCache::RegisterImage", 1
+        )[0]
+        lookup = sampler.index("memo->descriptor == sampler")
+        self.assertLess(sampler.index("std::scoped_lock lock{samplers_mutex}"), lookup)
+        self.assertLess(sampler.index("AmdGpu::BorderColor::Custom"), lookup)
+        self.assertIn("memo->depth == is_depth", sampler)
+        self.assertIn("memo->lod_bias_bits == bias_bits", sampler)
+        self.assertLess(lookup, sampler.index("samplers.try_emplace"))
+        self.assertIn("sampler_lru_cache.Touch(memo->lru_id, gc_tick)", sampler)
+        gc = texture_cache.split("void TextureCache::GarbageCollectSamplers()", 1)[1].split(
+            "void TextureCache::RunGarbageCollector", 1
+        )[0]
+        self.assertLess(gc.index("std::scoped_lock lock{samplers_mutex}"), gc.index("memo = {}"))
+        self.assertLess(gc.index("memo = {}"), gc.index("samplers.erase(hash)"))
 if __name__ == "__main__": unittest.main()

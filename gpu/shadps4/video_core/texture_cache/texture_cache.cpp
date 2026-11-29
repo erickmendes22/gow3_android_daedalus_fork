@@ -88,6 +88,10 @@ TextureCache::TextureCache(const Vulkan::Instance& instance_, Vulkan::Scheduler&
     // remain page-granular in strict mode, so never unwatch them early.
     mali_exact_readback_ranges = std::getenv("GOW3_ANDROID_PORT") &&
         instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5;
+    const char* sampler_memo_option = std::getenv("GOW3_MALI_SAMPLER_MEMO");
+    mali_sampler_memo_enabled = std::getenv("GOW3_ANDROID_PORT") &&
+        instance.GetVendorID() == 0x13B5 &&
+        (!sampler_memo_option || sampler_memo_option[0] != '0');
 
     // The PanVK Android packages differ substantially in BCn support:
     // some advertise none, others transcode BC1-7. The guest image alias
@@ -2106,19 +2110,37 @@ vk::Sampler TextureCache::GetSampler(const AmdGpu::Sampler& sampler,
                                      AmdGpu::BorderColorBuffer border_color_base,
                                      const bool is_depth, float extra_lod_bias) {
     // Compare and plain uses of one S# need separate samplers; so do extra LOD biases.
+    const u32 bias_bits = std::bit_cast<u32>(extra_lod_bias);
     const u64 hash = HashCombine(HashCombine(XXH3_64bits(&sampler, sizeof(sampler)), is_depth),
-                                 u64(std::bit_cast<u32>(extra_lod_bias)));
+                                 u64(bias_bits));
 
     std::scoped_lock lock{samplers_mutex};
+    // Custom border colors read guest memory during sampler creation.
+    auto* memo = mali_sampler_memo_enabled &&
+                         sampler.border_color_type.Value() != AmdGpu::BorderColor::Custom
+                     ? &sampler_memo[hash % sampler_memo.size()]
+                     : nullptr;
+    if (memo && memo->handle && memo->hash == hash && memo->depth == is_depth &&
+        memo->lod_bias_bits == bias_bits && memo->descriptor == sampler) {
+        if (memo->tick != gc_tick) {
+            sampler_lru_cache.Touch(memo->lru_id, gc_tick);
+            memo->tick = gc_tick;
+        }
+        return memo->handle;
+    }
+
     const auto [it, new_sampler] = samplers.try_emplace(hash, instance, sampler, border_color_base,
                                                         is_depth, extra_lod_bias);
     if (new_sampler) {
-        samplers.at(hash).lru_id = sampler_lru_cache.Insert(hash, gc_tick);
+        it.value().lru_id = sampler_lru_cache.Insert(hash, gc_tick);
     } else {
         sampler_lru_cache.Touch(it->second.lru_id, gc_tick);
     }
 
-    return it->second.Handle();
+    const auto handle = it->second.Handle();
+    if (memo)
+        *memo = {sampler, hash, gc_tick, it->second.lru_id, handle, bias_bits, is_depth};
+    return handle;
 }
 
 void TextureCache::RegisterImage(ImageId image_id) {
@@ -2597,11 +2619,11 @@ void TextureCache::GarbageCollectImages() {
 }
 
 void TextureCache::GarbageCollectSamplers() {
+    std::scoped_lock lock{samplers_mutex};
     total_used_samplers = samplers.size();
     if (total_used_samplers < trigger_gc_samplers) {
         return;
     }
-    std::scoped_lock lock{samplers_mutex};
     bool pressured = false;
     bool aggresive = false;
     u64 ticks_to_destroy = 0;
@@ -2620,6 +2642,8 @@ void TextureCache::GarbageCollectSamplers() {
         }
         --num_deletions;
         const size_t lru_id = samplers.at(hash).lru_id;
+        auto& memo = sampler_memo[hash % sampler_memo.size()];
+        if (memo.handle && memo.hash == hash) memo = {};
         samplers.erase(hash);
         sampler_lru_cache.Free(lru_id);
         return false;

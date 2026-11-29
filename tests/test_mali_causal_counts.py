@@ -27,11 +27,11 @@ class MaliCausalCounts(unittest.TestCase):
         scheduler = read("gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h")
         self.assertIn("MaliPerfStats::CountBarrierFlush(scheduler.IsRendering()", runtime)
         self.assertIn("bool IsRendering() const noexcept", scheduler)
-        self.assertTrue(runtime.index("MaliPerfStats::CountBarrierFlush(scheduler.IsRendering()") <
-                        runtime.index("scheduler.EndRendering();", runtime.index("void Runtime::FlushBarriers(")))
         body = runtime.split("void Runtime::FlushBarriers(", 1)[1]
+        self.assertLess(body.index("MaliPerfStats::CountBarrierFlush(scheduler.IsRendering()"),
+                        body.index("scheduler.EndRendering("))
         self.assertIn("scheduler.RecordGraphicsOrdered([this, memory = memory_barrier", body)
-        self.assertLess(body.index("scheduler.EndRendering();"),
+        self.assertLess(body.index("scheduler.EndRendering("),
                         body.index("scheduler.RecordGraphicsOrdered("))
         self.assertIn("cmdbuf.pipelineBarrier2(info)", body)
         ordered = scheduler.split("void RecordGraphicsOrdered(", 1)[1]

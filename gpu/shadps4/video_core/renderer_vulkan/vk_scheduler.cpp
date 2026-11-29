@@ -50,6 +50,15 @@ Scheduler::Scheduler(const Instance& instance, bool threaded_recording)
         instance.GetVendorID() == 0x13B5 &&
         instance.GetModelName().find("Mali-G720") != std::string_view::npos &&
         (!g720_attachment_order || g720_attachment_order[0] != '0');
+    mali_g720_mc7_attachment_order = mali_g720_attachment_order &&
+        instance.GetModelName().ends_with(" MC7") &&
+        instance.GetDriverID() == vk::DriverId::eMesaPanvk;
+    if (mali_g720_mc7_attachment_order) {
+        static std::once_flag reported;
+        std::call_once(reported, [] {
+            std::puts("GOW3_MALI_G720_ATTACHMENT_ORDER model=MC7 driver=panvk scope=all-render-boundaries");
+        });
+    }
     native_draw_batch_limit = instance.NativeDrawBatchLimit();
     const char* resource_cache = std::getenv("GOW3_MALI_GRAPHICS_RESOURCE_CACHE");
     graphics_resource_cache_enabled = std::getenv("GOW3_ANDROID_PORT") &&
@@ -221,19 +230,12 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
     }
 
     const auto& db = render_state.depth_stencil_attachment;
-    static const bool mali_readonly_depth = [] {
-        const char* opt = std::getenv("GOW3_MALI_READONLY_DEPTH");
-        return opt && opt[0] == '1';
-    }();
-    const bool readonly_store = mali_readonly_depth &&
-        instance.IsMaliReadonlyDepthSupported() &&
-        db.image_layout == vk::ImageLayout::eDepthStencilReadOnlyOptimal &&
-        !db.depth_clear && !db.stencil_clear;
+    // Preserve depth/stencil contents across passes, including read-only tests.
     const vk::RenderingAttachmentInfo depth_attachment = {
         .imageView = db.image_view,
         .imageLayout = db.image_layout,
         .loadOp = db.depth_clear ? vk::AttachmentLoadOp::eClear : vk::AttachmentLoadOp::eLoad,
-        .storeOp = readonly_store ? vk::AttachmentStoreOp::eNone : vk::AttachmentStoreOp::eStore,
+        .storeOp = vk::AttachmentStoreOp::eStore,
         .clearValue =
             vk::ClearValue{.depthStencil = vk::ClearDepthStencilValue{.depth = std::bit_cast<float>(
                                                                           db.clear_value[0])}},
@@ -242,7 +244,7 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
         .imageView = db.image_view,
         .imageLayout = db.image_layout,
         .loadOp = db.stencil_clear ? vk::AttachmentLoadOp::eClear : vk::AttachmentLoadOp::eLoad,
-        .storeOp = readonly_store ? vk::AttachmentStoreOp::eNone : vk::AttachmentStoreOp::eStore,
+        .storeOp = vk::AttachmentStoreOp::eStore,
         .clearValue = vk::ClearValue{.depthStencil =
                                          vk::ClearDepthStencilValue{.stencil = db.clear_value[1]}},
     };
@@ -279,13 +281,16 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
     });
 }
 
-void Scheduler::EndRendering(bool switching_attachments) {
+void Scheduler::EndRendering(bool switching_attachments, bool attachment_dependency_provided) {
     if (!is_rendering) {
         return;
     }
     is_rendering = false;
     vk::MemoryBarrier2 attachment_dependency{};
-    if (mali_g615_attachment_order || (mali_g720_attachment_order && switching_attachments)) {
+    // Transfers can end rendering before Runtime::FlushBarriers sees the attachments.
+    // On PanVK MC7 cover those boundaries as well as direct rendering switches.
+    if (mali_g615_attachment_order || (mali_g720_attachment_order && switching_attachments) ||
+        (mali_g720_mc7_attachment_order && !attachment_dependency_provided)) {
         for (u32 i = 0; i < render_state.num_color_attachments; ++i) {
             if (!render_state.color_attachments[i].image_view) continue;
             attachment_dependency.srcStageMask |= vk::PipelineStageFlagBits2::eColorAttachmentOutput;
@@ -1082,27 +1087,35 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
     heavy_phase("callback-end");
 
     EndRendering();
-    if (auto* profiler = GpuProfiler::Get(); profiler && profiler->Records(this)) {
-        // Until the next submission's first timestamp: mostly the GPU waiting for it.
-        profiler->Mark(0x5B317ull, [] { return std::string{"(between submissions: GPU idle)"}; });
-    }
+    auto* profiler = GpuProfiler::Get();
+    const bool profile_gap = profiler && profiler->Records(this);
+    if (profile_gap)
+        profiler->Mark(0x5B317ull, [] { return std::string{"(between submissions: queue gap)"}; });
     const auto recording_start = mali_submit_sample ? MaliPerfStats::Clock::now()
                                                     : MaliPerfStats::TimePoint{};
     heavy_phase("recorder-begin");
     SyncRecording();
     FlushNativeDrawBatch(current_cmdbuf);
     heavy_phase("recorder-end");
+    const auto copies_start = mali_submit_sample ? MaliPerfStats::Clock::now()
+                                                 : MaliPerfStats::TimePoint{};
+    if (mali_submit_sample)
+        MaliPerfStats::Record(MaliPerfStats::Stage::SubmitRecorder, recording_start, copies_start);
     if (info.uses_guest_host_copies) {
         // Guest uploads must be visible before submission. The local lock
         // protects this scheduler while the queue accepts ready presentation work.
         if (mali_unlocked_submit_throttle) lk.unlock();
         WaitHostCopies();
         if (mali_unlocked_submit_throttle) lk.lock();
+        if (mali_submit_sample)
+            MaliPerfStats::Record(MaliPerfStats::Stage::SubmitHostCopies, copies_start);
     }
     heavy_phase("host-copies-end");
-    if (mali_submit_sample)
-        MaliPerfStats::Record(MaliPerfStats::Stage::SubmitHostCopies, recording_start);
+    const auto end_start = mali_submit_sample ? MaliPerfStats::Clock::now()
+                                               : MaliPerfStats::TimePoint{};
     Check(current_cmdbuf.end());
+    if (mali_submit_sample)
+        MaliPerfStats::Record(MaliPerfStats::Stage::SubmitCommandBufferEnd, end_start);
     heavy_phase("command-buffer-end");
 
     if (mali_unlocked_submit_throttle) {
@@ -1160,7 +1173,13 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
     heavy_phase("driver-submit-begin");
     auto submit_result = instance.GetGraphicsQueue().submit(submit_info, info.fence);
     heavy_phase("driver-submit-end");
-    if (submit_result != vk::Result::eSuccess) work_semaphore.DumpSubmissionHistory(signal_value);
+    if (submit_result != vk::Result::eSuccess) {
+        std::printf("GOW3_QUEUE_SUBMIT_FAILURE result=%d tick=%llu waits=%u guest_host_copies=%u\n",
+                    static_cast<int>(submit_result), static_cast<unsigned long long>(signal_value),
+                    static_cast<unsigned>(info.num_wait_semas),
+                    static_cast<unsigned>(info.uses_guest_host_copies));
+        work_semaphore.DumpSubmissionHistory(signal_value);
+    }
     if (mali_submit_sample)
         MaliPerfStats::Record(MaliPerfStats::Stage::SubmitQueueDriver, queue_start);
     ASSERT_MSG(submit_result == vk::Result::eSuccess, "Queue submit failed: {}",
@@ -1173,6 +1192,11 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
         work_semaphore.Refresh();
     }
     AllocateWorkerCommandBuffers();
+    if (profile_gap) {
+        profiler->Mark(0x5542325052454649ull, [] {
+            return std::string{"submission prefix / unclassified GPU work"};
+        });
+    }
     heavy_phase("new-command-buffer");
 
     // Apply pending operations

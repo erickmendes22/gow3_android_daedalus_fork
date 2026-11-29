@@ -3590,18 +3590,7 @@ RenderState Rasterizer::BeginRenderingFull(const GraphicsPipeline* pipeline) {
         // Stencil writes can be enabled while depth writes are off.
         const bool stencil_write =
             has_stencil && regs.depth_control.stencil_enable && !desc.view_info.is_storage;
-        // A genuinely read-only depth attachment must not masquerade as a writer.
-        // Keep clears, storage, and every stencil-enabled path conservative.
-        static const bool mali_readonly_depth = [] {
-            const char* opt = std::getenv("GOW3_MALI_READONLY_DEPTH");
-            return opt && opt[0] == '1';
-        }();
-        const bool readonly_depth = mali_readonly_depth && !reduced &&
-            instance.IsMaliReadonlyDepthSupported() &&
-            !desc.view_info.is_storage && !stencil_write && !is_depth_clear &&
-            !is_stencil_clear && !regs.depth_control.depth_write_enable;
-        const auto new_layout = readonly_depth ? vk::ImageLayout::eDepthStencilReadOnlyOptimal :
-                                desc.view_info.is_storage
+        const auto new_layout = desc.view_info.is_storage
                                     ? has_stencil ? vk::ImageLayout::eDepthStencilAttachmentOptimal
                                                   : vk::ImageLayout::eDepthAttachmentOptimal
                                 : stencil_write
@@ -3611,9 +3600,8 @@ RenderState Rasterizer::BeginRenderingFull(const GraphicsPipeline* pipeline) {
         if (!reduced) needs_barrier |= runtime.Transit(&image, new_layout,
                                          vk::PipelineStageFlagBits2::eEarlyFragmentTests |
                                              vk::PipelineStageFlagBits2::eLateFragmentTests,
-                                         readonly_depth ? vk::AccessFlags2(vk::AccessFlagBits2::eDepthStencilAttachmentRead) :
-                                             vk::AccessFlagBits2::eDepthStencilAttachmentWrite |
-                                                 vk::AccessFlagBits2::eDepthStencilAttachmentRead,
+                                         vk::AccessFlagBits2::eDepthStencilAttachmentWrite |
+                                             vk::AccessFlagBits2::eDepthStencilAttachmentRead,
                                          desc.view_info.range);
 
         state.width = std::min<u32>(state.width, image.info.size.width);

@@ -34,7 +34,8 @@ public:
         NewGraphicsPipeline, NewComputePipeline, NewShaderModule,
         NewBcImage, NewRgba128Image, NewOtherImage,
         ImageFormatQuery, ImageVkAllocate, ImageRebindProbe, Pm4ResumeBlocked, Pm4ResumeWork,
-        SubmitMutex, SubmitThrottle, SubmitHostCopies, SubmitQueueDriver,
+        SubmitMutex, SubmitThrottle, SubmitRecorder, SubmitHostCopies, SubmitCommandBufferEnd,
+        SubmitQueueDriver,
         PendingTimelineQuery, Pm4SubmitWall,
         Pm4ResumeCpuWork, Pm4ResumeCpuBlocked,
         Count,
@@ -218,8 +219,12 @@ public:
     }
 
     static void Record(Stage stage, TimePoint start) {
+        Record(stage, start, Clock::now());
+    }
+
+    static void Record(Stage stage, TimePoint start, TimePoint end) {
         const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                            Clock::now() - start).count();
+                            end - start).count();
         if (ns >= 0) RecordDuration(stage, static_cast<uint64_t>(ns));
     }
 
@@ -260,7 +265,8 @@ public:
             "graphics_pipeline_new", "compute_pipeline_new", "shader_module_new",
             "image_bc_new", "image_rgba128_new", "image_other_new",
             "image_format_query", "image_vk_allocate", "image_rebind_probe", "pm4_resume_blocked", "pm4_resume_work",
-            "submit_mutex", "submit_throttle", "submit_host_copy_wait",
+            "submit_mutex", "submit_throttle", "submit_recorder", "submit_host_copy_wait",
+            "submit_command_buffer_end",
             "submit_vk_queue", "pending_timeline_query", "pm4_submit_wall",
             "pm4_resume_cpu_work", "pm4_resume_cpu_blocked",
         };
