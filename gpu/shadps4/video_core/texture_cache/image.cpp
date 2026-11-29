@@ -316,11 +316,10 @@ void TrimBcPool(BcPool& pool, VkDeviceSize need, const VkImageCreateInfo& ci) {
     while (!pool.images.empty() &&
            (pool.bytes + need > PoolLimit(ci) || pool.images.size() >= PoolMaxEntries(ci))) {
         // In scene changes an FIFO pool can evict the only retained copy of
-        // one image shape while keeping 4+ copies of another. Keep up to
-        // three completed exact-match images per shape for triple buffering;
-        // preferentially reclaim the *oldest surplus duplicate* before
-        // evicting a unique image. This never reinterprets BC as RGBA128,
-        // alters the GPU completion rule or expands the VMA memory budget.
+        // one image shape while keeping copies of another. Retain duplicates
+        // while there is space, but preferentially reclaim any surplus exact
+        // duplicate before a unique shape when the pool reaches its cap.
+        // No format reinterpretation, GPU lifetime or budget change.
         size_t victim = 0;
         bool surplus_duplicate = false;
         for (size_t i = 0; i < pool.images.size(); ++i) {
@@ -417,6 +416,7 @@ void ReclaimIdleImagesBeforeAllocate(VmaAllocator allocator,
             pool->bytes -= old.bytes;
             ++pool->discarded;
             ++pool->purge_budget;
+            if (old.prewarmed) ++pool->prewarm_evicted;
             reclaimed += old.bytes;
             ++retired;
             DestroyBcEntry(old);
@@ -667,6 +667,7 @@ bool RebindRetiredImageMemory(vk::Device device, VmaAllocator allocator,
             best_pool->images.erase(best_pool->images.begin() + best_index);
             best_pool->bytes -= retired.bytes;
             ++best_pool->rebind_out;
+            if (retired.prewarmed) ++best_pool->prewarm_evicted;
         }
     }
     if (!retired.image) {
@@ -725,6 +726,7 @@ bool ReturnBcImage(VmaAllocator allocator, const vk::ImageCreateInfo& ci,
             pool.bytes -= e.bytes;
             ++pool.discarded;
             ++pool.purge_budget;
+            if (e.prewarmed) ++pool.prewarm_evicted;
             DestroyBcEntry(e);
         }
         return false;

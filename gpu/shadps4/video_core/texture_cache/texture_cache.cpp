@@ -1542,6 +1542,8 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
         Image& image = slot_images[cached.image_id];
         image.tick_accessed_last = scheduler.CurrentTick();
         TouchImage(image);
+        if (info.pixel_format == vk::Format::eR32G32B32A32Uint)
+            ++wide_alias_reuses;
         if (cached.view_mip > 0) {
             desc.view_info.range.base.level = cached.view_mip;
         }
