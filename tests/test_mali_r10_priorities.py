@@ -62,7 +62,7 @@ class R10Priorities(unittest.TestCase):
         self.assertIn("append(&info.range, sizeof(info.range))",S)
         self.assertIn("append(&info.imageLayout, sizeof(info.imageLayout))",S)
         self.assertNotIn("append(w.pImageInfo,",S)
-        self.assertIn("scheduler.RecordGraphicsOrdered([this, memory = memory_barrier",RT)
+        self.assertIn("scheduler.RecordRenderingBarrier([this, memory = buffer_dependency",RT)
         self.assertIn("mali_batch_commands >= command_budget",C)
         self.assertIn("mali_batch_tick != tick",C)
     def test_r11_tiny_prefetch_publication_and_dma_dependency(self):
@@ -100,9 +100,8 @@ class R10Priorities(unittest.TestCase):
         p=(V/"vk_presenter.cpp").read_text()
         a=(V/"vk_swapchain_ahb.cpp").read_text()
         b=RT.split("void Runtime::FlushBarriers",1)[1]
-        self.assertIn("force_buffer_barrier && scheduler.IsRendering()",b)
-        self.assertIn("eColorAttachmentWrite",b)
-        self.assertIn("eDepthStencilAttachmentWrite",b)
+        self.assertIn("force_buffer_barrier && scheduler.RenderingAttachmentDependency().srcStageMask",b)
+        self.assertIn("memory_dependencies[memory_count++] = attachment_memory",b)
         self.assertIn("visual_frame % 120 == 0",p)
         self.assertIn("GOW3_MALI_BLACK_SOURCE",p)
         self.assertIn("GOW3_MALI_BLACK_AHB",a)

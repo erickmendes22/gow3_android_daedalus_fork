@@ -17,7 +17,7 @@ public final class GpuDriverManager {
     private static final String PANVK_ZIP="PanVK-android-v3.2-universal-2a9358a.zip";
     private static final String PANVK_SHA256="68d4eccc1442cb0bef08228c90127388e68bf6087898abc492c717b9a06ca61f";
     // Newer Mesa/PanVK driver remains explicitly selectable, but Bachata V3
-    // is the automatic Mali G615/G720 parity baseline. Adreno/Exynos unchanged.
+    // is the automatic baseline for compatible Mali devices.
     private static final String PANVK_NEXT_ZIP="Mesa-PanVK-Android-v26.3.1-795ca7ff.adpkg.zip";
     private static final String PANVK_NEXT_SHA256="0c61ef0cdd5c9314715c4a0cc34a5929dbd727ce7a30545b947577e83600b900";
     // Increment when the default driver generation changes again. The
@@ -122,13 +122,6 @@ public final class GpuDriverManager {
             ? "auto" : oldSelection;
     }
 
-    private static boolean isCompatibleMaliAutoUpgrade() {
-        if (!maliCandidate()) return false;
-        String renderer=maliRenderer();
-        if (!supportedCsfMali(renderer)) return false;
-        final String name=renderer.toLowerCase(Locale.ROOT);
-        return name.contains("g720") || name.contains("g615");
-    }
     public static String automaticDescription(Context context) {
         if (maliCandidate()) return context.getString(R.string.gpu_driver_panvk);
         if (adrenoCandidate()) return context.getString(R.string.gpu_driver_adreno_auto);
@@ -254,7 +247,7 @@ public final class GpuDriverManager {
         final String old=prefs.getString("gpu_driver","auto");
         if (!supported(context) ||
             "1".equals(prefs.getString(MALI_DEFAULT_MIGRATION_KEY,"0")) ||
-            !isCompatibleMaliAutoUpgrade()) {
+            !maliCandidate()) {
             return old;
         }
         final String migrated=migratedMaliSelection(old,true,false);
@@ -262,7 +255,7 @@ public final class GpuDriverManager {
         if (!old.equals(migrated)) editor.putString("gpu_driver",migrated);
         if (editor.commit()) {
             if (!old.equals(migrated))
-                android.util.Log.i("GoW3","Mali G615/G720 selection migrated to auto (PanVK V3 parity)");
+                android.util.Log.i("GoW3","Compatible Mali driver selection migrated to auto");
             return migrated;
         }
         // If storage fails, the next call can retry; don't report success.

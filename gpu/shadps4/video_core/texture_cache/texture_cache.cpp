@@ -1111,9 +1111,8 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
     // GPU-written pixels or an image still bound by the current renderer.
     static const bool fast_mali_bc_retire = [this] {
         const char* opt = std::getenv("GOW3_MALI_BC_ALIAS_RETIRE");
-        const bool g720 = instance.IsMaliG720();
-        return std::getenv("GOW3_ANDROID_PORT") != nullptr &&
-               (opt && (opt[0] == '1' || (opt[0] == '2' && g720)));
+        return std::getenv("GOW3_ANDROID_PORT") && instance.GetVendorID() == 0x13B5 &&
+               (!opt || opt[0] == '1' || opt[0] == '2');
     }();
     const auto& old_info = cache_image.info;
     const bool is_bc_layout_pair =
@@ -2065,16 +2064,9 @@ void TextureCache::MaybeSubmitTextureBatch() {
     const u64 upload_bytes = runtime.CurrentUploadBatchBytes();
     // Bound long command buffers at the same safe boundary as upload batches.
     // Opt out with 0; this is a workload cap, not a timeout or a GPU wait.
-    static const u64 command_budget = [&] {
+    static const u64 command_budget = [] {
         const char* value = std::getenv("GOW3_MALI_COMMAND_BATCH_LIMIT");
-        // G615 R19 failed at a fully populated 1024-draw submission.
-        // Bound the next candidate on that model only; this is a safety
-        // mitigation, not proof of the DeviceLost root cause.
-        if (!value) {
-            const bool g615 = instance.GetVendorID() == 0x13B5 &&
-                instance.GetModelName().find("Mali-G615") != std::string_view::npos;
-            return g615 ? u64{512} : u64{1024};
-        }
+        if (!value) return u64{1024};
         const auto n = std::strtoull(value, nullptr, 10);
         return n >= 128 && n <= 4096 ? u64{n} : u64{0};
     }();
@@ -2780,8 +2772,7 @@ void TextureCache::DeleteImage(ImageId image_id, bool completed_layout_alias) {
         const char* on = std::getenv("GOW3_MALI_EAGER_COMPLETED_RETIRE");
         const char* cpu = std::getenv("GOW3_MALI_CPU_PRESENT");
         const char* pipe = std::getenv("GOW3_DRAW_PIPE");
-        const bool g720 = instance.IsMaliG720();
-        return cpu && cpu[0] == '1' && (!on || on[0] == '1' || (on[0] == '2' && g720)) &&
+        return cpu && cpu[0] == '1' && (!on || on[0] == '1' || on[0] == '2') &&
                !(pipe && pipe[0] == '1') &&
                instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5;
     }();

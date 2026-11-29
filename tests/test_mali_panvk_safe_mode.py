@@ -10,7 +10,7 @@ SCHEDULER = ROOT / "gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp"
 
 
 class MaliPanvkSafetyTests(unittest.TestCase):
-    def profile(self, driver, safe=None):
+    def profile(self, driver, safe=None, frames=None):
         source = RUNNER.read_text()
         block = 'case "${GOW3_VULKAN_DRIVER:-}" in' + source.split(
             'case "${GOW3_VULKAN_DRIVER:-}" in', 1
@@ -23,9 +23,11 @@ class MaliPanvkSafetyTests(unittest.TestCase):
         env["GOW3_MALI_AUTOCAPTURE"] = "0"
         env["GOW3_MALI_CPU_SNAPSHOTS"] = "0"
         env.pop("GOW3_MALI_SAFE_MODE", None)
+        env.pop("GOW3_FRAMES_AHEAD", None)
+        env["TEST_MALI_FRAMES_AHEAD"] = "" if frames is None else frames
         if safe is not None:
             env["GOW3_MALI_SAFE_MODE"] = safe
-        script = block + """
+        script = 'setting() { printf "%s" "$TEST_MALI_FRAMES_AHEAD"; }\n' + block + """
 printf 'RESULT=%s:%s:%s:%s:%s:%s' \
     "${GOW3_GPU_COMPILER_WORKERS:-unset}" "${GOW3_BACKGROUND_WARMUP:-unset}" \
     "${GOW3_VK_MAX_IN_FLIGHT:-unset}" "${GOW3_FRAMES_AHEAD:-unset}" \
@@ -35,9 +37,11 @@ printf 'RESULT=%s:%s:%s:%s:%s:%s' \
                              capture_output=True, check=True)
         return run.stdout.split("RESULT=", 1)[1]
 
-    def test_panvk_restores_shallow_queue_after_g720_frame_stutter(self):
-        self.assertEqual(self.profile("/private/libvulkan_panfrost.so"),
-                         "1:1:2:1:1:0")
+    def test_panvk_uses_beta_frame_overlap_with_bounded_submissions(self):
+        lib = "/private/libvulkan_panfrost.so"
+        self.assertEqual(self.profile(lib), "1:1:2:2:1:0")
+        self.assertEqual(self.profile(lib, frames="1"), "1:1:2:1:1:0")
+        self.assertEqual(self.profile(lib, frames="0"), "1:1:2:0:1:0")
 
     def test_manual_warmup_opt_out_remains_supported(self):
         # A known crash-prone cache can still disable preloading explicitly.

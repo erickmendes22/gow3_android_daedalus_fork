@@ -22,7 +22,7 @@ class AliasRetireTest(unittest.TestCase):
   self.assertIn("u32(old_info.tile_mode) == 8 && u32(image_info.tile_mode) == 13",S)
   self.assertIn("u32(old_info.tile_mode) == 13 && u32(image_info.tile_mode) == 8",S)
   self.assertIn("GOW3_MALI_BC_ALIAS_RETIRE=${GOW3_MALI_BC_ALIAS_RETIRE:-2}",SH)
-  self.assertIn("opt[0] == '2' && g720",S)
+  self.assertIn("!opt || opt[0] == '1' || opt[0] == '2'",S)
  def test_no_disk_or_view_reinterpretation(self):
   self.assertIn("GOW3_TEXTURE_OVERLAP_LAYOUT_REJECT",S)
   self.assertIn("GOW3_BC_ALIAS_RETIRED",S)

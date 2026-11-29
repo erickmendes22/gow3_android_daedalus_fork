@@ -688,13 +688,14 @@ Runtime::Runtime(const Instance& instance_, Scheduler& scheduler_)
     const char* local = std::getenv("GOW3_MALI_LOCAL_BUFFER_BARRIERS");
     mali_local_buffer_barriers = split_image_buffer_barriers && local && local[0] == '1';
     const char* dma = std::getenv("GOW3_MALI_DMA_DEFERRED");
-    const bool g615 = instance.GetModelName().find("Mali-G615") != std::string_view::npos;
-    // R19 DeviceLost returned on G615 with deferred DMA/multidraw. Restore
-    // the pre-R19 strict post-DMA dependency on this model unless explicitly
-    // overridden. This does not disable the atomic fault bitmap fix.
-    mali_dma_deferred = split_image_buffer_barriers && dma &&
-        (dma[0] == '2' || (dma[0] == '1' && !g615));
-    std::printf("GOW3_MALI_DMA_POLICY deferred=%d g615=%d\n", int(mali_dma_deferred), int(g615));
+    const char* precise = std::getenv("GOW3_MALI_DMA_READ_PRECISE");
+    const bool mali_android = std::getenv("GOW3_ANDROID_PORT") &&
+                              instance.GetVendorID() == 0x13B5;
+    mali_dma_deferred = split_image_buffer_barriers && (!dma || dma[0] == '1' || dma[0] == '2');
+    mali_dma_precise = mali_android && (!precise || precise[0] == '1');
+    if (mali_android)
+        std::printf("GOW3_MALI_DMA_POLICY deferred=%d precise=%d\n",
+                    int(mali_dma_deferred), int(mali_dma_precise));
     // These pipelines are already required by the exact PanVK BC/ETC2
     // and SNORM10 fallback paths. Compile before the first streamed scene.
     const char* warm = std::getenv("GOW3_MALI_PREWARM_TRANSCODE");
@@ -1743,13 +1744,9 @@ void Runtime::PrepareUntrackedShaderAccess() {
     // or the fault processor's explicit barriers. A pre-DMA global barrier
     // is needed for prior writes and real tracked hazards, not for ordinary
     // reads alone. Keep the conservative post-DMA dependency unchanged.
-    const char* flag = std::getenv("GOW3_MALI_DMA_READ_PRECISE");
-    static const bool g615 = instance.GetModelName().find("Mali-G615") != std::string_view::npos;
-    const bool precise = mali_dma_deferred ||
-        (!g615 && instance.GetVendorID() == 0x13B5 && flag && flag[0] == '1');
     const bool force = mali_dma_deferred
         ? dma_writer_pending || dma_hazard_pending
-        : !precise || bool(memory_barrier.srcAccessMask) || buffer_hazard_pending;
+        : !mali_dma_precise || bool(memory_barrier.srcAccessMask) || buffer_hazard_pending;
     FlushBarriers(force);
 }
 
@@ -1774,62 +1771,17 @@ void Runtime::CompleteUntrackedShaderAccess(bool is_compute) {
 
 void Runtime::FlushBarriers(bool force_buffer_barrier) {
     BeforeImageAccess();
-    // R19 regression: do not promote an image-only transition to an
-    // ALL_COMMANDS buffer dependency. Keep attachment store/load ordering
-    // separate from the DMA epoch and tracked buffer hazards.
-    vk::MemoryBarrier2 attachment_memory{};
-    if (!force_buffer_barrier && mali_dma_deferred && scheduler.IsRendering() &&
-        (buffer_hazard_pending || !image_barriers.empty())) {
-        const auto& state = scheduler.GetRenderState();
-        for (u32 i = 0; i < state.num_color_attachments; ++i) {
-            if (state.color_attachments[i].image_view) {
-                attachment_memory.srcStageMask |= vk::PipelineStageFlagBits2::eColorAttachmentOutput;
-                attachment_memory.srcAccessMask |= vk::AccessFlagBits2::eColorAttachmentWrite;
-                attachment_memory.dstStageMask |= vk::PipelineStageFlagBits2::eColorAttachmentOutput;
-                attachment_memory.dstAccessMask |= vk::AccessFlagBits2::eColorAttachmentRead |
-                                                   vk::AccessFlagBits2::eColorAttachmentWrite;
-                break;
-            }
-        }
-        if (state.depth_stencil_attachment.has_depth || state.depth_stencil_attachment.has_stencil) {
-            const auto stages = vk::PipelineStageFlagBits2::eEarlyFragmentTests |
-                                vk::PipelineStageFlagBits2::eLateFragmentTests;
-            attachment_memory.srcStageMask |= stages;
-            attachment_memory.dstStageMask |= stages;
-            attachment_memory.srcAccessMask |= vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
-            attachment_memory.dstAccessMask |= vk::AccessFlagBits2::eDepthStencilAttachmentRead |
-                                               vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
-        }
-    }
-    // R11 can split a render scope at a DMA or bounded-submit boundary.
-    // The same-layout attachment fast path assumes ordered attachment
-    // writes inside one scope. A forced split must publish STORE before
-    // the next LOAD even when no ordinary buffer write is tracked.
-    if (force_buffer_barrier && scheduler.IsRendering() &&
-        instance.GetVendorID() == 0x13B5) {
-        const auto& state = scheduler.GetRenderState();
-        for (u32 i=0; i<state.num_color_attachments; ++i) {
-            if (state.color_attachments[i].image_view) {
-                memory_barrier.srcStageMask |= vk::PipelineStageFlagBits2::eColorAttachmentOutput;
-                memory_barrier.srcAccessMask |= vk::AccessFlagBits2::eColorAttachmentWrite;
-                break;
-            }
-        }
-        if (state.depth_stencil_attachment.has_depth || state.depth_stencil_attachment.has_stencil) {
-            memory_barrier.srcStageMask |= vk::PipelineStageFlagBits2::eEarlyFragmentTests |
-                                           vk::PipelineStageFlagBits2::eLateFragmentTests;
-            // A merged render scope can contain an earlier clear even if
-            // its current state is read-only. Preserve the forced visibility
-            // barrier at submit/DMA boundaries for the whole scope.
-            memory_barrier.srcAccessMask |= vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
-        }
-    }
+    // Keep raster attachment stores out of the global buffer/DMA dependency.
+    // Emit them in the same barrier command as the actual buffer/image hazards.
     const auto decision = DecideBarrierFlush(
         split_image_buffer_barriers, buffer_hazard_pending, force_buffer_barrier,
         bool(memory_barrier.srcStageMask) || bool(dma_pending_stages), !image_barriers.empty());
     if (!decision.has_work()) {
+        if (force_buffer_barrier && scheduler.RenderingAttachmentDependency().srcStageMask)
+            scheduler.EndRendering();
         return;
     }
+    const auto attachment_memory = scheduler.RenderingAttachmentDependency();
 
     // An image-only dependency needs only VkImageMemoryBarrier2 entries.
     // For a true buffer hazard on Mali, optionally scope the memory
@@ -1846,16 +1798,20 @@ void Runtime::FlushBarriers(bool force_buffer_barrier) {
         memory_barrier.srcStageMask |= dma_pending_stages;
         memory_barrier.srcAccessMask |= vk::AccessFlagBits2::eShaderWrite;
     }
+    auto buffer_dependency = memory_barrier;
+    // Read-before-write ordering needs the execution scopes only.
+    if (split_image_buffer_barriers && !buffer_dependency.srcAccessMask)
+        buffer_dependency.dstAccessMask = {};
     std::array<vk::BufferMemoryBarrier2, MaliBufferBarrierRegions::Max> local_buffer_info{};
     u32 local_buffer_count = 0;
     if (local_buffers) {
         for (std::size_t i = 0; i < pending_mali_buffer_barriers.Count(); ++i) {
             const auto& region = pending_mali_buffer_barriers[i];
             local_buffer_info[local_buffer_count++] = {
-                .srcStageMask = memory_barrier.srcStageMask,
-                .srcAccessMask = memory_barrier.srcAccessMask,
-                .dstStageMask = memory_barrier.dstStageMask,
-                .dstAccessMask = memory_barrier.dstAccessMask,
+                .srcStageMask = buffer_dependency.srcStageMask,
+                .srcAccessMask = buffer_dependency.srcAccessMask,
+                .dstStageMask = buffer_dependency.dstStageMask,
+                .dstAccessMask = buffer_dependency.dstAccessMask,
                 .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                 .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                 .buffer = std::bit_cast<vk::Buffer>(region.buffer),
@@ -1867,12 +1823,9 @@ void Runtime::FlushBarriers(bool force_buffer_barrier) {
     MaliPerfStats::CountBarrierFlush(scheduler.IsRendering(),
                                     decision.emit_memory && !local_buffers,
                                     local_buffers, static_cast<unsigned>(image_barriers.size()));
-    const bool orders_attachments = bool(attachment_memory.srcStageMask) ||
-        (force_buffer_barrier && decision.emit_memory && !local_buffers);
-    scheduler.EndRendering(false, orders_attachments);
     // A barrier orders memory but does not mutate graphics descriptors or
     // push constants. Flush pending draws, without invalidating their state.
-    scheduler.RecordGraphicsOrdered([this, memory = memory_barrier,
+    scheduler.RecordRenderingBarrier([this, memory = buffer_dependency,
                       has_memory = decision.emit_memory && !local_buffers,
                       attachment_memory,
                       buffers = local_buffer_info,

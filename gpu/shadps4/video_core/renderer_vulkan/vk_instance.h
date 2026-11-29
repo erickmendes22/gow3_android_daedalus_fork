@@ -368,15 +368,6 @@ public:
         return properties.deviceName;
     }
 
-    bool IsMaliG720() const {
-        if (properties.vendorID != 0x13B5) return false;
-        const auto model = GetModelName();
-        // JimVulkan Mesa 27 R10 labels the same GPU PanVK-G720.
-        return model == "Mali-G720" || model.starts_with("Mali-G720 ") ||
-               (driver_id == vk::DriverId::eMesaPanvk &&
-                (model == "PanVK-G720" || model.starts_with("PanVK-G720 ")));
-    }
-
     /// Returns if the device is an integrated GPU.
     bool IsIntegrated() const {
         return properties.deviceType == vk::PhysicalDeviceType::eIntegratedGpu;

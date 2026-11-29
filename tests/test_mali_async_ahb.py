@@ -75,7 +75,7 @@ class MaliAsyncPresentTests(unittest.TestCase):
                     "PANVK_KBASE_SKIP_HEAP_OPS", "PANVK_ZS_PRELOAD_ALWAYS"):
             env.pop(key, None)
         env.update(overrides or {})
-        script = block + """
+        script = "setting() { :; }\n" + block + """
 printf 'MALI_FLAGS=%s:%s:%s:%s' \\
   "${GOW3_MALI_ASYNC_PRESENT:-unset}" \\
   "${PANVK_KBASE_GPU_SEMAPHORE_WAITS:-unset}" \\

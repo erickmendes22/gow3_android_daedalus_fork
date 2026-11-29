@@ -703,8 +703,9 @@ public:
     void BeginRendering(const RenderState& new_state);
 
     /// Ends current rendering scope.
-    void EndRendering(bool switching_attachments = false,
-                      bool attachment_dependency_provided = false);
+    void EndRendering();
+    /// Snapshot the open scope's stores for a dependency emitted by Runtime.
+    [[nodiscard]] vk::MemoryBarrier2 RenderingAttachmentDependency() const;
     [[nodiscard]] bool IsRendering() const noexcept { return is_rendering; }
 
     /// Sets a function to be called on every scheduler submission.
@@ -806,6 +807,17 @@ public:
         }
         RecordBatchState([this, fn = std::forward<Func>(func)](vk::CommandBuffer cmdbuf) mutable {
             FlushNativeDrawBatch(cmdbuf);
+            fn(cmdbuf);
+        });
+    }
+
+    /// The caller includes RenderingAttachmentDependency() in its barrier.
+    /// Keep the end and barrier in one recording command.
+    template <typename Func>
+    void RecordRenderingBarrier(Func&& func) {
+        const bool end_rendering = std::exchange(is_rendering, false);
+        RecordGraphicsOrdered([end_rendering, fn = std::forward<Func>(func)](vk::CommandBuffer cmdbuf) mutable {
+            if (end_rendering) cmdbuf.endRendering();
             fn(cmdbuf);
         });
     }
@@ -1024,9 +1036,7 @@ private:
     // of other schedulers sharing the Vulkan queue.
     std::mutex mali_submission_order_mutex;
     bool mali_unlocked_submit_throttle = false;
-    bool mali_g615_attachment_order = false;
-    bool mali_g720_attachment_order = false;
-    bool mali_g720_mc7_attachment_order = false;
+    bool mali_attachment_order = false;
     CommandPool command_pool;
     DynamicState dynamic_state;
     SubmitFunc on_submit{};

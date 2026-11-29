@@ -19,7 +19,7 @@ class MaliSchedulerBachataParityTests(unittest.TestCase):
         self.assertIn("=4 remains available to benchmark", L)
         self.assertIn("requested >= 1 && requested <= 8", S)
         self.assertIn("work_semaphore.Wait(signal_value - MaxAndroidInFlightSubmissions)", S)
-        self.assertIn("export GOW3_FRAMES_AHEAD=1", L)
+        self.assertIn("export GOW3_FRAMES_AHEAD=${GOW3_FRAMES_AHEAD:-$mali_frames_ahead}", L)
         self.assertIn("export GOW3_DEFERRED_READBACK=0", L)
         self.assertIn("export GOW3_MALI_CPU_PRESENT=${GOW3_MALI_CPU_PRESENT:-1}", L)
 

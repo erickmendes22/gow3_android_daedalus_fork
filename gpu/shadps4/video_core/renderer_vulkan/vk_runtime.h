@@ -144,6 +144,7 @@ private:
     // All dynamic ReadConst BDA accesses are reads; the separate fault
     // bitmap uses device-scope atomic OR. Retire at real hazards/submit.
     bool mali_dma_deferred = false;
+    bool mali_dma_precise = false;
     vk::PipelineStageFlags2 dma_pending_stages{};
     bool dma_hazard_pending{};
     bool dma_writer_pending{};

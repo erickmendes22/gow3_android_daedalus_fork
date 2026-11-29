@@ -36,10 +36,10 @@ class Beta3Ports(unittest.TestCase):
         s=(V/"buffer_cache/buffer_cache.cpp").read_text().split("void BufferCache::DownloadMemory(",1)[1].split("namespace {",1)[0]
         self.assertLess(s.index("CoalesceAdjacentCopies(copies)"),s.index("runtime.CopyBuffer("))
         self.assertLess(s.index("scheduler.Finish();"),s.index("memory->TryWriteBacking"))
-    def test_no_lowered_fidelity_or_stale_readback(self):
+    def test_beta_frame_overlap_preserves_exact_readbacks(self):
         r=(R/"tools/android/bionic/run-bionic.sh").read_text()
         self.assertIn("GOW3_MALI_COALESCE_DOWNLOADS:-1",r)
         self.assertIn("GOW3_MALI_STAGING_PRESSURE_RECLAIM:-1",r)
         self.assertIn("export GOW3_STALE_READBACK=0",r)
-        self.assertIn("export GOW3_FRAMES_AHEAD=1",r)
+        self.assertIn("export GOW3_FRAMES_AHEAD=${GOW3_FRAMES_AHEAD:-$mali_frames_ahead}",r)
 if __name__=="__main__": unittest.main()

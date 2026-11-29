@@ -77,7 +77,7 @@ class MaliSceneRetentionTests(unittest.TestCase):
         self.assertIn("FreeImage(image_id);", expand)
         self.assertNotIn("FreeImage(image_id, true)", expand)
         self.assertIn('GOW3_MALI_EAGER_COMPLETED_RETIRE:-2', RUN)
-        self.assertIn("on[0] == '2' && g720", body)
+        self.assertIn("!on || on[0] == '1' || on[0] == '2'", body)
         self.assertIn('eager_completed_retire=$GOW3_MALI_EAGER_COMPLETED_RETIRE', RUN)
         self.assertLess(body.index("reclaim();"), body.index("scheduler.DeferOperation(std::move(reclaim))"))
         # Do not introduce blocking waits or GPU-wide drains in image cleanup.

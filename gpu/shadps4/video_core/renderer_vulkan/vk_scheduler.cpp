@@ -37,27 +37,10 @@ Scheduler::Scheduler(const Instance& instance, bool threaded_recording)
         std::getenv("GOW3_ANDROID_PORT") &&
         instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5 &&
         unlocked_throttle && unlocked_throttle[0] == '1';
-    // G615 R16/R19/R20 all lost the device within draw-heavy submissions.
-    // Explicitly order attachment STORE/LOAD across every scheduler render
-    // scope boundary, including BeginRendering splits not routed via Runtime.
-    const char* attachment_order = std::getenv("GOW3_MALI_G615_ATTACHMENT_ORDER");
-    mali_g615_attachment_order = std::getenv("GOW3_ANDROID_PORT") &&
+    const char* attachment_order = std::getenv("GOW3_MALI_ATTACHMENT_ORDER");
+    mali_attachment_order = std::getenv("GOW3_ANDROID_PORT") &&
         instance.GetVendorID() == 0x13B5 &&
-        instance.GetModelName().find("Mali-G615") != std::string_view::npos &&
         (!attachment_order || attachment_order[0] != '0');
-    const char* g720_attachment_order = std::getenv("GOW3_MALI_G720_ATTACHMENT_ORDER");
-    mali_g720_attachment_order = std::getenv("GOW3_ANDROID_PORT") &&
-        instance.IsMaliG720() &&
-        (!g720_attachment_order || g720_attachment_order[0] != '0');
-    mali_g720_mc7_attachment_order = mali_g720_attachment_order &&
-        instance.GetModelName().ends_with(" MC7") &&
-        instance.GetDriverID() == vk::DriverId::eMesaPanvk;
-    if (mali_g720_mc7_attachment_order) {
-        static std::once_flag reported;
-        std::call_once(reported, [] {
-            std::puts("GOW3_MALI_G720_ATTACHMENT_ORDER model=MC7 driver=panvk scope=all-render-boundaries");
-        });
-    }
     native_draw_batch_limit = instance.NativeDrawBatchLimit();
     const char* resource_cache = std::getenv("GOW3_MALI_GRAPHICS_RESOURCE_CACHE");
     graphics_resource_cache_enabled = std::getenv("GOW3_ANDROID_PORT") &&
@@ -212,7 +195,7 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
     }
     // A direct switch can end a scope without Runtime::FlushBarriers.
     // Order its stores before the next scope loads from the same memory.
-    EndRendering(true);
+    EndRendering();
     is_rendering = true;
     render_state = effective_state;
 
@@ -280,36 +263,36 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
     });
 }
 
-void Scheduler::EndRendering(bool switching_attachments, bool attachment_dependency_provided) {
-    if (!is_rendering) {
-        return;
+vk::MemoryBarrier2 Scheduler::RenderingAttachmentDependency() const {
+    vk::MemoryBarrier2 dependency{};
+    if (!mali_attachment_order || !is_rendering) return dependency;
+
+    for (u32 i = 0; i < render_state.num_color_attachments; ++i) {
+        if (!render_state.color_attachments[i].image_view) continue;
+        dependency.srcStageMask |= vk::PipelineStageFlagBits2::eColorAttachmentOutput;
+        dependency.dstStageMask |= vk::PipelineStageFlagBits2::eColorAttachmentOutput;
+        dependency.srcAccessMask |= vk::AccessFlagBits2::eColorAttachmentWrite;
+        dependency.dstAccessMask |= vk::AccessFlagBits2::eColorAttachmentRead |
+                                    vk::AccessFlagBits2::eColorAttachmentWrite;
+        break;
     }
+    const auto& ds = render_state.depth_stencil_attachment;
+    if (ds.image_view && (ds.has_depth || ds.has_stencil)) {
+        const auto stages = vk::PipelineStageFlagBits2::eEarlyFragmentTests |
+                            vk::PipelineStageFlagBits2::eLateFragmentTests;
+        dependency.srcStageMask |= stages;
+        dependency.dstStageMask |= stages;
+        dependency.srcAccessMask |= vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
+        dependency.dstAccessMask |= vk::AccessFlagBits2::eDepthStencilAttachmentRead |
+                                    vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
+    }
+    return dependency;
+}
+
+void Scheduler::EndRendering() {
+    if (!is_rendering) return;
+    const auto attachment_dependency = RenderingAttachmentDependency();
     is_rendering = false;
-    vk::MemoryBarrier2 attachment_dependency{};
-    // Transfers can end rendering before Runtime::FlushBarriers sees the attachments.
-    // On PanVK MC7 cover those boundaries as well as direct rendering switches.
-    if (mali_g615_attachment_order || (mali_g720_attachment_order && switching_attachments) ||
-        (mali_g720_mc7_attachment_order && !attachment_dependency_provided)) {
-        for (u32 i = 0; i < render_state.num_color_attachments; ++i) {
-            if (!render_state.color_attachments[i].image_view) continue;
-            attachment_dependency.srcStageMask |= vk::PipelineStageFlagBits2::eColorAttachmentOutput;
-            attachment_dependency.dstStageMask |= vk::PipelineStageFlagBits2::eColorAttachmentOutput;
-            attachment_dependency.srcAccessMask |= vk::AccessFlagBits2::eColorAttachmentWrite;
-            attachment_dependency.dstAccessMask |= vk::AccessFlagBits2::eColorAttachmentRead |
-                                                   vk::AccessFlagBits2::eColorAttachmentWrite;
-            break;
-        }
-        const auto& ds = render_state.depth_stencil_attachment;
-        if (ds.image_view && (ds.has_depth || ds.has_stencil)) {
-            const auto stages = vk::PipelineStageFlagBits2::eEarlyFragmentTests |
-                                vk::PipelineStageFlagBits2::eLateFragmentTests;
-            attachment_dependency.srcStageMask |= stages;
-            attachment_dependency.dstStageMask |= stages;
-            attachment_dependency.srcAccessMask |= vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
-            attachment_dependency.dstAccessMask |= vk::AccessFlagBits2::eDepthStencilAttachmentRead |
-                                                   vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
-        }
-    }
     // Vertex and index bindings belong to the command buffer and survive
     // dynamic rendering boundaries. CommandBuffer() invalidates the cache
     // before exposing the buffer to auxiliary renderers.

@@ -1,4 +1,4 @@
-"""Mali G720/G615 automatic PanVK V3 parity, with 26.3.1 remaining explicit."""
+"""Shared compatible-Mali PanVK V3 policy and explicit driver choices."""
 from pathlib import Path
 import unittest
 
@@ -12,7 +12,8 @@ class G720DriverParityTests(unittest.TestCase):
         self.assertIn('if (maliCandidate()) return context.getString(R.string.gpu_driver_panvk);', JAVA)
         self.assertIn('final boolean wantNext = "panvk-next".equals(selection);', JAVA)
         self.assertNotIn('nextPanvkVerifiedAutoDevice', JAVA)
-        self.assertIn('return name.contains("g720") || name.contains("g615");', JAVA)
+        self.assertNotIn("isCompatibleMaliAutoUpgrade", JAVA)
+        self.assertIn("!maliCandidate()) {", JAVA)
         self.assertIn('MALI_DEFAULT_MIGRATION_KEY', JAVA)
         self.assertIn('migratedMaliSelection(old,true,false)', JAVA)
         self.assertIn('if (!old.equals(migrated)) editor.putString("gpu_driver",migrated)', JAVA)

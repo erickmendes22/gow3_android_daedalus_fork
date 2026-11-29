@@ -29,10 +29,10 @@ class MaliCausalCounts(unittest.TestCase):
         self.assertIn("bool IsRendering() const noexcept", scheduler)
         body = runtime.split("void Runtime::FlushBarriers(", 1)[1]
         self.assertLess(body.index("MaliPerfStats::CountBarrierFlush(scheduler.IsRendering()"),
-                        body.index("scheduler.EndRendering("))
-        self.assertIn("scheduler.RecordGraphicsOrdered([this, memory = memory_barrier", body)
-        self.assertLess(body.index("scheduler.EndRendering("),
-                        body.index("scheduler.RecordGraphicsOrdered("))
+                        body.index("scheduler.RecordRenderingBarrier("))
+        closure = scheduler.split("void RecordRenderingBarrier(", 1)[1].split(
+            "void RecordBatchState(", 1)[0]
+        self.assertLess(closure.index("cmdbuf.endRendering()"), closure.index("fn(cmdbuf)"))
         self.assertIn("cmdbuf.pipelineBarrier2(info)", body)
         ordered = scheduler.split("void RecordGraphicsOrdered(", 1)[1]
         self.assertIn("FlushNativeDrawBatch(cmdbuf)", ordered)
