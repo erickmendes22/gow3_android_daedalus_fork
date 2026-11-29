@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_semaphore.h"
+#include "video_core/renderer_vulkan/ub2_resource_reuse.h"
 
 #include "common/assert.h"
 
@@ -121,20 +122,11 @@ void Semaphore::DumpLocalSubmissionHistory(u64 requested) {
 void Semaphore::Refresh() {
     // UB2: skip the ioctl only when every submitted tick is already known.
     if (direct_timeline_wait && KnownGpuTick() >= CurrentTick() - 1) return;
-    u64 this_tick{};
-    u64 counter{};
-    do {
-        this_tick = gpu_tick.load(std::memory_order_acquire);
-        auto [counter_result, cntr] = instance.GetDevice().getSemaphoreCounterValue(*semaphore);
-        if (counter_result != vk::Result::eSuccess) DumpSubmissionHistory(KnownGpuTick() + 1);
-        ASSERT_MSG(counter_result == vk::Result::eSuccess,
-                   "Failed to get master semaphore value: {}", vk::to_string(counter_result));
-        counter = cntr;
-        if (counter < this_tick) {
-            return;
-        }
-    } while (!gpu_tick.compare_exchange_weak(this_tick, counter, std::memory_order_release,
-                                             std::memory_order_relaxed));
+    const auto [counter_result, counter] = instance.GetDevice().getSemaphoreCounterValue(*semaphore);
+    if (counter_result != vk::Result::eSuccess) DumpSubmissionHistory(KnownGpuTick() + 1);
+    ASSERT_MSG(counter_result == vk::Result::eSuccess,
+               "Failed to get master semaphore value: {}", vk::to_string(counter_result));
+    Ub2ResourceReuse::PublishCompletedTick(gpu_tick, counter);
 }
 
 void Semaphore::Wait(u64 tick, std::source_location caller) {
