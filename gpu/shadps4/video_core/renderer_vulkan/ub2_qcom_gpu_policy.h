@@ -21,17 +21,6 @@ constexpr unsigned UniformLevel(bool qualified, bool standard_layout, bool enabl
 constexpr unsigned UniformRange(unsigned level, unsigned limit) {
     return level ? std::min(limit, level == 3 ? 16384u : 65536u) : 0;
 }
-// STORE_OP_NONE is not DONT_CARE: preserve an unmodified attachment.
- // Only a layout that makes BOTH present aspects read-only can prove that
- // subsequent draws in this rendering scope cannot write the attachment.
-constexpr bool ReadOnlyDepthStore(bool qualified, bool view, bool has_depth,
-                                 bool has_stencil, bool both_read_only,
-                                 bool depth_only_read_only, bool depth_clear,
-                                 bool stencil_clear) {
-    return qualified && view && (has_depth || has_stencil) &&
-           (both_read_only || (depth_only_read_only && has_depth && !has_stencil)) &&
-           !depth_clear && !stencil_clear;
-}
 constexpr bool DepthOnlyPipeline(bool qualified, bool has_depth, bool has_color,
                                  bool compatible_samples, bool coverage, bool motion,
                                  bool side_effects, bool proven_module) {

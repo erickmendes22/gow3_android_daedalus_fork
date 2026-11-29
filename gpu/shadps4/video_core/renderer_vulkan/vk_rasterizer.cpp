@@ -4195,7 +4195,9 @@ void Rasterizer::MarkPass(const GraphicsPipeline* pipeline, const RenderState& s
         (u64(depth_backing)<<24);
     parts[AmdGpu::NUM_COLOR_BUFFERS+5]=color_backing;
     const auto& db=state.depth_stencil_attachment;
-    const bool depth_store_none=scheduler.Ub2ReadOnlyDepthStoreNone(state);
+    // 2010829 caused device loss on the custom Qualcomm ICD. Rendering now
+    // always uses STORE exactly as in 2010828; keep the trace field for comparison.
+    constexpr bool depth_store_none=false;
     parts[AmdGpu::NUM_COLOR_BUFFERS+6]=u64(db.image_layout);
     parts[AmdGpu::NUM_COLOR_BUFFERS+7]=u64(db.has_depth) | (u64(db.has_stencil)<<1) |
         (u64(db.depth_clear)<<2) | (u64(db.stencil_clear)<<3) | (u64(depth_store_none)<<4);

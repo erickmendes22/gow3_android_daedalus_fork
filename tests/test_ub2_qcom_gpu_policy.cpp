@@ -5,16 +5,6 @@
 #include <vector>
 using namespace Vulkan::Ub2QcomGpu;
 int main() {
-    static_assert(ReadOnlyDepthStore(true,true,true,true,true,false,false,false));
-    static_assert(ReadOnlyDepthStore(true,true,true,false,false,true,false,false));
-    static_assert(ReadOnlyDepthStore(true,true,false,true,true,false,false,false));
-    static_assert(!ReadOnlyDepthStore(false,true,true,true,true,false,false,false));
-    static_assert(!ReadOnlyDepthStore(true,false,true,true,true,false,false,false));
-    static_assert(!ReadOnlyDepthStore(true,true,false,false,true,false,false,false));
-    static_assert(!ReadOnlyDepthStore(true,true,true,true,false,true,false,false));
-    static_assert(!ReadOnlyDepthStore(true,true,true,true,false,false,false,false));
-    static_assert(!ReadOnlyDepthStore(true,true,true,true,true,false,true,false));
-    static_assert(!ReadOnlyDepthStore(true,true,true,true,true,false,false,true));
     const std::vector<std::uint32_t> census_words{0x07230203,0x00010000,0,32,0,
         (3u<<16)|16u,1,9,(4u<<16)|61u,1,2,3,(3u<<16)|62u,2,3,
         (5u<<16)|87u,1,2,3,4,(1u<<16)|252u};

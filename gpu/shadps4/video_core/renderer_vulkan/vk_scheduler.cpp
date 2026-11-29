@@ -43,9 +43,6 @@ Scheduler::Scheduler(const Instance& instance, bool threaded_recording)
             std::getenv("GOW3_ARENA_PAGE_MB") || (pipe && pipe[0] == '1'),
             instance.GetModelName()) && !(memo && memo[0] == '0');
     std::printf("UB2_CPU_BIND_MEMO enabled=%d\n", int(ub2_binding_memo));
-    const char* store_none = std::getenv("GOW3_UB2_DEPTH_STORE_NONE");
-    ub2_depth_store_none = ub2_binding_memo && !(store_none && store_none[0] == '0');
-    std::printf("UB2_DEPTH_STORE_NONE enabled=%d\n", int(ub2_depth_store_none));
 #endif
     // gow3: GOW3_VK_RECORD_THREAD=0 records on the calling thread.
     const char* env = std::getenv("GOW3_VK_RECORD_THREAD");
@@ -74,19 +71,6 @@ Scheduler::~Scheduler() {
 #endif
 }
 
-bool Scheduler::Ub2ReadOnlyDepthStoreNone(const RenderState& state) const noexcept {
-    const auto& db = state.depth_stencil_attachment;
-    // The renderer requires Vulkan 1.3, which includes VK_ATTACHMENT_STORE_OP_NONE.
-    // A mixed writable stencil layout, a clear, or any writable/unknown layout
-    // keeps STORE. Existing barriers (including early/late test stages and read
-    // access) remain conservative; no execution dependency is removed here.
-    return Ub2QcomGpu::ReadOnlyDepthStore(ub2_depth_store_none, bool(db.image_view),
-        db.has_depth, db.has_stencil,
-        db.image_layout == vk::ImageLayout::eDepthStencilReadOnlyOptimal,
-        db.image_layout == vk::ImageLayout::eDepthReadOnlyOptimal,
-        db.depth_clear, db.stencil_clear);
-}
-
 void Scheduler::BeginRendering(const RenderState& new_state) {
     if (is_rendering && render_state == new_state) {
         return;
@@ -108,13 +92,11 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
     }
 
     const auto& db = render_state.depth_stencil_attachment;
-    const auto depth_store = Ub2ReadOnlyDepthStoreNone(render_state)
-        ? vk::AttachmentStoreOp::eNone : vk::AttachmentStoreOp::eStore;
     const vk::RenderingAttachmentInfo depth_attachment = {
         .imageView = db.image_view,
         .imageLayout = db.image_layout,
         .loadOp = db.depth_clear ? vk::AttachmentLoadOp::eClear : vk::AttachmentLoadOp::eLoad,
-        .storeOp = depth_store,
+        .storeOp = vk::AttachmentStoreOp::eStore,
         .clearValue =
             vk::ClearValue{.depthStencil = vk::ClearDepthStencilValue{.depth = std::bit_cast<float>(
                                                                           db.clear_value[0])}},
@@ -123,7 +105,7 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
         .imageView = db.image_view,
         .imageLayout = db.image_layout,
         .loadOp = db.stencil_clear ? vk::AttachmentLoadOp::eClear : vk::AttachmentLoadOp::eLoad,
-        .storeOp = depth_store,
+        .storeOp = vk::AttachmentStoreOp::eStore,
         .clearValue = vk::ClearValue{.depthStencil =
                                          vk::ClearDepthStencilValue{.stencil = db.clear_value[1]}},
     };
