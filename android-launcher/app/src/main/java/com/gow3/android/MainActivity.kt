@@ -11,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
 import com.gow3.android.data.GameFolderManager
+import com.gow3.android.data.Gow3Ini
 import com.gow3.android.data.LanguageManager
 import com.gow3.android.data.LogManager
 import com.gow3.android.data.SaveManager
@@ -20,6 +21,8 @@ import androidx.compose.runtime.mutableStateOf
 import com.gow3.android.ui.LauncherScreen
 import com.gow3.android.ui.components.LauncherColors
 import com.gow3.android.ui.theme.Gow3LauncherTheme
+import java.io.File
+import ro.cobrabm.fexdroid.GpuDriverManager
 
 class MainActivity : ComponentActivity() {
     companion object {
@@ -47,6 +50,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val bionic = packageName == "com.gow3.android.bionic" ||
+            packageName == "com.gow3.android.bionic.malitest"
+        if (bionic && !Gow3Ini.applyMaliPerformanceDefaults(
+                File(filesDir, "gow3port/gow3.ini"), GpuDriverManager::isMaliHardware
+            )) {
+            android.util.Log.w("God of War III", "Could not save the Mali default graphics profile")
+        }
         WindowCompat.setDecorFitsSystemWindows(window, true)
         window.statusBarColor = LauncherColors.backgroundTop.toArgbCompat()
         window.navigationBarColor = LauncherColors.backgroundBottom.toArgbCompat()

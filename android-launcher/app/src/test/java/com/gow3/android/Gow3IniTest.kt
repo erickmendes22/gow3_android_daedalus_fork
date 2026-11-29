@@ -16,6 +16,36 @@ class Gow3IniTest {
     }
 
     @Test
+    fun `Mali update migrates 720p once and lets the user change it later`() {
+        val file = File(tempDir(), "gow3.ini")
+        file.writeText("render_resolution=540p\nrender_resolution=720p\npatch_disable_bloom=0\nfps_limit=30\nrestart_unconfirmed=1\n")
+
+        assertTrue(Gow3Ini.applyMaliPerformanceDefaults(file) { true })
+        val migrated = Gow3Ini.read(file)
+        assertEquals("360p", migrated["render_resolution"])
+        assertEquals("30", migrated["fps_limit"])
+        assertEquals("0", migrated["restart_unconfirmed"])
+        for (key in listOf("patch_disable_ssao", "patch_disable_motion_blur", "patch_disable_dof",
+            "patch_disable_bloom", "patch_disable_soft_particles", "disable_dynamic_shadows")) {
+            assertEquals("1", migrated[key])
+        }
+
+        assertTrue(Gow3Ini.write(file, mapOf("render_resolution" to "720p", "patch_disable_bloom" to "0")))
+        assertTrue(Gow3Ini.applyMaliPerformanceDefaults(file) { error("already migrated") })
+        assertEquals("720p", Gow3Ini.read(file)["render_resolution"])
+        assertEquals("0", Gow3Ini.read(file)["patch_disable_bloom"])
+    }
+
+    @Test
+    fun `Mali defaults seed a fresh installation and skip other GPUs`() {
+        val file = File(tempDir(), "gow3.ini")
+        assertTrue(Gow3Ini.applyMaliPerformanceDefaults(file) { false })
+        assertFalse(file.exists())
+        assertTrue(Gow3Ini.applyMaliPerformanceDefaults(file) { true })
+        assertEquals("360p", Gow3Ini.read(file)["render_resolution"])
+    }
+
+    @Test
     fun `read parses keys and ignores comments and blanks`() {
         val file = File(tempDir(), "gow3.ini")
         file.writeText(

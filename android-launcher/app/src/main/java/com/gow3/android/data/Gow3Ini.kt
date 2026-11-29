@@ -11,6 +11,23 @@ import java.io.File
  * 游戏内菜单共享同一文件。
  */
 internal object Gow3Ini {
+    private const val MALI_PROFILE_VERSION = "mali_performance_defaults_v1"
+
+    @Synchronized
+    fun applyMaliPerformanceDefaults(path: File, isMali: () -> Boolean): Boolean {
+        if (read(path)[MALI_PROFILE_VERSION] == "1" || !isMali()) return true
+        return write(path, mapOf(
+            MALI_PROFILE_VERSION to "1",
+            "render_resolution" to "360p",
+            "restart_unconfirmed" to "0",
+            "patch_disable_ssao" to "1",
+            "patch_disable_motion_blur" to "1",
+            "patch_disable_dof" to "1",
+            "patch_disable_bloom" to "1",
+            "patch_disable_soft_particles" to "1",
+            "disable_dynamic_shadows" to "1",
+        ))
+    }
 
     /** 将 key=value 行解析为映射；`#` 注释和空行被忽略。文件缺失 -> 返回空映射。 */
     fun read(path: File): Map<String, String> {
@@ -33,11 +50,12 @@ internal object Gow3Ini {
      * 应用 `updates` 后整体重写 `path`（被修改的键替换其所在行，缺失的键追加到
      * 末尾；其余行原样保留）。成功返回 true；任何失败都会保持原文件不变并返回 false。
      */
+    @Synchronized
     fun write(path: File, updates: Map<String, String>): Boolean {
         val lines = try {
-            path.readLines(Charsets.UTF_8)
+            if (path.exists()) path.readLines(Charsets.UTF_8) else emptyList()
         } catch (_: Exception) {
-            emptyList()
+            return false
         }
         // Home may save a single option before runtime installation. Once the
         // packaged defaults exist, seed missing keys on every write as well.
@@ -46,16 +64,17 @@ internal object Gow3Ini {
             .filterKeys { it !in existing })
         pending.putAll(updates)
         val out = mutableListOf<String>()
+        val written = mutableSetOf<String>()
         for (line in lines) {
             val eq = line.indexOf('=')
             val key = if (eq > 0 && !line.startsWith("#")) line.substring(0, eq).trim() else null
             if (key != null && pending.containsKey(key)) {
-                out.add("$key=${pending.remove(key)}")
+                if (written.add(key)) out.add("$key=${pending.getValue(key)}")
             } else {
                 out.add(line)
             }
         }
-        for ((k, v) in pending) out.add("$k=$v")
+        for ((k, v) in pending) if (k !in written) out.add("$k=$v")
         val temporary = File(path.path + ".tmp")
         return try {
             temporary.parentFile?.mkdirs()

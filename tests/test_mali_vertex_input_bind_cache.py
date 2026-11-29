@@ -47,8 +47,19 @@ class VertexInputBindCache(unittest.TestCase):
         self.assertIn('same(sizes, last_vertex_sizes)', S)
         self.assertIn('same(strides, last_vertex_strides)', S)
         self.assertIn('buffer == last_index_buffer && offset == last_index_offset && type == last_index_type', S)
-        self.assertIn('last_vertex_buffer_cmd = last_index_buffer_cmd = vk::CommandBuffer{};', H)
-        self.assertIn('last_vertex_buffer_cmd = last_index_buffer_cmd = vk::CommandBuffer{};', S)
         self.assertIn('vertex_buffer_skipped=%llu', P)
+
+    def test_buffer_bindings_survive_rendering_scope_only(self):
+        end_rendering = S.split('void Scheduler::EndRendering(', 1)[1].split(
+            'void Scheduler::TraceDirectRecording(', 1)[0]
+        allocate = S.split('void Scheduler::AllocateWorkerCommandBuffers()', 1)[1].split(
+            'void Scheduler::SubmitExecution(', 1)[0]
+        raw = H.split('vk::CommandBuffer CommandBuffer()', 1)[1].split(
+            '/// GOW3_RECORDER_TRACE', 1)[0]
+        invalidation = 'last_vertex_buffer_cmd = last_index_buffer_cmd = vk::CommandBuffer{};'
+        self.assertNotIn('last_vertex_buffer_cmd', end_rendering)
+        self.assertNotIn('last_index_buffer_cmd', end_rendering)
+        self.assertIn(invalidation, allocate)
+        self.assertIn(invalidation, raw)
 
 if __name__=="__main__": unittest.main()

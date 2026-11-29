@@ -215,7 +215,7 @@
     <string name="patch_bloom">Desativar Bloom</string>
     <string name="patch_particles">Desativar partículas suaves</string>
     <string name="patch_save_failed">Não foi possível salvar os patches.</string>
-    <string name="patch_effect_note">Os patches opcionais de efeitos exigem um executável 01.02 compatível.</string>
+    <string name="patch_effect_note">Os patches de efeitos são verificados na versão instalada ao iniciar o jogo.</string>
     <string name="gpu_driver_adreno7xx">Turnip v27.0.0-R1 (Adreno 6xx/7xx)</string>
     <string name="param_expand_video_arena">Aumentar arena de vídeo</string>
     <string name="param_desc_expand_video_arena">Aumenta a arena de vídeo do jogo independentemente da resolução. Desativado mantém a arena original e pode causar erros de textura ou falhas, especialmente em resoluções maiores. Requer reiniciar.</string>

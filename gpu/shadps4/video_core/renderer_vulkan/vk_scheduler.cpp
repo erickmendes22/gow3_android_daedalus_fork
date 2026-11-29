@@ -306,6 +306,9 @@ void Scheduler::EndRendering(bool switching_attachments) {
                                                    vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
         }
     }
+    // Vertex and index bindings belong to the command buffer and survive
+    // dynamic rendering boundaries. CommandBuffer() invalidates the cache
+    // before exposing the buffer to auxiliary renderers.
     RecordGraphicsOrdered([this, attachment_dependency](vk::CommandBuffer cmdbuf) {
         cmdbuf.endRendering();
         // A same-layout image transition may be elided and dynamic rendering
@@ -323,8 +326,6 @@ void Scheduler::EndRendering(bool switching_attachments) {
                     static_cast<u64>(static_cast<VkAccessFlags2>(attachment_dependency.srcAccessMask)),
                     u64{1} << 61);
         }
-        // Auxiliary render/transfer commands between passes may bind their own buffers.
-        last_vertex_buffer_cmd = last_index_buffer_cmd = vk::CommandBuffer{};
     });
 }
 
@@ -754,8 +755,7 @@ void Scheduler::BindGraphicsPipelineCached(vk::CommandBuffer cmdbuf, vk::Pipelin
     // Static/stride-aware bindings retain the conservative invalidation.
     if (!last_vertex_buffer_dynamic) last_vertex_buffer_cmd = vk::CommandBuffer{};
     // A graphics pipeline bind does not alter the bound index VkBuffer.
-    // Raw commands, rendering scope ends and command buffer resets still
-    // invalidate the index cache before reuse.
+    // Raw commands and command buffer resets still invalidate the index cache.
     if (graphics_pipeline_bind_cache_enabled) {
         last_graphics_bind_cmd = cmdbuf;
         last_graphics_bind_pipeline = pipeline;

@@ -252,7 +252,7 @@
     <string name="patch_bloom">Disable Bloom</string>
     <string name="patch_particles">Disable Soft Particles</string>
     <string name="patch_save_failed">Could not save patch settings.</string>
-    <string name="patch_effect_note">Optional effect patches require a supported 01.02 executable.</string>
+    <string name="patch_effect_note">Effect patches are checked against the installed game at launch.</string>
     <string name="gpu_driver_adreno7xx">Turnip v27.0.0-R1 (Adreno 6xx/7xx)</string>
     <string name="param_expand_video_arena">Expand video arena</string>
     <string name="param_desc_expand_video_arena">Increases the game video arena independently of resolution. OFF keeps the original arena and may cause texture errors or crashes, especially at higher resolutions. Requires restart.</string>

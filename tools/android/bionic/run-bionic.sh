@@ -119,7 +119,12 @@ unset GOW3_ANDROID_FSR_FIXED_OUTPUT GOW3_RENDER_RES GOW3_PATCH_INPUT_RES
 export GOW3_UPSCALER=none
 export GOW3_FSR1=0
 export GOW3_RCAS=0
-eval "$("$python" "$base/scripts/launch_env.py" --game "$game" --config "$GOW3_CONFIG" --state "$out/graphics_state.json" --shell)"
+launch_env=$("$python" "$base/scripts/launch_env.py" --game "$game" --config "$GOW3_CONFIG" \
+    --state "$out/graphics_state.json" --regional-out "$out" \
+    --patches-dir "${GOW3_PATCHES_DIR:-$base/patches}" \
+    --patches-config "${GOW3_PATCHES_CONFIG:-$base/patches.json}" --shell)
+eval "$launch_env"
+cp "$out/patch_status.json" "$base/logs/patch_status.json"
 # Do not force the desktop 1080p GSR2 output when the verified game patch uses
 # another native target: the temporal targets must match the actual guest frame.
 if [ "${GOW3_UPSCALER:-none}" = gsr2 ]; then
@@ -194,7 +199,8 @@ case "${GOW3_VULKAN_DRIVER:-}" in
       elif [ "$GOW3_MALI_CPU_PRESENT" = 1 ] &&
            [ "$GOW3_MALI_NATIVE_AHB" = 1 ] &&
            [ "${GOW3_RESOLUTION_STATUS:-}" = native-game-patch ] &&
-           [ "${GOW3_PATCH_STATUS:-}" = validated ] &&
+           { [ "${GOW3_PATCH_STATUS:-}" = validated ] ||
+             [ "${GOW3_PATCH_STATUS:-}" = partial-signature-discovery ]; } &&
            [ "${GOW3_GAME_VERSION:-}" = 01.02 ] &&
            [ "${GOW3_EBOOT_SHA256:-}" = 6e72330e9092e5164049b865e5568f2d450904001a73fe0a2f4b39194c195b3c ]; then
         # The canonical 480p PS4 patch has no GOW3_PATCH_INPUT_RES by
@@ -475,11 +481,8 @@ esac
 # End Mali PanVK safe profile.
 echo "Bloodframe: state=$GOW3_LSFG_STATE_FILE dll=$([ -s "$GOW3_LSFG_DLL" ] && echo available || echo missing) lib=$([ -s "$GOW3_LSFG_LIB" ] && echo available || echo missing)"
 
-# Report what will actually be patched into the verified CUSA01715 eboot, not
-# merely the preset selected by the UI. scripts/patches.py checks the signature
-# and original bytes again before writing patches.bin.
-# Never silently launch 720p/native after the user explicitly requested beta 8K.
-# patches.py then checks every eboot signature and refuses any incomplete patch.
+# Use the patch list already checked against the prepared executable. Refuse
+# an explicit 8K request if any required site or its memory budget failed.
 if [ "$(setting render_resolution)" = 8K ]; then
     case ";${GOW3_PATCHES:-};" in *";Resolution Patch - 8K;"*) ;; *)
         echo "8K EXPERIMENTAL: eboot/available RAM not validated; refusing launch" >&2
@@ -496,12 +499,9 @@ export GOW3_VBLANK_HZ=${GOW3_VBLANK_HZ:-0}; [ "${GOW3_VBLANK_HZ:-0}" -ge 1 ] 2>/
 echo "Texture integrity: title=${GOW3_GAME_TITLE:-unknown} version=${GOW3_GAME_VERSION:-unknown} patch=${GOW3_PATCH_STATUS:-unknown} shadows=${GOW3_SHADOWS_REQUESTED:-unknown}(${GOW3_SHADOWS_STATUS:-unknown}) readback_linear=${GOW3_READBACK_LINEAR:-1}(${GOW3_READBACK_LINEAR_SOURCE:-unknown}) deferred=${GOW3_DEFERRED_READBACK:-unknown} stale=${GOW3_STALE_READBACK:-unknown} dmem=${GOW3_DMEM_MB}MiB vblank=${GOW3_VBLANK_HZ}Hz turnip=${turnip}"
 profile_file="$out/texture-profile.json"
 profile_supported=false
-[ "${GOW3_PATCH_STATUS:-}" = validated ] && profile_supported=true
+case "${GOW3_PATCH_STATUS:-}" in validated|partial-signature-discovery) profile_supported=true ;; esac
 printf '%s\n' "{\"title_id\":\"${GOW3_GAME_TITLE:-unknown}\",\"app_version\":\"${GOW3_GAME_VERSION:-unknown}\",\"eboot_sha256\":\"${GOW3_EBOOT_SHA256:-unavailable}\",\"supported\":${profile_supported},\"reason\":\"${GOW3_PATCH_STATUS:-unknown}\"}" > "$profile_file"
 "$python" "$base/scripts/texture_diagnostics.py" --out "$out/texture_integrity.json" --profile "$profile_file" --turnip "${turnip}" --dmem "${GOW3_DMEM_MB}" --vblank "${GOW3_VBLANK_HZ}" --vulkan-status "${vulkan_status}"
-"$python" "$base/scripts/patches.py" --out "$out" --extra "${GOW3_PATCHES:-}" \
-    --game-dir "$game" --patches-dir "${GOW3_PATCHES_DIR:-$base/patches}" \
-    --patches-config "${GOW3_PATCHES_CONFIG:-$base/patches.json}"
 
 
 cd "$base"

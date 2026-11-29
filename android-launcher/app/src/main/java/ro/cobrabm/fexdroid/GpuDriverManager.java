@@ -104,6 +104,14 @@ public final class GpuDriverManager {
             Build.VERSION.SDK_INT>=31 ? Build.SOC_MANUFACTURER : "",kgsl,mali,maliRenderer());
     }
 
+    /** Graphics defaults follow the device GPU, independent of the selected driver. */
+    public static boolean isMaliHardware() {
+        if (adrenoCandidate()) return false;
+        if (new File("/dev/mali0").exists()) return true;
+        String renderer = maliRenderer().toLowerCase(Locale.ROOT);
+        return renderer.startsWith("mali") || renderer.startsWith("immortalis");
+    }
+
     static String migratedMaliSelection(String oldSelection, boolean eligibleMali,
                                         boolean migrationApplied) {
         // Old explicit "panvk" selections can become auto without changing
