@@ -128,7 +128,6 @@ public:
 
     /// gow3: true when VK_EXT_conditional_rendering is enabled (IT_SET_PREDICATION).
     bool IsUb2VrsSupported() const { return ub2_vrs_2x2; }
-    bool Ub2ExecutableStatsSupported() const { return ub2_executable_stats; }
     u32 Ub2Vrs2x2SampleMask() const { return ub2_vrs_2x2 ? ub2_vrs_sample_mask : 0; }
     bool IsConditionalRenderingSupported() const {
         return conditional_rendering;
@@ -612,7 +611,6 @@ private:
     bool workgroup_memory_explicit_layout{};
     bool maintenance_5{};
     bool pipeline_binaries{};
-    bool ub2_executable_stats{};
     vk::PipelineBinaryKeyKHR pipeline_binary_global_key{};
     bool maintenance_8{};
     bool attachment_feedback_loop{};

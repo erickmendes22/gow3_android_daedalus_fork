@@ -31,6 +31,8 @@ void GpuProfiler::Init(const Instance& instance, Scheduler& scheduler) {
 
 GpuProfiler::GpuProfiler(const Instance& instance, Scheduler& scheduler_, bool sampled_, u32 valid_bits)
     : device{instance.GetDevice()}, scheduler{scheduler_}, sampled{sampled_} {
+    const char* detail_env=std::getenv("GOW3_UB2_COST_DETAIL");
+    detail=detail_env && detail_env[0]=='1';
     if (valid_bits < 64) timestamp_mask = (u64{1} << valid_bits) - 1;
     const vk::QueryPoolCreateInfo info = {
         .queryType = vk::QueryType::eTimestamp,
@@ -49,111 +51,19 @@ GpuProfiler::GpuProfiler(const Instance& instance, Scheduler& scheduler_, bool s
     }
     std::printf("GPU profile: %s (timestamp period %.2f ns)\n",
                 sampled ? "sampled 1/64 frames" : "continuous", period_ns);
-#ifdef __ANDROID__
-    const char* fine=std::getenv("GOW3_UB2_SHADER_GROUP_TIMING");
-    const bool qualified=sampled && scheduler.Ub2BindingMemoEnabled() &&
-        instance.GetDriverID()==vk::DriverId::eQualcommProprietary &&
-        instance.GetPhysicalDevice().getProperties().limits.timestampComputeAndGraphics &&
-        (!fine || fine[0]!='0');
-    if (qualified) {
-        const vk::QueryPoolCreateInfo ci{
-            .queryType=vk::QueryType::eTimestamp,
-            .queryCount=NumSlices*GroupQueries,
-        };
-        auto [status, created_group_pool]=device.createQueryPoolUnique(ci);
-        if(status==vk::Result::eSuccess && created_group_pool) {
-            group_pool=std::move(created_group_pool);
-            device.resetQueryPool(*group_pool,0,NumSlices*GroupQueries);
-            for(auto& groups:shader_groups) groups.reserve(GroupBudget);
-        }
-    }
-    std::printf("UB2_SHADER_GROUP_CAPS enabled=%u sample_interval=256 group_budget=%u qualified=%u\n",
-        unsigned(bool(group_pool)),GroupBudget,unsigned(qualified));
-#endif
 }
 
 void GpuProfiler::ObserveDraw(u64 vs, u64 ps, u64 config, u32 pipeline_reject,
                               u32 draw_reject, u32 wave_reject, u64 resources,
-                              u64 input_elements, u32 instances, u32 indirect_max,
-                              u64 pipeline_id, u64 vs_spv, u64 ps_spv) {
-    if (!Capturing() || paused) return;
+                              u64 input_elements, u32 instances, u32 indirect_max) {
+    if (!CensusEnabled() || paused) return;
     DrawKey key{pass_key, vs, ps, config,
-                u64(pipeline_reject) | (u64(draw_reject) << 32), wave_reject, resources,
-                pipeline_id,vs_spv,ps_spv};
-    if (group_active) ObserveShaderGroup(key,input_elements);
+                u64(pipeline_reject) | (u64(draw_reject) << 32), wave_reject, resources};
     auto& work = census[slice][key];
     ++work.draws;
     work.elements += input_elements;
     work.instances += instances;
     work.indirect_max += indirect_max;
-}
-
-void GpuProfiler::WriteGroupTimestamp(u32 query) {
-    // Valid in non-multiview dynamic rendering; qualified Qualcomm only.
-    // No render-pass split, query wait or explicit barrier.
-    scheduler.RecordPreservingGraphicsBindings([pool=*group_pool,query](vk::CommandBuffer cmdbuf) {
-        cmdbuf.writeTimestamp2(vk::PipelineStageFlagBits2::eAllCommands,pool,query);
-    });
-}
-
-void GpuProfiler::CloseShaderGroup() {
-    if (!group_active) return;
-    if(group_open) {
-        WriteGroupTimestamp(shader_groups[slice].back().first_query+1);
-        group_open=false;
-    }
-    group_key_valid=false;
-}
-
-void GpuProfiler::ObserveShaderGroup(const DrawKey& key,u64 elements) {
-    if (!group_active) return;
-    if (!group_key_valid || group_key!=key) {
-        CloseShaderGroup();
-        group_key=key;
-        group_key_valid=true;
-        const auto ordinal=group_seen++;
-        if (ordinal>=group_offset && ordinal-group_offset<GroupBudget) {
-            auto& groups=shader_groups[slice];
-            if (groups.size()<GroupBudget) {
-                const u32 query=slice*GroupQueries+u32(groups.size())*2;
-                groups.push_back(ShaderGroup{key,query,0,0});
-                WriteGroupTimestamp(query);
-                group_open=true;
-            }
-        }
-    }
-    if(group_open) {
-        ++shader_groups[slice].back().draws;
-        shader_groups[slice].back().elements+=elements;
-    }
-}
-
-void GpuProfiler::CollectShaderGroups(u32 which) {
-    if(!group_sample[which]) return;
-    ++group_frames;
-    group_total_seen+=group_seen_counts[which];
-    const auto& groups=shader_groups[which];
-    if(groups.empty()) return;
-    std::array<u64,GroupQueries> values{};
-    const u32 count=u32(groups.size())*2;
-    const auto status=device.getQueryPoolResults(*group_pool,which*GroupQueries,count,
-        count*sizeof(u64),values.data(),sizeof(u64),vk::QueryResultFlagBits::e64);
-    if(status!=vk::Result::eSuccess) {
-        ++group_failed;
-        return;
-    }
-    for(u32 i=0;i<groups.size();++i) {
-        const auto& g=groups[i];
-        const double ms=double((values[2*i+1]-values[2*i])&timestamp_mask)*period_ns/1e6;
-        auto& dst=group_totals[g.key];
-        dst.ms+=ms;
-        dst.max_ms=std::max(dst.max_ms,ms);
-        ++dst.intervals;
-        dst.draws+=g.draws;
-        dst.elements+=g.elements;
-        ++group_total_measured;
-        group_total_draws+=g.draws;
-    }
 }
 
 void GpuProfiler::ObserveSubmission(const SubmitPhases& ns) {
@@ -194,12 +104,6 @@ void GpuProfiler::BeginFrame() {
                 pending[slice] = true;
                 ticks[slice] = scheduler.CurrentTick();
             }
-            CloseShaderGroup();
-            if (group_active) {
-                group_seen_counts[slice]=group_seen;
-                group_next_offset=group_seen>group_offset+GroupBudget ? group_offset+GroupBudget : 0;
-            }
-            group_active=false;
             sample_active = false;
         }
         if ((sample_frame & 63u) != 0) return;
@@ -210,20 +114,7 @@ void GpuProfiler::BeginFrame() {
             return;
         }
         slice = next;
-        if (pending[slice]) {
-            CollectShaderGroups(slice);
-            if (!group_sample[slice]) Collect(slice);
-        }
-        if (group_pool && !shader_groups[slice].empty()) {
-            device.resetQueryPool(*group_pool,slice*GroupQueries,u32(shader_groups[slice].size())*2);
-        }
-        shader_groups[slice].clear();
-        group_seen_counts[slice]=0;
-        group_sample[slice]=group_pool && (sample_frame & 255u)==0;
-        group_active=group_sample[slice];
-        group_seen=0;
-        group_key_valid=group_open=false;
-        group_offset=group_next_offset;
+        if (pending[slice]) Collect(slice);
         if (used[slice]) device.resetQueryPool(*pool, slice * SliceQueries, used[slice]);
         used[slice] = 0;
         keys[slice].clear();
@@ -304,23 +195,6 @@ void GpuProfiler::Print() {
         return;
     }
     window = now;
-    if (group_frames) {
-        for(const auto& [k,g]:group_totals) {
-            std::printf("UB2_SHADER_GROUP pass=%016llx vs=%016llx ps=%016llx config=%016llx pipeline=%016llx vs_spv=%016llx ps_spv=%016llx intervals=%llu draws=%llu elements=%llu total_ms=%.6f mean_ms=%.6f max_ms=%.6f\n",
-                static_cast<unsigned long long>(k[0]),static_cast<unsigned long long>(k[1]),
-                static_cast<unsigned long long>(k[2]),static_cast<unsigned long long>(k[3]),
-                static_cast<unsigned long long>(k[7]),static_cast<unsigned long long>(k[8]),
-                static_cast<unsigned long long>(k[9]),static_cast<unsigned long long>(g.intervals),
-                static_cast<unsigned long long>(g.draws),static_cast<unsigned long long>(g.elements),
-                g.ms,g.ms/double(g.intervals),g.max_ms);
-        }
-        std::printf("UB2_SHADER_GROUP_COVERAGE frames=%llu eligible_groups=%llu measured_groups=%llu draws=%llu failed_samples=%llu baseline_excluded=1\n",
-            static_cast<unsigned long long>(group_frames),static_cast<unsigned long long>(group_total_seen),
-            static_cast<unsigned long long>(group_total_measured),static_cast<unsigned long long>(group_total_draws),
-            static_cast<unsigned long long>(group_failed));
-        group_totals.clear();
-        group_frames=group_total_seen=group_total_measured=group_total_draws=group_failed=0;
-    }
     std::vector<std::pair<u64, Total>> sorted(totals.begin(), totals.end());
     std::ranges::sort(sorted, [](const auto& a, const auto& b) { return a.second.ms > b.second.ms; });
     double sum = 0;
@@ -329,8 +203,26 @@ void GpuProfiler::Print() {
     }
     std::printf("GPU profile: %.2f ms/frame over %llu %sframes, %zu labels\n", sum / frames,
                 static_cast<unsigned long long>(frames), sampled ? "sampled " : "", sorted.size());
-    // Export every timing label, not only the top 30.
-    for (const auto& [key, total] : sorted) {
+    // One aggregate line and the 12 largest intervals; full census is opt-in.
+    double color1=0,color2=0,depth1=0,depth2=0,gap=0,other=0;
+    for (const auto& [key,total]:sorted) {
+        const auto& label=described[key];
+        if(label.starts_with("pass ")) {
+            const auto left=label.find('['),right=label.find(']');
+            const bool depth=left!=std::string::npos && right!=std::string::npos &&
+                (right==left+1 || label.substr(left+1,right-left-1)=="- ");
+            const bool msaa=label.find("vk_samples=2")!=std::string::npos;
+            (depth ? (msaa?depth2:depth1) : (msaa?color2:color1))+=total.ms;
+        } else if(label.find("queue gap")!=std::string::npos) gap+=total.ms;
+        else other+=total.ms;
+    }
+    std::printf("UB2_COST_SUMMARY color1_ms=%.4f color2_ms=%.4f depth1_ms=%.4f depth2_ms=%.4f gap_ms=%.4f other_ms=%.4f skipped=%llu failed=%llu saturated=%llu\n",
+        color1/frames,color2/frames,depth1/frames,depth2/frames,gap/frames,other/frames,
+        static_cast<unsigned long long>(skipped_samples),static_cast<unsigned long long>(failed_samples),
+        static_cast<unsigned long long>(saturated_marks));
+    const auto count=detail?sorted.size():std::min<std::size_t>(sorted.size(),12);
+    for (std::size_t i=0;i<count;++i) {
+        const auto& [key,total]=sorted[i];
         std::printf("  %6.3f ms/frame %5.1f/frame  %s cost_id=%016llx\n",
                     total.ms / frames, double(total.segments) / frames,
                     described[key].c_str(), static_cast<unsigned long long>(key));
@@ -339,7 +231,7 @@ void GpuProfiler::Print() {
     std::printf("UB2_COST_SUBMIT frames=%llu calls=%llu mutex_ms=%.4f throttle_ms=%.4f prepare_ms=%.4f recorder_ms=%.4f host_copy_ms=%.4f cmd_setup_ms=%.4f queue_submit_ms=%.4f recycle_ms=%.4f\n",
         static_cast<unsigned long long>(frames), static_cast<unsigned long long>(submit_total_count),
         per_frame(0),per_frame(1),per_frame(2),per_frame(3),per_frame(4),per_frame(5),per_frame(6),per_frame(7));
-    if (sampled) {
+    if (sampled && detail) {
         std::vector<std::pair<DrawKey, DrawWork>> groups(draw_totals.begin(), draw_totals.end());
         const auto duration = [&](u64 pass) {
             const auto it=totals.find(pass);
@@ -368,15 +260,13 @@ void GpuProfiler::Print() {
         for (size_t i=0;i<groups.size();++i) {
             const auto& [k,w]=groups[i];
             if (i>=reported) { omitted.Add(w); continue; }
-            std::printf("UB2_COST_DRAW pass=%016llx vs=%016llx ps=%016llx config=%016llx vrs_pipeline=%08x vrs_draw=%08x wave_reject=%08x resources=%016llx draws=%llu input_elements=%llu instances=%llu indirect_max=%llu pipeline=%016llx vs_spv=%016llx ps_spv=%016llx\n",
+            std::printf("UB2_COST_DRAW pass=%016llx vs=%016llx ps=%016llx config=%016llx vrs_pipeline=%08x vrs_draw=%08x wave_reject=%08x resources=%016llx draws=%llu input_elements=%llu instances=%llu indirect_max=%llu\n",
                 static_cast<unsigned long long>(k[0]), static_cast<unsigned long long>(k[1]),
                 static_cast<unsigned long long>(k[2]), static_cast<unsigned long long>(k[3]),
                 static_cast<unsigned>(k[4]), static_cast<unsigned>(k[4]>>32),
                 static_cast<unsigned>(k[5]), static_cast<unsigned long long>(k[6]),
                 static_cast<unsigned long long>(w.draws), static_cast<unsigned long long>(w.elements),
-                static_cast<unsigned long long>(w.instances), static_cast<unsigned long long>(w.indirect_max),
-                static_cast<unsigned long long>(k[7]),static_cast<unsigned long long>(k[8]),
-                static_cast<unsigned long long>(k[9]));
+                static_cast<unsigned long long>(w.instances), static_cast<unsigned long long>(w.indirect_max));
         }
         std::printf("UB2_COST_COVERAGE frames=%llu gpu_labels=%zu pass_groups=%zu shader_groups=%zu reported=%zu omitted_draws=%llu sampled_draws=%llu skipped_samples=%llu failed_samples=%llu saturated_marks=%llu\n",
             static_cast<unsigned long long>(frames), sorted.size(),pass_totals.size(),groups.size(),reported,

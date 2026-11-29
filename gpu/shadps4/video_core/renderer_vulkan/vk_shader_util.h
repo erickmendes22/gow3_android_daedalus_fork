@@ -20,9 +20,6 @@ vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device);
 Ub2Vrs::FragmentClass GetUb2VrsFragmentClass(vk::ShaderModule module);
 bool IsUb2ColorExportsOnly(vk::ShaderModule module);
 bool IsUb2IndependentGraphicsWave(vk::ShaderModule module);
-void ReportUb2ShaderCost(vk::ShaderModule module, u64 guest_hash, u32 stage);
-u64 GetUb2ShaderDigest(vk::ShaderModule module);
-void ReportUb2DriverStats(vk::Device device, const vk::GraphicsPipelineCreateInfo& info,
-                          u64 pipeline_id, u64 vs, u64 ps, bool coarse);
+bool IsUb2ShaderExactOptimized(vk::ShaderModule module);
 
 } // namespace Vulkan

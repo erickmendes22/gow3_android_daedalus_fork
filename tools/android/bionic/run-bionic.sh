@@ -255,12 +255,9 @@ if [ "$mode" = aot-compile ] || [ "${GOW3_CPU_AOT:-0}" = 1 ]; then
     if [ "$mode" = aot-compile ]; then exit 0; fi
     export LD_LIBRARY_PATH="$runtime/aot/backend:$LD_LIBRARY_PATH"
     export BB_AOT="$aot/libgow3aot.so" BB_AOT_MISS_LOG="$base/logs/aot-misses.log"
-    # Only replace this run's shader diagnostics, never saves or caches.
-    export GOW3_UB2_SHADER_DIR="$base/logs/ub2-shaders"
-    rm -rf "$GOW3_UB2_SHADER_DIR"
-    mkdir -p "$GOW3_UB2_SHADER_DIR"
-    export GOW3_UB2_SHADER_GROUP_TIMING="${GOW3_UB2_SHADER_GROUP_TIMING:-1}"
-    export GOW3_UB2_DRIVER_STATS="${GOW3_UB2_DRIVER_STATS:-1}"
+    # Only remove stale shader diagnostic dumps, never shader caches or saves.
+    rm -rf "$base/logs/ub2-shaders"
+    export GOW3_UB2_SHADER_EXACT="${GOW3_UB2_SHADER_EXACT:-1}"
     set -- "$aot/boot-native.bin"
 fi
 echo "Bionic: driver=$turnip chip=$chip; starting God of War III"

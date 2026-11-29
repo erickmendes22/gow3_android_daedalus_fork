@@ -145,8 +145,6 @@ void Scheduler::EndRendering() {
     if (!is_rendering) {
         return;
     }
-    if (auto* profiler=GpuProfiler::Get();profiler && profiler->Records(this))
-        profiler->CloseShaderGroup();
     is_rendering = false;
     RecordPreservingGraphicsBindings([](vk::CommandBuffer cmdbuf) { cmdbuf.endRendering(); });
 }

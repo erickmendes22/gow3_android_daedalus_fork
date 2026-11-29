@@ -998,7 +998,7 @@ static void Ub2ObserveCostDraw(const GraphicsPipeline* pipeline, bool eligible, 
                                bool predication_enabled,
                                u32 draw_reject, u64 elements, u32 instances, u32 indirect_max) {
     auto* profiler=GpuProfiler::Get();
-    if (!profiler || !profiler->Capturing()) return;
+    if (!profiler || !profiler->CensusEnabled()) return;
     const auto& key=pipeline->GetGraphicsKey();
     const auto& vs=pipeline->GetStage(Shader::SwStage::Vertex);
     const auto* ps=pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
@@ -1017,9 +1017,7 @@ static void Ub2ObserveCostDraw(const GraphicsPipeline* pipeline, bool eligible, 
         (u64(ps ? ps->buffers.size() : 0)<<32) | (u64(ps ? ps->images.size() : 0)<<48);
     profiler->ObserveDraw(vs.pgm_hash, ps ? ps->pgm_hash : 0, config,
         pipeline->Ub2VrsRejectMask(),draw_reject,pipeline->Ub2WaveRejectMask(),resources,
-        elements,instances,indirect_max,pipeline->Ub2PipelineId(),
-        pipeline->Ub2ShaderDigest(Shader::SwStage::Vertex),
-        pipeline->Ub2ShaderDigest(Shader::SwStage::Fragment));
+        elements,instances,indirect_max);
 }
 
 void Rasterizer::Draw(bool is_indexed, u32 index_offset, const PreparedDraw* prepared) {
@@ -1347,7 +1345,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         (!pipeline->IsUb2VrsEffects() || (!regs.depth_control.depth_write_enable &&
             !regs.depth_control.stencil_enable && (num_indices>6 || num_instances>1)));
     const vk::Pipeline handle = coarse ? pipeline->Ub2CoarseHandle() : pipeline->Handle();
-    if (auto* profile=GpuProfiler::Get(); profile && profile->Capturing()) {
+    if (auto* profile=GpuProfiler::Get(); profile && profile->CensusEnabled()) {
         u32 reject=0;
         if (!vrs_eligible) reject|=1u<<0;
         if (num_indices<12) reject|=1u<<1;
@@ -1552,7 +1550,7 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
     const u64 counts_offset = count_address != 0 ? count_offset : 0;
     const bool vrs_supported = instance.IsUb2VrsSupported();
     const bool vrs_eligible = vrs_supported && pipeline->IsUb2VrsShaderSafe();
-    if (auto* profile=GpuProfiler::Get(); profile && profile->Capturing()) {
+    if (auto* profile=GpuProfiler::Get(); profile && profile->CensusEnabled()) {
         // Indirect command count is an upper bound; never read back arguments
         // merely to get a geometry count.
         Ub2ObserveCostDraw(pipeline,vrs_eligible,false,is_indexed,true,
@@ -4172,7 +4170,7 @@ void Rasterizer::MarkPass(const GraphicsPipeline* pipeline, const RenderState& s
     }
     const auto& vs = pipeline->GetStage(Shader::SwStage::Vertex);
     const auto* ps = pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
-    std::array<u64, AmdGpu::NUM_COLOR_BUFFERS + 8> parts{};
+    std::array<u64, AmdGpu::NUM_COLOR_BUFFERS + 6> parts{};
     parts[0] = state.width | u64(state.height) << 32;
     parts[1] = vs.pgm_hash;
     parts[2] = ps ? ps->pgm_hash : 0;
@@ -4196,13 +4194,6 @@ void Rasterizer::MarkPass(const GraphicsPipeline* pipeline, const RenderState& s
         (u64(pipeline->Ub2HostSamples())<<8) | (u64(graphics_key.depth_samples)<<16) |
         (u64(depth_backing)<<24);
     parts[AmdGpu::NUM_COLOR_BUFFERS+5]=color_backing;
-    const auto& db=state.depth_stencil_attachment;
-    // 2010829 caused device loss on the custom Qualcomm ICD. Rendering now
-    // always uses STORE exactly as in 2010828; keep the trace field for comparison.
-    constexpr bool depth_store_none=false;
-    parts[AmdGpu::NUM_COLOR_BUFFERS+6]=u64(db.image_layout);
-    parts[AmdGpu::NUM_COLOR_BUFFERS+7]=u64(db.has_depth) | (u64(db.has_stencil)<<1) |
-        (u64(db.depth_clear)<<2) | (u64(db.stencil_clear)<<3) | (u64(depth_store_none)<<4);
     const u64 key = XXH3_64bits(parts.data(), sizeof(parts));
     profiler->SetPass(key);
     profiler->Mark(key, [&] {
@@ -4213,15 +4204,14 @@ void Rasterizer::MarkPass(const GraphicsPipeline* pipeline, const RenderState& s
                            : std::string{"-"};
             targets += ' ';
         }
-        return fmt::format("pass {}x{} [{}] depth {} first_vs {:016x} first_ps {:016x} guest_samples={} vk_samples={} guest_depth_samples={} backing_depth_samples={} backing_color_samples={:016x} depth_layout={} depth_clear={} stencil_clear={} depth_store_none={}", state.width,
+        return fmt::format("pass {}x{} [{}] depth {} first_vs {:016x} first_ps {:016x} guest_samples={} vk_samples={} guest_depth_samples={} backing_depth_samples={} backing_color_samples={:016x}", state.width,
                            state.height, targets,
                            db_desc.first ? vk::to_string(
                                                texture_cache.GetImage(db_desc.first).info.pixel_format)
                                          : std::string{"-"},
                            vs.pgm_hash, ps ? ps->pgm_hash : 0, unsigned(graphics_key.num_samples),
                            pipeline->Ub2HostSamples(), unsigned(graphics_key.depth_samples),
-                           depth_backing,color_backing,vk::to_string(db.image_layout),
-                           unsigned(db.depth_clear),unsigned(db.stencil_clear),unsigned(depth_store_none));
+                           depth_backing,color_backing);
     });
 }
 
