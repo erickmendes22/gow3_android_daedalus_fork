@@ -254,6 +254,8 @@ void Image::GetBarriers(Barriers& barriers, vk::ImageLayout dst_layout, vk::Acce
     const bool partially_transited = !subresource_states.empty();
 
     if (needs_partial_transition || partially_transited) {
+        const bool coalesce = runtime && runtime->GetScheduler().Ub2GpuPassPolicy();
+        const size_t first_barrier = barriers.size();
         if (!partially_transited) {
             subresource_states.resize(info.resources.levels * info.resources.layers);
             std::fill(subresource_states.begin(), subresource_states.end(), last_state);
@@ -286,7 +288,7 @@ void Image::GetBarriers(Barriers& barriers, vk::ImageLayout dst_layout, vk::Acce
                                              vk::AccessFlagBits2::eMemoryWrite;
                 const bool is_write = static_cast<bool>(state.access_mask & write_flags);
                 if (state.layout != dst_layout || state.access_mask != dst_mask || is_write) {
-                    barriers.emplace_back(vk::ImageMemoryBarrier2{
+                    const vk::ImageMemoryBarrier2 next{
                         .srcStageMask = state.pl_stage,
                         .srcAccessMask = state.access_mask,
                         .dstStageMask = dst_stage,
@@ -303,7 +305,31 @@ void Image::GetBarriers(Barriers& barriers, vk::ImageLayout dst_layout, vk::Acce
                             .baseArrayLayer = layer,
                             .layerCount = 1,
                         },
-                    });
+                    };
+                    bool merged = false;
+                    if (coalesce && barriers.size() > first_barrier) {
+                        auto& prev = barriers.back();
+                        auto& range = prev.subresourceRange;
+                        const auto& nr = next.subresourceRange;
+                        // Same image and identical synchronization scopes;
+                        // only merge adjacent nonoverlapping array layers.
+                        if (prev.image == next.image && prev.srcStageMask == next.srcStageMask &&
+                            prev.srcAccessMask == next.srcAccessMask &&
+                            prev.dstStageMask == next.dstStageMask &&
+                            prev.dstAccessMask == next.dstAccessMask &&
+                            prev.oldLayout == next.oldLayout && prev.newLayout == next.newLayout &&
+                            prev.srcQueueFamilyIndex == next.srcQueueFamilyIndex &&
+                            prev.dstQueueFamilyIndex == next.dstQueueFamilyIndex &&
+                            range.aspectMask == nr.aspectMask &&
+                            range.baseMipLevel == nr.baseMipLevel && range.levelCount == 1 &&
+                            range.baseArrayLayer + range.layerCount == nr.baseArrayLayer) {
+                            ++range.layerCount;
+                            merged = true;
+                            if (Gow3Stats::enabled)
+                                Gow3Stats::ub2_gpu_barriers_merged.fetch_add(1, std::memory_order_relaxed);
+                        }
+                    }
+                    if (!merged) barriers.emplace_back(next);
                     state.layout = dst_layout;
                     state.access_mask = dst_mask;
                     state.pl_stage = dst_stage;

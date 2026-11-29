@@ -55,6 +55,7 @@ public:
     }
 
     void Async(std::function<void()> task) {
+        bool wake;
         {
             std::scoped_lock lk{mutex};
             const u64 epoch = epoch_base + epochs.size() - 1;
@@ -62,8 +63,9 @@ public:
             ++pending;
             async_tasks.push_back({std::move(task), epoch, {}});
             if (progress_waiters) progress_cv.notify_one();
+            wake = sleeping_workers != 0;
         }
-        cv.notify_one();
+        if (wake) cv.notify_one();
     }
 
     // Transfer the vector into the normal epoch queue. No shared_ptr,
@@ -71,6 +73,7 @@ public:
     // A completed batch returns its capacity to this producer (under the
     // same mutex used to publish and retire tasks).
     void SubmitBatch(std::vector<Item>& items) {
+        bool wake;
         {
             std::scoped_lock lk{mutex};
             const u64 epoch = epoch_base + epochs.size() - 1;
@@ -88,8 +91,11 @@ public:
                     Gow3Stats::ub2_copy_new.fetch_add(1, std::memory_order_relaxed);
             }
             if (progress_waiters) progress_cv.notify_one();
+            wake = sleeping_workers != 0;
         }
-        cv.notify_one();
+        if (wake) cv.notify_one();
+        else if (Gow3Stats::enabled)
+            Gow3Stats::ub2_copy_wakes_avoided.fetch_add(1, std::memory_order_relaxed);
         // Allocate outside the pool lock, and only on a capacity miss.
         if (items.capacity() < 256) items.reserve(256);
     }
@@ -240,9 +246,14 @@ private:
         u64 seen = 0;
         std::unique_lock lk{mutex};
         while (true) {
-            cv.wait(lk, [&] {
+            const auto ready = [&] {
                 return stop || !async_tasks.empty() || (generation != seen && current);
-            });
+            };
+            if (!ready()) {
+                ++sleeping_workers;
+                cv.wait(lk, ready);
+                --sleeping_workers;
+            }
             if (stop) {
                 return;
             }
@@ -271,6 +282,7 @@ private:
     std::condition_variable cv;
     std::condition_variable progress_cv;
     std::size_t progress_waiters = 0; // guarded by mutex
+    std::size_t sleeping_workers = 0; // guarded by the same mutex as cv/predicate
     std::shared_ptr<Job> current;
     u64 generation = 0;
     bool stop = false;

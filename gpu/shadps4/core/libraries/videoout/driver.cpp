@@ -565,6 +565,22 @@ void VideoOutDriver::Flip(const Request& req) {
                 std::printf("UB2_COMPACT_KICK early=%llu bytes=%llu\n",
                     static_cast<unsigned long long>(compact_kicks),
                     static_cast<unsigned long long>(compact_bytes));
+            const auto pass_begins = Gow3Stats::ub2_gpu_pass_begins.exchange(0);
+            const auto pass_merges = Gow3Stats::ub2_gpu_pass_merges.exchange(0);
+            const auto readonly_stores = Gow3Stats::ub2_gpu_readonly_stores.exchange(0);
+            const auto merged_barriers = Gow3Stats::ub2_gpu_barriers_merged.exchange(0);
+            const auto direct_bytes = Gow3Stats::ub2_direct_payload_bytes.exchange(0);
+            const auto avoided_wakes = Gow3Stats::ub2_copy_wakes_avoided.exchange(0);
+            if (pass_begins || pass_merges || readonly_stores || merged_barriers)
+                std::printf("UB2_GPU_PASS begins=%llu merged=%llu readonly_stores_skipped=%llu image_barriers_merged=%llu\n",
+                    static_cast<unsigned long long>(pass_begins),
+                    static_cast<unsigned long long>(pass_merges),
+                    static_cast<unsigned long long>(readonly_stores),
+                    static_cast<unsigned long long>(merged_barriers));
+            if (direct_bytes || avoided_wakes)
+                std::printf("UB2_CPU_DIRECT payload_bytes_saved=%llu copy_wakes_avoided=%llu\n",
+                    static_cast<unsigned long long>(direct_bytes),
+                    static_cast<unsigned long long>(avoided_wakes));
             presenter->GetRasterizer().GetPipelineCache().ReportCompilerStats();
             Vulkan::WaitDiagnostics::Report();
             // Frame pacing: spread of the guest flip intervals (judder that the mean hides).

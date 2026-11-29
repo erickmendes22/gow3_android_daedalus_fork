@@ -90,38 +90,56 @@ bool Pipeline::TryBindUb2PushTemplate(const DescriptorWrites& writes, const Shad
                                      vk::ShaderStageFlags stage_flags) const {
     if (!ub2_push_template || !scheduler.IsRecordingDeferred() ||
         writes.size() != ub2_template_types.size()) return false;
-    std::array<Ub2DescriptorPayload::Slot, Ub2DescriptorPayload::MaxBindings> packed;
+    static_assert(sizeof(vk::DescriptorBufferInfo) == sizeof(Ub2DescriptorPayload::Slot));
+    static_assert(sizeof(vk::DescriptorImageInfo) == sizeof(Ub2DescriptorPayload::Slot));
+    static const bool direct_payload = [] {
+        const char* opt = std::getenv("GOW3_UB2_DIRECT_PAYLOAD");
+        return !(opt && opt[0] == '0');
+    }();
+    std::array<const void*, Ub2DescriptorPayload::MaxBindings> sources;
     for (u32 i = 0; i < writes.size(); ++i) {
         const auto& w = writes[i];
         if (!Ub2DescriptorPayload::Matches(i, static_cast<u32>(ub2_template_types[i]),
                 w.dstBinding, static_cast<u32>(w.descriptorType), w.descriptorCount,
                 w.dstArrayElement, w.pNext != nullptr)) return false;
-        bool ok;
         switch (w.descriptorType) {
         case vk::DescriptorType::eUniformBuffer:
         case vk::DescriptorType::eStorageBuffer:
-            ok = Ub2DescriptorPayload::Copy(packed[i], w.pBufferInfo);
+            sources[i] = w.pBufferInfo;
             break;
         case vk::DescriptorType::eSampledImage:
         case vk::DescriptorType::eStorageImage:
         case vk::DescriptorType::eSampler:
-            ok = Ub2DescriptorPayload::Copy(packed[i], w.pImageInfo);
+            sources[i] = w.pImageInfo;
             break;
         default:
             return false;
         }
-        if (!ok) return false;
+        if (!sources[i]) return false;
     }
     const auto layout = *pipeline_layout;
     const auto update = *ub2_push_template;
-    scheduler.RecordWithPayload(std::span<const Ub2DescriptorPayload::Slot>{packed.data(), writes.size()},
-        [layout, update, stage_flags, push_data](vk::CommandBuffer cmd,
+    const auto fill = [&](std::span<Ub2DescriptorPayload::Slot> dst) {
+        for (size_t i = 0; i < dst.size(); ++i)
+            std::memcpy(dst[i].data, sources[i], sizeof(Ub2DescriptorPayload::Slot));
+    };
+    const auto record = [layout, update, stage_flags, push_data](vk::CommandBuffer cmd,
                 std::span<const Ub2DescriptorPayload::Slot> data) {
             cmd.pushConstants(layout, stage_flags, 0u, sizeof(push_data), &push_data);
             VULKAN_HPP_DEFAULT_DISPATCHER.vkCmdPushDescriptorSetWithTemplateKHR(
                 static_cast<VkCommandBuffer>(cmd), static_cast<VkDescriptorUpdateTemplate>(update),
                 static_cast<VkPipelineLayout>(layout), 0, data.data());
-        });
+    };
+    if (direct_payload) {
+        scheduler.RecordGeneratedCompactPayload(writes.size(), fill, record);
+        if (Gow3Stats::enabled) Gow3Stats::ub2_direct_payload_bytes.fetch_add(
+            writes.size() * sizeof(Ub2DescriptorPayload::Slot), std::memory_order_relaxed);
+    } else {
+        std::array<Ub2DescriptorPayload::Slot, Ub2DescriptorPayload::MaxBindings> packed;
+        fill(std::span<Ub2DescriptorPayload::Slot>{packed.data(), writes.size()});
+        scheduler.RecordWithPayload(
+            std::span<const Ub2DescriptorPayload::Slot>{packed.data(), writes.size()}, record);
+    }
     if (Gow3Stats::enabled) {
         Gow3Stats::ub2_template_pushes.fetch_add(1, std::memory_order_relaxed);
         Gow3Stats::ub2_template_descriptors.fetch_add(writes.size(), std::memory_order_relaxed);
