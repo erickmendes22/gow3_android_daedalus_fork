@@ -330,11 +330,15 @@
     <string name="home_swap_rb_hint">Use se as cores do jogo estiverem invertidas com seu driver. Vale no próximo início do jogo.</string>
     <string name="gpu_driver_panvk">PanVK 3.2 (Mali; experimental)</string>
     <string name="gpu_driver_adreno_auto">Gen8 V38 Patched (Adreno 8xx) / v27 R2 (Adreno 6xx/7xx)</string>
-    <string name="home_compile_aot">Compilar ARM64 AOT (sem TSO)</string>
-    <string name="home_cpu_aot">ARM64 AOT (sem TSO)</string>
+    <string name="home_compile_aot">Compilar ARM64</string>
+    <string name="home_cpu_aot">ARM64 AOT</string>
     <string name="param_ub2_msaa">MSAA 1x</string>
     <string name="param_desc_ub2_msaa">Patch de cena com uma amostra, localizado no executável instalado. Pode aumentar o serrilhado. Requer reinício.</string>
     <string name="param_ub2_texture_lod">LOD de texturas +0,5</string>
     <string name="param_desc_ub2_texture_lod">Usa mipmaps menos detalhados em texturas de cenário elegíveis. Não altera o LOD geométrico. Requer reinício.</string>
     <string name="patch_effect_note_regional">Os patches opcionais exigem um executável compatível.</string>
+    <string name="aot_progress">Compilando ARM64… %1$d%%</string>
+    <string name="aot_ready">Compilação ARM64 concluída</string>
+    <string name="aot_failed">Falha na compilação ARM64. Exporte os logs para diagnóstico.</string>
+    <string name="aot_unsupported">Este dispositivo não possui uma CPU ARMv8.2 compatível.</string>
 </resources>

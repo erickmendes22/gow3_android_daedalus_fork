@@ -367,11 +367,15 @@
     <string name="home_swap_rb_hint">Use if game colors are reversed with your driver. Takes effect on the next game start.</string>
     <string name="gpu_driver_panvk">PanVK 3.2 (Mali; experimental)</string>
     <string name="gpu_driver_adreno_auto">Gen8 V38 Patched (Adreno 8xx) / v27 R2 (Adreno 6xx/7xx)</string>
-    <string name="home_compile_aot">Compile ARM64 AOT (no TSO)</string>
-    <string name="home_cpu_aot">ARM64 AOT (no TSO)</string>
+    <string name="home_compile_aot">Compile ARM64</string>
+    <string name="home_cpu_aot">ARM64 AOT</string>
     <string name="param_ub2_msaa">MSAA 1x</string>
     <string name="param_desc_ub2_msaa">Single-sample scene patch, discovered on the installed executable. May increase aliasing. Restart required.</string>
     <string name="param_ub2_texture_lod">Texture LOD +0.5</string>
     <string name="param_desc_ub2_texture_lod">Use coarser mipmaps for eligible world textures. Does not change geometry LOD. Restart required.</string>
     <string name="patch_effect_note_regional">Optional patches require a compatible game executable.</string>
+    <string name="aot_progress">Compiling ARM64… %1$d%%</string>
+    <string name="aot_ready">ARM64 compilation complete</string>
+    <string name="aot_failed">ARM64 compilation failed. Export logs for diagnosis.</string>
+    <string name="aot_unsupported">This device does not have a compatible ARMv8.2 CPU.</string>
 </resources>

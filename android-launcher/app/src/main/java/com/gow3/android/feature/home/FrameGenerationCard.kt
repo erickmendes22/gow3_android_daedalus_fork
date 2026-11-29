@@ -32,7 +32,7 @@ import com.gow3.android.ui.components.LauncherColors
 
 /** Upstream zFitness native bloodframe; off by default, no legacy Vulkan LSFG layer. */
 @Composable
-internal fun FrameGenerationCard() {
+internal fun FrameGenerationCard(enabled: Boolean = true) {
     val context = LocalContext.current
     val storage = remember(context) { FrameGenStorage(context) }
     var selected by remember { mutableIntStateOf(storage.enabledMultiplier()) }
@@ -57,7 +57,7 @@ internal fun FrameGenerationCard() {
                 modifier = Modifier.weight(1f), color = LauncherColors.textPrimary, fontSize = 14.sp)
             Switch(checked = selected >= 2, onCheckedChange = {
                 choose(if (it) storage.preferredMultiplier() else 0)
-            }, enabled = dllFound || selected >= 2)
+            }, enabled = enabled && (dllFound || selected >= 2))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (multiplier in 2..4) {
@@ -65,7 +65,7 @@ internal fun FrameGenerationCard() {
                     modifier = Modifier.weight(1f)
                         .background(if (selected == multiplier) LauncherColors.crimson
                                     else LauncherColors.navSurface, RoundedCornerShape(8.dp))
-                        .clickable(enabled = dllFound) { choose(multiplier) }
+                        .clickable(enabled = enabled && dllFound) { choose(multiplier) }
                         .padding(12.dp),
                     color = if (dllFound) LauncherColors.textPrimary else LauncherColors.textMuted,
                     fontWeight = if (selected == multiplier) FontWeight.Bold else FontWeight.Normal)

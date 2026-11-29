@@ -52,6 +52,7 @@ internal fun HomeScreen(
     onInstallBasePkg: () -> Unit,
     onInstallUpdatePkg: () -> Unit,
     pkgInstallBusy: Boolean,
+    aotBusy: Boolean,
     pkgInstallMessage: String?,
     pkgGeneration: Int,
     onChangeLanguage: (String) -> Unit,
@@ -98,16 +99,16 @@ internal fun HomeScreen(
         Text(gameDir ?: stringResource(R.string.game_folder_not_selected),
             color = LauncherColors.textMuted, fontSize = 12.sp, maxLines = 1)
         HomeSection {
-            LaunchButton(onStartGame)
+            LaunchButton(onStartGame, enabled = !aotBusy && !pkgInstallBusy)
             if (supportsAot) {
                 Text(stringResource(R.string.home_cpu_aot), color = LauncherColors.textMuted, fontSize = 12.sp)
-                HomeAction(stringResource(R.string.home_compile_aot), enabled = !pkgInstallBusy,
+                HomeAction(stringResource(R.string.home_compile_aot), enabled = !pkgInstallBusy && !aotBusy,
                     onClick = onCompileAot)
             }
-            HomeAction(stringResource(R.string.home_select_game), onClick = onChooseGameFolder)
-            HomeAction(stringResource(R.string.home_select_update), onClick = onChooseUpdateFolder)
-            HomeAction(stringResource(R.string.home_install_pkg), enabled = !pkgInstallBusy, onClick = onInstallBasePkg)
-            HomeAction(stringResource(R.string.home_install_update_pkg), enabled = !pkgInstallBusy, onClick = onInstallUpdatePkg)
+            HomeAction(stringResource(R.string.home_select_game), enabled = !aotBusy, onClick = onChooseGameFolder)
+            HomeAction(stringResource(R.string.home_select_update), enabled = !aotBusy, onClick = onChooseUpdateFolder)
+            HomeAction(stringResource(R.string.home_install_pkg), enabled = !pkgInstallBusy && !aotBusy, onClick = onInstallBasePkg)
+            HomeAction(stringResource(R.string.home_install_update_pkg), enabled = !pkgInstallBusy && !aotBusy, onClick = onInstallUpdatePkg)
             if (pkgInstallMessage != null)
                 Text(pkgInstallMessage, color = LauncherColors.textMuted, fontSize = 12.sp)
         }
@@ -116,10 +117,10 @@ internal fun HomeScreen(
             val vsync = iniValues["vsync"] != "0"
             HomeAction(stringResource(R.string.home_fps_summary_fmt,
                 if (fps == "0") stringResource(R.string.home_fps_unlimited) else "$fps FPS",
-                stringResource(if (vsync) R.string.home_vsync_on else R.string.home_vsync_off))) {
+                stringResource(if (vsync) R.string.home_vsync_on else R.string.home_vsync_off)), enabled = !aotBusy) {
                 popup = HomePopupKind.FPS
             }
-            HomeAction(stringResource(R.string.home_resolution_summary_fmt, iniValues["render_resolution"] ?: "720p")) {
+            HomeAction(stringResource(R.string.home_resolution_summary_fmt, iniValues["render_resolution"] ?: "720p"), enabled = !aotBusy) {
                 popup = HomePopupKind.VIDEO
             }
         }
@@ -128,21 +129,21 @@ internal fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(stringResource(R.string.home_swap_rb), color = LauncherColors.textPrimary,
                     modifier = Modifier.weight(1f))
-                Switch(checked = iniValues["swap_rb"] == "1",
+                Switch(checked = iniValues["swap_rb"] == "1", enabled = !aotBusy,
                     onCheckedChange = { save("swap_rb", if (it) "1" else "0") })
             }
             Text(stringResource(R.string.home_swap_rb_hint), color = LauncherColors.textMuted, fontSize = 12.sp)
         }
         HomeSection(stringResource(R.string.home_section_mods)) {
-            HomeAction(stringResource(R.string.home_mods_action)) { popup = HomePopupKind.MODS }
-            HomeAction(stringResource(R.string.home_cheats_action)) { popup = HomePopupKind.CHEATS }
+            HomeAction(stringResource(R.string.home_mods_action), enabled = !aotBusy) { popup = HomePopupKind.MODS }
+            HomeAction(stringResource(R.string.home_cheats_action), enabled = !aotBusy) { popup = HomePopupKind.CHEATS }
         }
         if (isBionic) {
-            FrameGenerationCard()
+            FrameGenerationCard(enabled = !aotBusy)
         }
         Spacer(Modifier.height(12.dp))
     }
-    popup?.let { which ->
+    if (!aotBusy) popup?.let { which ->
         HomePopup(which, iniValues, ::applyChanges, close = { popup = null })
     }
 
@@ -204,15 +205,15 @@ private fun currentUpdateDir(context: Context): String? =
     context.getSharedPreferences("gow3", Context.MODE_PRIVATE).getString("update_dir", null)
 
 @Composable
-private fun LaunchButton(onClick: () -> Unit) {
+private fun LaunchButton(onClick: () -> Unit, enabled: Boolean) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .height(84.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(Brush.linearGradient(listOf(Color(0xFFB8172B), Color(0xFF8C0D1A), Color(0xFFB8172B))))
+            .background(Brush.linearGradient(listOf(Color(0xFFB8172B).copy(alpha = if (enabled) 1f else 0.4f), Color(0xFF8C0D1A).copy(alpha = if (enabled) 1f else 0.4f), Color(0xFFB8172B).copy(alpha = if (enabled) 1f else 0.4f))))
             .border(BorderStroke(1.dp, LauncherColors.gold), RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,

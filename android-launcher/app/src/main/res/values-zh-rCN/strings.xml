@@ -168,4 +168,8 @@
     <string name="param_ub2_texture_lod">纹理 LOD +0.5</string>
     <string name="param_desc_ub2_texture_lod">对符合条件的场景纹理使用较低精度的 mipmap。不改变几何 LOD。需要重启。</string>
     <string name="patch_effect_note_regional">可选补丁需要兼容的游戏可执行文件。</string>
+    <string name="aot_progress">正在编译 ARM64… %1$d%%</string>
+    <string name="aot_ready">ARM64 编译完成</string>
+    <string name="aot_failed">ARM64 编译失败。请导出日志。</string>
+    <string name="aot_unsupported">此设备的 CPU 不支持所需的 ARMv8.2。</string>
 </resources>
