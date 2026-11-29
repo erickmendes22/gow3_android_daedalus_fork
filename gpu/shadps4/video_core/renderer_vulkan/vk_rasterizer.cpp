@@ -25,6 +25,7 @@
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_gpu_profiler.h"
+#include "video_core/renderer_vulkan/ub2_vrs_policy.h"
 #include "gow3_threads.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -993,6 +994,8 @@ bool Rasterizer::FilterDrawPasses() const {
 static void Ub2ObserveCostDraw(const GraphicsPipeline* pipeline, bool eligible, bool coarse,
                                bool indexed, bool indirect, bool depth_write, bool stencil,
                                bool predicated, bool square, bool depth_test, bool feedback,
+                               bool gpu_predicate, bool zpass_counting, bool inactive_vrs,
+                               bool predication_enabled,
                                u32 draw_reject, u64 elements, u32 instances, u32 indirect_max) {
     auto* profiler=GpuProfiler::Get();
     if (!profiler || !profiler->Capturing()) return;
@@ -1003,7 +1006,9 @@ static void Ub2ObserveCostDraw(const GraphicsPipeline* pipeline, bool eligible, 
         (unsigned(indirect)<<3) | (unsigned(depth_write)<<4) | (unsigned(stencil)<<5) |
         (unsigned(key.blend_controls[0].enable)<<6) | (unsigned(predicated)<<7) |
         (unsigned(square)<<8) | (unsigned(pipeline->IsUb2DepthOnly())<<9) |
-        (unsigned(depth_test)<<10) | (unsigned(feedback)<<11);
+        (unsigned(depth_test)<<10) | (unsigned(feedback)<<11) |
+        (unsigned(gpu_predicate)<<12) | (unsigned(zpass_counting)<<13) |
+        (unsigned(inactive_vrs)<<14) | (unsigned(predication_enabled)<<15);
     const u64 config=u64(key.num_samples) | (u64(pipeline->Ub2HostSamples())<<8) |
         (u64(key.depth_samples)<<16) | (u64(flags)<<24) |
         (u64(pipeline->Ub2WaveStageMask())<<40) | (u64(key.prim_type)<<48) |
@@ -1311,6 +1316,23 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     const u32 first_instance = instance_offset;
     const bool vrs_supported = instance.IsUb2VrsSupported();
     const bool vrs_eligible = vrs_supported && pipeline->IsUb2VrsShaderSafe();
+    // Four 2010827 captures: 260602 eligible MSAA draws were excluded solely
+    // by the packet predicate bit. Do not bypass a real predicate or query.
+    static const bool inactive_predicate_opt = [] {
+        const char* opt = std::getenv("GOW3_UB2_INACTIVE_PREDICATE_VRS");
+        return !opt || opt[0] != '0';
+    }();
+    const bool zpass_counting = predication.IsZpassCountingActive();
+    const bool gpu_predicate = pred.predicated && predicate_state.gpu_active;
+    const bool inactive_predicate_vrs = vrs_eligible && pred.predicated &&
+        Ub2Vrs::InactivePredicateCoarse(inactive_predicate_opt,
+            scheduler.Ub2BindingMemoEnabled(), true, gpu_predicate,
+            predication.ShouldSkipPredicatedPacket(), zpass_counting, zpass_query.has_value(),
+            !pipeline->IsUb2VrsEffects() && !pipeline->IsUb2VrsExtended() &&
+                !pipeline->GetGraphicsKey().blend_controls[0].enable,
+            bool(regs.depth_control.depth_enable), bool(regs.depth_control.depth_write_enable),
+            bool(regs.depth_control.stencil_enable), pipeline->Ub2HostSamples());
+    const bool predicate_blocks_vrs = pred.predicated && !inactive_predicate_vrs;
     // Rasterization, depth and fixed-function stencil still operate at native
     // coverage. Allow opaque read-only depth and fixed-function stencil, not
     // screen-space quads, shader stencil/depth exports or coverage mutation.
@@ -1319,7 +1341,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         !is_display_draw && db_desc.first && state.depth_stencil_attachment.has_depth &&
         regs.depth_control.depth_enable && !regs.depth_render_control.depth_clear_enable &&
         !regs.depth_render_control.stencil_clear_enable && !attachment_feedback_loop &&
-        !pred.predicated && !square && !FrameCapture::Active() &&
+        !predicate_blocks_vrs && !square && !FrameCapture::Active() &&
         (!pipeline->IsUb2VrsEffects() || (!regs.depth_control.depth_write_enable &&
             !regs.depth_control.stencil_enable && (num_indices>6 || num_instances>1)));
     const vk::Pipeline handle = coarse ? pipeline->Ub2CoarseHandle() : pipeline->Handle();
@@ -1334,7 +1356,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         if (!regs.depth_control.depth_enable) reject|=1u<<6;
         if (regs.depth_render_control.depth_clear_enable || regs.depth_render_control.stencil_clear_enable) reject|=1u<<7;
         if (attachment_feedback_loop) reject|=1u<<8;
-        if (pred.predicated) reject|=1u<<9;
+        if (predicate_blocks_vrs) reject|=1u<<9;
         if (square) reject|=1u<<10;
         if (FrameCapture::Active()) reject|=1u<<11;
         if (pipeline->IsUb2VrsEffects() && (regs.depth_control.depth_write_enable ||
@@ -1342,7 +1364,9 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         Ub2ObserveCostDraw(pipeline,vrs_eligible,coarse,is_indexed,false,
             bool(regs.depth_control.depth_write_enable),bool(regs.depth_control.stencil_enable),
             pred.predicated,bool(square),bool(regs.depth_control.depth_enable),
-            attachment_feedback_loop,reject,u64(num_indices)*num_instances,num_instances,0);
+            attachment_feedback_loop,gpu_predicate,zpass_counting,
+            inactive_predicate_vrs && coarse,predication.Enabled(),reject,
+            u64(num_indices)*num_instances,num_instances,0);
     }
     if (Gow3Stats::enabled) {
         if (pipeline->IsUb2DepthOnly())
@@ -1532,7 +1556,8 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
         Ub2ObserveCostDraw(pipeline,vrs_eligible,false,is_indexed,true,
             bool(regs.depth_control.depth_write_enable),bool(regs.depth_control.stencil_enable),
             pred.predicated,bool(square),bool(regs.depth_control.depth_enable),false,
-            (1u<<13) | (!vrs_eligible ? 1u : 0u),0,0,max_count);
+            pred.predicated && predicate_state.gpu_active,predication.IsZpassCountingActive(),
+            false,predication.Enabled(),(1u<<13) | (!vrs_eligible ? 1u : 0u),0,0,max_count);
     }
     if (Gow3Stats::enabled) {
         if (pipeline->IsUb2DepthOnly())

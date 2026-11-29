@@ -491,7 +491,19 @@ void Scheduler::AllocateWorkerCommandBuffers() {
 }
 
 void Scheduler::SubmitExecution(SubmitInfo& info) {
+    auto* cost = GpuProfiler::Get();
+    const bool trace_submit = cost && cost->Records(this) && cost->Capturing();
+    using Clock = std::chrono::steady_clock;
+    auto phase_begin = trace_submit ? Clock::now() : Clock::time_point{};
+    GpuProfiler::SubmitPhases phase_ns{};
+    const auto phase = [&](size_t i) {
+        if (!trace_submit) return;
+        const auto now = Clock::now();
+        phase_ns[i] = std::chrono::duration_cast<std::chrono::nanoseconds>(now-phase_begin).count();
+        phase_begin = now;
+    };
     std::scoped_lock lk{submit_mutex};
+    phase(0);
     const u64 signal_value = work_semaphore.NextTick();
 
     // BACHATA ARM64's bounded timeline policy: do not issue
@@ -511,6 +523,7 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
     if (bounded_submit && signal_value > MaxAndroidInFlightSubmissions) {
         work_semaphore.Wait(signal_value - MaxAndroidInFlightSubmissions);
     }
+    phase(1);
 
 #if TRACY_GPU_ENABLED
     auto* profiler_ctx = instance.GetProfilerContext();
@@ -526,12 +539,16 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
 
     EndRendering();
     if (auto* profiler = GpuProfiler::Get(); profiler && profiler->Records(this)) {
-        // Until the next submission's first timestamp: mostly the GPU waiting for it.
-        profiler->Mark(0x5B317ull, [] { return std::string{"(between submissions: GPU idle)"}; });
+        // Close the previous submission. A separate marker at the next
+        // command buffer start separates this interval from prefix work.
+        profiler->Mark(0x5B317ull, [] { return std::string{"(between submissions: queue gap)"}; });
     }
+    phase(2);
     SyncRecording();
+    phase(3);
     // Guest memory copies into staging read by this submission (copy threads).
     WaitHostCopies();
+    phase(4);
     Check(current_cmdbuf.end());
 
     const vk::Semaphore timeline = work_semaphore.Handle();
@@ -561,7 +578,9 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
     };
 
     ImGui::Core::TextureManager::Submit();
+    phase(5);
     auto submit_result = instance.GetGraphicsQueue().submit(submit_info, info.fence);
+    phase(6);
     ASSERT_MSG(submit_result != vk::Result::eErrorDeviceLost, "Device lost during submit");
 
     // On Android, completion is cached and advanced by the bounded wait
@@ -572,8 +591,18 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
     }
     AllocateWorkerCommandBuffers();
 
+    // Start-of-command-buffer timestamp: do not include unlabelled work
+    // before the next render pass in the previous queue-gap label.
+    if (trace_submit && cost->Capturing()) {
+        cost->Mark(0x5542325052454649ull, [] {
+            return std::string{"submission prefix / unclassified GPU work"};
+        });
+    }
+
     // Apply pending operations
     PopPendingOperations();
+    phase(7);
+    if (trace_submit) cost->ObserveSubmission(phase_ns);
 }
 
 void Scheduler::PriorityPendingOpsThread(std::stop_token stoken) {

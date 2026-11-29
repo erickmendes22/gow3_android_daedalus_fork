@@ -64,6 +64,12 @@ void GpuProfiler::ObserveDraw(u64 vs, u64 ps, u64 config, u32 pipeline_reject,
     work.indirect_max += indirect_max;
 }
 
+void GpuProfiler::ObserveSubmission(const SubmitPhases& ns) {
+    if (!Capturing() || paused) return;
+    for (size_t i=0;i<ns.size();++i) submit_ns[slice][i]+=ns[i];
+    ++submit_count[slice];
+}
+
 void GpuProfiler::WriteTimestamp(u64 key) {
     if (!Capturing() || paused) return;
     if (used[slice] + 1 >= SliceQueries) {
@@ -111,6 +117,8 @@ void GpuProfiler::BeginFrame() {
         used[slice] = 0;
         keys[slice].clear();
         census[slice].clear();
+        submit_ns[slice] = {};
+        submit_count[slice] = 0;
         pending[slice] = false;
         pass_key = 0;
         sample_active = true;
@@ -149,6 +157,8 @@ void GpuProfiler::BeginFrame() {
     used[slice] = 0;
     keys[slice].clear();
     census[slice].clear();
+    submit_ns[slice] = {};
+    submit_count[slice] = 0;
     pass_key = 0;
     pending[slice] = false;
     Print();
@@ -166,6 +176,8 @@ void GpuProfiler::Collect(u32 which) {
         return;
     }
     for (const auto& [key, work] : census[which]) draw_totals[key].Add(work);
+    for (size_t i=0;i<submit_total_ns.size();++i) submit_total_ns[i]+=submit_ns[which][i];
+    submit_total_count+=submit_count[which];
     for (u32 i = 0; i + 1 < count; ++i) {
         const double ms = double((stamps[i + 1] - stamps[i]) & timestamp_mask) * period_ns / 1e6;
         auto& total = totals[keys[which][i]];
@@ -195,6 +207,10 @@ void GpuProfiler::Print() {
                     total.ms / frames, double(total.segments) / frames,
                     described[key].c_str(), static_cast<unsigned long long>(key));
     }
+    const auto per_frame = [&](size_t i) { return double(submit_total_ns[i]) / (1e6 * frames); };
+    std::printf("UB2_COST_SUBMIT frames=%llu calls=%llu mutex_ms=%.4f throttle_ms=%.4f prepare_ms=%.4f recorder_ms=%.4f host_copy_ms=%.4f cmd_setup_ms=%.4f queue_submit_ms=%.4f recycle_ms=%.4f\n",
+        static_cast<unsigned long long>(frames), static_cast<unsigned long long>(submit_total_count),
+        per_frame(0),per_frame(1),per_frame(2),per_frame(3),per_frame(4),per_frame(5),per_frame(6),per_frame(7));
     if (sampled) {
         std::vector<std::pair<DrawKey, DrawWork>> groups(draw_totals.begin(), draw_totals.end());
         const auto duration = [&](u64 pass) {
@@ -240,6 +256,8 @@ void GpuProfiler::Print() {
     }
     totals.clear();
     draw_totals.clear();
+    submit_total_ns = {};
+    submit_total_count = 0;
     skipped_samples = failed_samples = saturated_marks = 0;
     frames = 0;
 }

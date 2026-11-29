@@ -13,6 +13,20 @@ static FragmentClass With(std::initializer_list<std::uint32_t> instruction) {
     return Classify(s);
 }
 int main() {
+    static_assert(InactivePredicateCoarse(true,true,true,false,false,false,false,true,true,false,false,2));
+    static_assert(!InactivePredicateCoarse(false,true,true,false,false,false,false,true,true,false,false,2));
+    static_assert(!InactivePredicateCoarse(true,false,true,false,false,false,false,true,true,false,false,2));
+    static_assert(!InactivePredicateCoarse(true,true,false,false,false,false,false,true,true,false,false,2));
+    static_assert(!InactivePredicateCoarse(true,true,true,true,false,false,false,true,true,false,false,2));
+    static_assert(!InactivePredicateCoarse(true,true,true,false,true,false,false,true,true,false,false,2));
+    static_assert(!InactivePredicateCoarse(true,true,true,false,false,true,false,true,true,false,false,2));
+    static_assert(!InactivePredicateCoarse(true,true,true,false,false,false,true,true,true,false,false,2));
+    static_assert(!InactivePredicateCoarse(true,true,true,false,false,false,false,false,true,false,false,2));
+    static_assert(!InactivePredicateCoarse(true,true,true,false,false,false,false,true,false,false,false,2));
+    static_assert(!InactivePredicateCoarse(true,true,true,false,false,false,false,true,true,true,false,2));
+    static_assert(!InactivePredicateCoarse(true,true,true,false,false,false,false,true,true,false,true,2));
+    static_assert(!InactivePredicateCoarse(true,true,true,false,false,false,false,true,true,false,false,1));
+    static_assert(!InactivePredicateCoarse(true,true,true,false,false,false,false,true,true,false,false,4));
     static_assert(RateCompatible(1,1,1,true,false,false,false,false));
     static_assert(RateCompatible(7,2,2,true,true,false,false,false));
     static_assert(RateCompatible(7,4,4,true,true,false,false,false));

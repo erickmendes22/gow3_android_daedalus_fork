@@ -46,6 +46,11 @@ public:
     void ObserveDraw(u64 vs, u64 ps, u64 config, u32 pipeline_reject, u32 draw_reject,
                      u32 wave_reject, u64 resources, u64 input_elements, u32 instances,
                      u32 indirect_max);
+    // CPU durations are sampled on the same producer/slice as GPU timestamps.
+    // Phases: mutex, bounded wait, render preparation, recorder, copies,
+    // command end/setup, queue submit, command allocation/deferred operations.
+    using SubmitPhases = std::array<u64, 8>;
+    void ObserveSubmission(const SubmitPhases& ns);
     /// The label of the open segment, for Resume after a nested segment (transfers).
     [[nodiscard]] u64 Current() const noexcept {
         return current;
@@ -102,6 +107,10 @@ private:
     };
     std::array<std::map<DrawKey, DrawWork>, NumSlices> census;
     std::map<DrawKey, DrawWork> draw_totals;
+    std::array<SubmitPhases, NumSlices> submit_ns{};
+    std::array<u64, NumSlices> submit_count{};
+    SubmitPhases submit_total_ns{};
+    u64 submit_total_count = 0;
     u64 frames = 0;
     u64 current = 0, pass_key = 0;
     u64 skipped_samples = 0, failed_samples = 0, saturated_marks = 0;

@@ -66,6 +66,18 @@ constexpr bool RateCompatible(std::uint32_t mask, std::uint32_t guest, std::uint
     return host == 1 || (allow_msaa && (host == 2 || host == 4));
 }
 
+// The PM4 predicate bit alone does not mean that a Vulkan conditional
+// rendering region or an occlusion query is active. Keep real visibility
+// operations and depth/stencil writers on the previous path.
+constexpr bool InactivePredicateCoarse(bool enabled, bool qualified, bool flagged,
+                                      bool gpu_predicate, bool static_skip, bool zpass_counting,
+                                      bool query, bool opaque, bool depth_test,
+                                      bool depth_write, bool stencil, std::uint32_t host_samples) {
+    return enabled && qualified && flagged && !gpu_predicate && !static_skip &&
+        !zpass_counting && !query && opaque && depth_test && !depth_write && !stencil &&
+        host_samples == 2;
+}
+
 constexpr bool AllowsCoarse(FragmentClass type, bool allow_position) {
     return type == FragmentClass::Color || (allow_position && type == FragmentClass::Position);
 }

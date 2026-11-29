@@ -97,6 +97,9 @@ public:
         return {.gpu_active = mode == Mode::Gpu, .slot = gpu_slot, .inverted = gpu_inverted};
     }
 
+    // Protect visibility counting even when PrepareDrawQuery cannot acquire a slot.
+    bool IsZpassCountingActive() const noexcept { return enabled && counting_enabled; }
+
     /// Acquires and resets an occlusion query slot for the next draw when counting is active.
     std::optional<u32> PrepareDrawQuery();
 
