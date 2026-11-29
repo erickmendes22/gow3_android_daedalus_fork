@@ -284,9 +284,6 @@ public final class GameActivity extends Activity {
 
         section("Game");
         resume=menuItem("ic_play","Resume game",null,() -> closeDrawer());
-        if ("com.gow3.android.bionic.ub2".equals(getPackageName())) {
-            menuItem("ic_settings","CPU mode",null,this::showCpuMode);
-        }
         /* Game settings 与 Cheats 两个入口已隐藏（对应 SettingsDialog.showGame()/showCheats() 也已
          * 注释掉）：它们写的 ini 键在本仓库的启动链路里没有消费方，作弊更是根本没装 hook——Android
          * 走 FEXCore JIT，probe.c 的 install_cheats() 被 `#if defined(GUEST_CPU_NATIVE)` 编译掉了。
@@ -429,27 +426,6 @@ public final class GameActivity extends Activity {
                 error(ex.toString());
             }
         });
-    }
-
-    private void showCpuMode() {
-        closeDrawer();
-        boolean active=getSharedPreferences("gow3",MODE_PRIVATE).getBoolean("cpu_aot",false);
-        new AlertDialog.Builder(this)
-            .setTitle(UiText.get(this,"CPU mode"))
-            .setSingleChoiceItems(new String[]{
-                "FEX", UiText.get(this,"ARM64 AOT (no TSO, experimental)")
-            },active ? 1 : 0,(dialog,index) -> {
-                dialog.dismiss();
-                new AlertDialog.Builder(this)
-                    .setMessage(UiText.get(this,index==1
-                        ? "The game restarts and compiles locally. This may take several minutes."
-                        : "Restarting the game loses unsaved progress."))
-                    .setNegativeButton(UiText.get(this,"Cancel"),null)
-                    .setPositiveButton(UiText.get(this,"Restart"),(confirm,which) -> {
-                        getSharedPreferences("gow3",MODE_PRIVATE).edit().putBoolean("cpu_aot",index==1).apply();
-                        restartGame();
-                    }).show();
-            }).setNegativeButton(UiText.get(this,"Cancel"),null).show();
     }
 
     /** A small gold heading above a group of menu rows. */
@@ -695,7 +671,7 @@ public final class GameActivity extends Activity {
         if (updateDir!=null) env.put("GOW3_PATCH_DIR",updateDir);
         if (bionicRuntime()) {
             if (!compileOnly) GpuDriverManager.configureEnvironment(this,env);
-            if (getSharedPreferences("gow3",MODE_PRIVATE).getBoolean("cpu_aot",false)) {
+            if ("com.gow3.android.bionic.ub2".equals(getPackageName())) {
                 env.put("GOW3_CPU_AOT","1");
             }
             env.put("GOW3_SCREEN_W","1280"); env.put("GOW3_SCREEN_H","720");
@@ -1144,9 +1120,9 @@ public final class GameActivity extends Activity {
                         if (code==4) error("Graphics initialization failed (Vulkan/Turnip). See logs/android-game.log.");
                         else if (compileOnly && code==0) main.post(() -> {
                             if (destroyed) return;
-                            status.setText(UiText.get(this,"Local ARM64 compilation complete. Choose AOT in CPU mode to play."));
+                            status.setText(UiText.get(this,"Local ARM64 compilation complete. Return and start the game."));
                         });
-                        else if (code==6) error("ARM64 AOT is not supported on this CPU. Choose FEX in CPU mode.");
+                        else if (code==6) error("ARM64 AOT requires a compatible ARMv8.2 CPU.");
                         else if (compileOnly || code==5) error("Local ARM64 compilation failed. See logs/android-game.log.");
                         else error("Game stopped ("+code+"). Open the menu to restart.");
                     }

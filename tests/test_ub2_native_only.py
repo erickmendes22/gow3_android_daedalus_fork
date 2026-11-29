@@ -1,0 +1,32 @@
+"""Native-only UB2 launch and packaging contracts."""
+import pathlib
+import unittest
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+class NativeOnly(unittest.TestCase):
+    def test_runner(self):
+        s=(ROOT/'tools/android/bionic/run-bionic.sh').read_text()
+        self.assertNotIn('GOW3_CPU_AOT:-0',s)
+        self.assertNotIn('FEX_APP_',s)
+        self.assertNotIn('aot/backend',s)
+        self.assertIn('--aot-host-check',s)
+        self.assertIn('set -- "$aot/boot-native.bin"',s)
+        self.assertIn('BB_AOT="$aot/libgow3aot.so"',s)
+        self.assertLess(s.index('--aot-host-check'),s.index('--android --game'))
+    def test_native_package(self):
+        w=(ROOT/'.github/workflows/gow3-ub2-aot-launcher-fix.yml').read_text()
+        self.assertNotIn('bash tools/android/bionic/build_cpu.sh',w)
+        self.assertIn('--stage-cpu-only out/baseline/tlou.apk',w)
+        self.assertIn('GOW3_UB2_NATIVE_ONLY=1',w)
+        stage=(ROOT/'tools/android/bionic/stage_ub2_aot.py').read_text()
+        self.assertNotIn("'cpu-fex'",stage)
+        self.assertIn("manifest['cpu_backend'] = 'arm64-aot-only'",stage)
+        self.assertIn("items['cpu-aot'] == native_cpu",stage)
+    def test_no_cpu_toggle(self):
+        root=ROOT/'android-launcher/app/src/main/java'
+        home=(root/'com/gow3/android/feature/home/HomeScreen.kt').read_text()
+        game=(root/'ro/cobrabm/fexdroid/GameActivity.java').read_text()
+        self.assertNotIn('chooseCpu',home)
+        self.assertNotIn('cpu_aot',home)
+        self.assertNotIn('showCpuMode',game)
+        self.assertNotIn('Choose FEX',game)
+        self.assertIn('GOW3_UB2_NATIVE_ONLY', (ROOT/'src/probe.c').read_text())

@@ -10,7 +10,7 @@ import tarfile
 import zipfile
 
 
-def validate_payload(payload, expected_hash):
+def validate_payload(payload, expected_hash, native_only=False):
     if hashlib.sha256(payload).hexdigest() != expected_hash.strip():
         raise ValueError('Runtime payload hash mismatch')
     with tarfile.open(fileobj=io.BytesIO(payload), mode='r:gz') as archive:
@@ -68,6 +68,21 @@ def validate_payload(payload, expected_hash):
         if (identity.get('schema'),identity.get('runtime_backend'),identity.get('application_id')) != (
                 1,'bionic','com.gow3.android.bionic'):
             raise ValueError('Wrong Bionic runtime identity')
+        if native_only:
+            if identity.get('cpu_backend') != 'arm64-aot-only':
+                raise ValueError('UB2 native CPU identity missing')
+            cpu = archive.extractfile('gow3port/arm64/lib/libgow3cpu.so').read()
+            if hashlib.sha256(cpu).hexdigest() != identity.get('cpu_sha256') or b'Guest CPU: ahead-of-time units only' not in cpu:
+                raise ValueError('UB2 native CPU mismatch')
+            for name in ('gow3port/arm64/lib/libbbcpu.so', 'gow3port/arm64/aot/bin/libbbrecomp.so',
+                         'gow3port/scripts/aot_local.py'):
+                if name not in members or not members[name].isfile():
+                    raise ValueError('UB2 native runtime missing: '+name)
+            if not members['gow3port/arm64/aot/bin/libbbrecomp.so'].mode & 0o111:
+                raise ValueError('UB2 local compiler is not executable')
+            if any('/.fex-emu' in n or '/aot/backend/' in n or
+                   ('/arm64/' in n and 'fex' in Path(n).name.lower()) for n in members):
+                raise ValueError('UB2 contains a secondary or FEX backend')
         for key, directory in [('driver', 'gen8'), ('adreno7xx_driver', 'adreno7xx')]:
             spec = identity[key]
             driver = archive.extractfile('gow3port/arm64/drivers/'+directory+'/'+spec['library']).read()
@@ -89,7 +104,7 @@ def main():
         if expected not in badging:raise ValueError('APK identity mismatch: '+expected)
     with zipfile.ZipFile(a.apk) as apk:
         apk.getinfo('lib/arm64-v8a/libgow3present.so')
-        validate_payload(apk.read('assets/runtime.payload'),apk.read('assets/runtime.sha256').decode())
+        validate_payload(apk.read('assets/runtime.payload'),apk.read('assets/runtime.sha256').decode(),native_only=a.ubo_test)
     print('Validated separate ARM64 Bionic APK: identity, payload hash, driver pin and game-free contents')
 
 if __name__=='__main__':main()

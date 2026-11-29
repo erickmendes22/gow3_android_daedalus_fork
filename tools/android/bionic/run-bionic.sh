@@ -10,7 +10,6 @@ export HOME="$files/home/gow3port" TMPDIR="$base/tmp" XDG_RUNTIME_DIR="$base/tmp
 export PATH=/system/bin
 export LD_LIBRARY_PATH="$runtime/lib:$runtime/python/lib"
 export PYTHONHOME="$runtime/python" PYTHONPATH="$base/scripts" PYTHONUTF8=1
-export FEX_APP_CONFIG_LOCATION="$HOME/.fex-emu/" FEX_APP_DATA_LOCATION="$HOME/.fex-emu/" FEX_APP_CACHE_LOCATION="$HOME/.cache/fex-emu/"
 export GOW3_BIONIC_RUNNER="$base/run-bionic.sh"
 export GOW3_CONFIG="$base/gow3.ini"
 unset BB_AOT BB_AOT_MISS_LOG
@@ -18,7 +17,7 @@ mode=${1:-game}
 if [ "$mode" = aot-compile ]; then
     export GOW3_AOT_COMPILE_ONLY=1 GOW3_BIONIC_DRIVER=system
 fi
-mkdir -p "$TMPDIR" "$HOME/.fex-emu" "$HOME/.cache/fex-emu" "$base/user" "$base/logs"
+mkdir -p "$TMPDIR" "$HOME" "$base/user" "$base/logs"
 # The in-game capture menu writes this trigger. The renderer dumps 6 actual
 # consecutive GSR2 VideoOut dispatches (raw scene/depth/motion/output) here.
 export GOW3_DUMP_DIR="$base/out/gsr2-capture"
@@ -126,18 +125,13 @@ vulkan_status=ok
 if [ "$mode" != aot-compile ]; then
     "$probe" --vulkan-only || { echo 'Bionic Vulkan driver initialization failed' >&2; exit 4; }
 fi
-# AOT preparation follows executable/module content, not the region's patch profile
-# or only the source timestamps. FEX keeps the existing preparation path.
-if [ "$mode" = aot-compile ] || [ "${GOW3_CPU_AOT:-0}" = 1 ]; then
-    "$probe" --aot-host-check || {
-        echo 'AOT: CPU does not meet the ARMv8.2 profile. Choose FEX in CPU mode.' >&2
-        exit 6
-    }
-    "$python" "$base/scripts/aot_local.py" --prepare "$runtime/bin/gow3-prepare" \
-        --game "$game" --out "$out"
-else
-    "$runtime/bin/gow3-prepare" "$game" "$out"
-fi
+# Native-only: validate host ISA and the selected executable/modules on every start.
+"$probe" --aot-host-check || {
+    echo 'AOT: CPU does not meet the ARMv8.2 profile.' >&2
+    exit 6
+}
+"$python" "$base/scripts/aot_local.py" --prepare "$runtime/bin/gow3-prepare" \
+    --game "$game" --out "$out"
 # Graphics options, patch selection and the direct memory (DMEM)/VBlank the selected patches need.
 # GOW3_DEVICE_MEM_MB lets launch_env.py gate the patches by the device's RAM (insufficient-memory-budget).
 mem_kb=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || true)
@@ -248,24 +242,20 @@ case "$present_size" in
 esac
 
 cd "$base"
-set -- "$out/boot-linked.bin" --patches "$out/patches.bin"
-if [ "$mode" = aot-compile ] || [ "${GOW3_CPU_AOT:-0}" = 1 ]; then
-    compiler="$runtime/aot/bin/libbbrecomp.so"
-    [ -x "$compiler" ] || { echo 'AOT: Android compiler unavailable' >&2; exit 5; }
-    aot=$(exec "$python" "$base/scripts/aot_local.py" --android --game "$game" \
-        --boot "$out/boot-linked.bin" --patches "$out/patches.bin" \
-        --out "$files/gow3-aot" --compiler "$compiler" --bundle "$runtime/aot/bundle") || exit 5
-    echo 'AOT: local ARM64 code ready (TSO off)'
-    if [ "$mode" = aot-compile ]; then exit 0; fi
-    export LD_LIBRARY_PATH="$runtime/aot/backend:$LD_LIBRARY_PATH"
-    export BB_AOT="$aot/libgow3aot.so" BB_AOT_MISS_LOG="$base/logs/aot-misses.log"
-    # Only remove stale shader diagnostic dumps, never shader caches or saves.
-    rm -rf "$base/logs/ub2-shaders"
-    export GOW3_UB2_SHADER_EXACT="${GOW3_UB2_SHADER_EXACT:-1}"
-    export GOW3_UB2_SHADER_REFINED="${GOW3_UB2_SHADER_REFINED:-1}"
-    export GOW3_UB2_MATRIX="${GOW3_UB2_MATRIX:-1}"
-    set -- "$aot/boot-native.bin"
-fi
+compiler="$runtime/aot/bin/libbbrecomp.so"
+[ -x "$compiler" ] || { echo 'AOT: Android compiler unavailable' >&2; exit 5; }
+aot=$(exec "$python" "$base/scripts/aot_local.py" --android --game "$game" \
+    --boot "$out/boot-linked.bin" --patches "$out/patches.bin" \
+    --out "$files/gow3-aot" --compiler "$compiler" --bundle "$runtime/aot/bundle") || exit 5
+echo 'AOT: local ARM64 code ready (TSO off)'
+if [ "$mode" = aot-compile ]; then exit 0; fi
+export BB_AOT="$aot/libgow3aot.so" BB_AOT_MISS_LOG="$base/logs/aot-misses.log"
+# Only remove stale shader diagnostic dumps, never shader caches or saves.
+rm -rf "$base/logs/ub2-shaders"
+export GOW3_UB2_SHADER_EXACT="${GOW3_UB2_SHADER_EXACT:-1}"
+export GOW3_UB2_SHADER_REFINED="${GOW3_UB2_SHADER_REFINED:-1}"
+export GOW3_UB2_MATRIX="${GOW3_UB2_MATRIX:-1}"
+set -- "$aot/boot-native.bin"
 echo "Bionic: driver=$turnip chip=$chip; starting God of War III"
 "$probe" "$@" --content-profile "$out/content.bin" \
     --app0 "$game" --user "$base/user" --timeout "${GOW3_TIMEOUT:-0}"

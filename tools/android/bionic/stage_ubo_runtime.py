@@ -77,6 +77,7 @@ def main():
                 GPU: new_gpu.read_bytes(),
                 'gow3port/arm64/lib/libgow3cpu.so': (root / 'out/bionic/lib/libgow3cpu.so').read_bytes(),
                 'gow3port/run-bionic.sh': (root / 'tools/android/bionic/run-bionic.sh').read_bytes(),
+                'gow3port/gow3.default.ini': (root / 'tools/android/config/gow3-default.ini').read_bytes(),
                 'gow3port/scripts/launch_env.py': (root / 'scripts/launch_env.py').read_bytes(),
                 'gow3port/scripts/patches.py': (root / 'scripts/patches.py').read_bytes(),
                 'gow3port/patches/God_of_War_III_Remastered.xml': (

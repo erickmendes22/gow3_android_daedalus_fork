@@ -78,6 +78,12 @@ public final class RuntimeInstaller {
                     !identity.contains("\"application_id\": \"com.gow3.android.bionic\"") ||
                     !identity.contains("\"java_package\": \"ro.cobrabm.fexdroid\""))
                 throw new IllegalStateException("Incompatible Bionic runtime identity");
+            if (identity.contains("\"cpu_backend\": \"arm64-aot-only\"")) {
+                requireExecutable(root,"gow3port/arm64/aot/bin/libbbrecomp.so");
+                if (!path(root,"gow3port/arm64/lib/libbbcpu.so").isFile() ||
+                    !path(root,"gow3port/scripts/aot_local.py").isFile())
+                    throw new IllegalStateException("Incomplete ARM64 AOT runtime");
+            }
             requireDirectory(root,"home/gow3port"); return;
         }
         requireExecutable(root, "rootfs/bin/sh");

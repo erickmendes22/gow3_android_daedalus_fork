@@ -1,4 +1,4 @@
-name: GoW III UB2 complete guarded shader optimization and CPU recovery APK
+name: GoW III UB2 2010836 native-only ARM64, A6xx and Turnip APK
 
 on:
   push:
@@ -24,17 +24,9 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 3
-      - name: Select exact UI-only runtime reuse
+      - name: Require native-only rebuild
         id: ui_only
-        shell: bash
-        run: |
-          base=15b026e8859b2bfb81fabdcb6a08ee16ac5ac468
-          if git merge-base --is-ancestor "$base" HEAD; then
-            mapfile -t changed < <(git diff --name-only "$base" HEAD)
-            echo "reuse=$(python3 tools/android/bionic/reuse_ub2_ui_runtime.py eligible "$base" "${changed[@]}")" >> "$GITHUB_OUTPUT"
-          else
-            echo "reuse=false" >> "$GITHUB_OUTPUT"
-          fi
+        run: echo "reuse=false" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -75,8 +67,8 @@ jobs:
           python3 -m unittest discover -s tests -p test_ub2_optional_msaa.py
           python3 -m unittest discover -s tests -p test_ub2_aot_local.py
           python3 -m unittest discover -s tests -p test_ub2_regional_patches.py
-          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I cpu tests/test_fex_android_va_probe.cpp -o /tmp/ub2-fex-va-test
-          /tmp/ub2-fex-va-test
+          python3 -m unittest discover -s tests -p test_ub2_native_only.py
+          bash -n tools/android/bionic/run-bionic.sh tools/android/bionic/build_runtime.sh
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_dense_arena_policy.cpp -o /tmp/ub2-dense-test
           /tmp/ub2-dense-test
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -I gpu/shim -I gpu/shadps4 tests/test_ub2_copy_pool.cpp gpu/shim/gow3_copy.cpp -o /tmp/ub2-copy-pool-test
@@ -132,10 +124,10 @@ jobs:
           bash ci/setup-deps.sh "$CONDA_PREFIX"
           bash tools/android/bionic/build_deps.sh
           bash tools/android/bionic/build_gpu.sh
-          bash tools/android/bionic/build_cpu.sh
-          bash tools/android/bionic/build_runtime.sh --probe-only
+          python3 tools/android/bionic/stage_ub2_aot.py --stage-cpu-only out/baseline/tlou.apk
+          GOW3_UB2_NATIVE_ONLY=1 bash tools/android/bionic/build_runtime.sh --probe-only
           llvm="$GOW3_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          "$llvm/llvm-strip" --strip-unneeded out/bionic/lib/libgow3gpu.so out/bionic/lib/libgow3cpu.so out/bionic/bin/gow3-probe
+          "$llvm/llvm-strip" --strip-unneeded out/bionic/lib/libgow3gpu.so out/bionic/bin/gow3-probe
           bash tools/android/bionic/build_qualcomm.sh
           python3 tools/android/bionic/stage_ubo_runtime.py out/baseline/gow3.apk out/bionic/lib/libgow3gpu.so "$llvm"
           python3 tools/android/bionic/stage_ub2_aot.py out/baseline/tlou.apk out/bionic/bin/gow3-probe out/baseline/gow3.apk
@@ -145,12 +137,12 @@ jobs:
           bash android-launcher/gradlew -p android-launcher :app:assembleRelease -Pgow3Bionic=true -Pgow3BionicUboTest=true --no-daemon --max-workers=2
           mkdir -p out/ub2-delivery
           bt="$ANDROID_HOME/build-tools/36.0.0"
-          apk=out/ub2-delivery/GoW3-UB2-Complete-Optimization-unsigned.apk
+          apk=out/ub2-delivery/GoW3-UB2-Native-Only-2010836-unsigned.apk
           "$bt/zipalign" -P 16 -f 4 android-launcher/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk "$apk"
           "$bt/zipalign" -P 16 -c -v 4 "$apk"
           python3 tools/android/bionic/validate_apk.py "$apk" --aapt "$bt/aapt" --ubo-test
           "$bt/aapt" dump badging "$apk" > out/ub2-delivery/badging.txt
-          grep "name='com.gow3.android.bionic.ub2' versionCode='2010835'" out/ub2-delivery/badging.txt
+          grep "name='com.gow3.android.bionic.ub2' versionCode='2010836'" out/ub2-delivery/badging.txt
           unzip -l "$apk" | grep 'lib/arm64-v8a/libbbrecomp.so'
           if [ '${{ steps.ui_only.outputs.reuse }}' = true ]; then
             python3 tools/android/bionic/reuse_ub2_ui_runtime.py verify out/ub2-ui-base/GoW3-UB2-Combined-unsigned.apk "$apk"
@@ -160,7 +152,7 @@ jobs:
           (cd out/ub2-delivery && sha256sum *.apk apksigner.jar > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: gow3-ub2-complete-optimization-unsigned
+          name: gow3-ub2-native-only-unsigned
           path: out/ub2-delivery/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4

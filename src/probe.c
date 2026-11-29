@@ -855,6 +855,12 @@ int main(int argc, char **argv) {
 #endif
     if (argc == 2 && !strcmp(argv[1], "--vulkan-only")) return vulkan_smoke();
 #if defined(__ANDROID__) && defined(__aarch64__)
+#ifdef GOW3_UB2_NATIVE_ONLY
+    if (!(argc == 2 && !strcmp(argv[1], "--aot-host-check")) && !getenv("BB_AOT")) {
+        fputs("ARM64 AOT library is required; guest execution refused\n", stderr);
+        return 5;
+    }
+#endif
     if ((argc == 2 && !strcmp(argv[1], "--aot-host-check")) || getenv("BB_AOT")) {
         const unsigned long caps = getauxval(AT_HWCAP);
         const unsigned long missing = ub2_aot_missing(caps);

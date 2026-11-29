@@ -23,10 +23,12 @@ for source in third_party/LibAtrac9/C/src/*.c; do
 done
 "$llvm/bin/llvm-ar" rcs "$out/libatrac9.a" "$out"/atrac9/*.o
 objects=()
+probe_flags=()
+if [[ ${GOW3_UB2_NATIVE_ONLY:-0} == 1 ]]; then probe_flags+=(-DGOW3_UB2_NATIVE_ONLY=1); fi
 for source in src/probe.c src/runtime*.c src/vulkan_smoke.c; do
     obj="$out/runtime-objects/$(basename "${source%.c}").o"
     "${cc[@]}" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread -I"$prefix/include" -I. -Isrc \
-        -fPIE -c "$source" -o "$obj"
+        "${probe_flags[@]}" -fPIE -c "$source" -o "$obj"
     objects+=("$obj")
 done
 "${cc[@]}" "${objects[@]}" "$out/libatrac9.a" \
