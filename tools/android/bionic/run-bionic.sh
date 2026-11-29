@@ -126,7 +126,14 @@ vulkan_status=ok
 if [ "$mode" != aot-compile ]; then
     "$probe" --vulkan-only || { echo 'Bionic Vulkan driver initialization failed' >&2; exit 4; }
 fi
-"$runtime/bin/gow3-prepare" "$game" "$out"
+# AOT preparation follows executable/module content, not the region's patch profile
+# or only the source timestamps. FEX keeps the existing preparation path.
+if [ "$mode" = aot-compile ] || [ "${GOW3_CPU_AOT:-0}" = 1 ]; then
+    "$python" "$base/scripts/aot_local.py" --prepare "$runtime/bin/gow3-prepare" \
+        --game "$game" --out "$out"
+else
+    "$runtime/bin/gow3-prepare" "$game" "$out"
+fi
 # Graphics options, patch selection and the direct memory (DMEM)/VBlank the selected patches need.
 # GOW3_DEVICE_MEM_MB lets launch_env.py gate the patches by the device's RAM (insufficient-memory-budget).
 mem_kb=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || true)
