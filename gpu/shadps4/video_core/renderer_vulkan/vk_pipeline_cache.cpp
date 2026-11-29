@@ -895,10 +895,26 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
         }
         return nullptr;
     }
+    const bool memo_graphics = scheduler.Ub2BindingMemoEnabled() &&
+        !EmulatorSettings.IsShaderCollect();
+    if (memo_graphics && last_graphics_pipeline &&
+        last_graphics_key.stage_hashes == sel.graphics_key.stage_hashes &&
+        last_graphics_key == sel.graphics_key) {
+        if (Gow3Stats::enabled)
+            Gow3Stats::ub2_pipeline_lookup_hits.fetch_add(1, std::memory_order_relaxed);
+        return last_graphics_pipeline;
+    }
+    const auto remember_pipeline = [&](const GraphicsPipeline* result) {
+        if (memo_graphics && result) {
+            last_graphics_key = sel.graphics_key;
+            last_graphics_pipeline = result;
+        }
+        return result;
+    };
     if (AsyncCompilation() && !sel.regs->stage_enable.hs_en && !EmulatorSettings.IsShaderCollect()) {
         const auto found = graphics_pipelines.find(sel.graphics_key);
         if (found != graphics_pipelines.end()) {
-            return found->second.get();
+            return remember_pipeline(found->second.get());
         }
         if (!pending_graphics.contains(sel.graphics_key) && compiler->HasCapacity()) {
             PhaseTimer capture{g_gow3_snapshot_ns};
@@ -957,7 +973,7 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
         }
         sel.fetch_shader.reset();
     }
-    return it->second.get();
+    return remember_pipeline(it->second.get());
 }
 
 const ComputePipeline* PipelineCache::GetComputePipeline() {
@@ -1448,6 +1464,32 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
     info.pgm_base = params.Base(); // Needs to be actualized for inline cbuffer address fixup
     info.user_data = params.user_data;
     info.RefreshFlatBuf();
+    // All non-fetch fragment specialization inputs are the refreshed flattened
+    // descriptor table, program base, runtime registers and starting bindings.
+    // Never reuse tessellation, vertex fetch, or worker-dependent inputs.
+    const auto flat = info.FlatUserData();
+    const bool memo_fragment = scheduler.Ub2BindingMemoEnabled() &&
+        hw_stage == HwStage::Fragment && sw_stage == SwStage::Fragment &&
+        !info.has_fetch_shader && !info.Snapshot() && flat.size() <= 512 &&
+        !EmulatorSettings.IsShaderCollect();
+    auto* memo = memo_fragment ? program->fragment_memo.get() : nullptr;
+    if (memo && memo->valid && memo->permutation < program->modules.size() &&
+        memo->pgm_base == info.pgm_base && memo->start == binding &&
+        memo->runtime == runtime_info && memo->flat.size() == flat.size() &&
+        std::equal(memo->flat.begin(), memo->flat.end(), flat.begin())) {
+        const size_t index = memo->permutation;
+        const auto& cached = program->modules[index];
+        if (cached.module && cached.spec.Valid()) {
+            program->last_used = index;
+            info.AddBindings(binding);
+            if (Gow3Stats::enabled)
+                Gow3Stats::ub2_fragment_memo_hits.fetch_add(1, std::memory_order_relaxed);
+            return std::make_tuple(&info, cached.module, cached.spec.fetch_shader_data,
+                                   HashCombine(params.hash, index));
+        }
+    }
+    if (program->fragment_memo) program->fragment_memo->valid = false;
+    const auto original_binding = binding;
     auto spec = Shader::StageSpecialization(info, runtime_info, profile, binding);
 
     size_t perm_idx = program->modules.size();
@@ -1484,6 +1526,17 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
         module = it->module;
         perm_idx = std::distance(program->modules.begin(), it);
         perm_hash = HashCombine(params.hash, perm_idx);
+        if (memo_fragment && module) {
+            if (!program->fragment_memo)
+                program->fragment_memo = std::make_unique<Program::FragmentMemo>();
+            auto& entry = *program->fragment_memo;
+            entry.flat.assign(flat.begin(), flat.end());
+            entry.pgm_base = info.pgm_base;
+            entry.runtime = runtime_info;
+            entry.start = original_binding;
+            entry.permutation = perm_idx;
+            entry.valid = true;
+        }
     }
     return std::make_tuple(&program->info, module,
                            program->modules[perm_idx].spec.fetch_shader_data, perm_hash);
@@ -1491,10 +1544,13 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
 
 std::optional<vk::ShaderModule> PipelineCache::ReplaceShader(vk::ShaderModule module,
                                                              std::span<const u32> spv_code) {
+    last_graphics_pipeline = nullptr;
+    scheduler.InvalidateGraphicsBindings();
     PublishShaders(true);
     PublishGraphics(true);
     std::optional<vk::ShaderModule> new_module{};
     for (const auto& [_, program] : program_cache) {
+        if (program->fragment_memo) program->fragment_memo->valid = false;
         for (auto& m : program->modules) {
             if (m.module == module) {
                 const auto& d = instance.GetDevice();

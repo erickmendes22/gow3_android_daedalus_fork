@@ -445,6 +445,18 @@ private:
     Common::SlotVector<Image> slot_images;
     Common::SlotVector<ImageView> slot_image_views;
     tsl::robin_map<u64, Sampler> samplers;
+    // Cache owned handles and LRU IDs, never pointers into a relocating map.
+    // Protected by samplers_mutex and invalidated before any sampler eviction.
+    struct SamplerMemoEntry {
+        AmdGpu::Sampler sharp{};
+        u64 hash{};
+        u64 tick{};
+        size_t lru_id{};
+        vk::Sampler handle{};
+        u32 lod_bias_bits{};
+        bool depth{};
+    };
+    std::array<SamplerMemoEntry, 64> sampler_memo{};
     std::unordered_set<ImageId> download_images;
     u64 total_used_memory = 0;
     u64 gc_evictions = 0, gc_downloads = 0; ///< gow3: pressure report

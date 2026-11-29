@@ -571,6 +571,27 @@ void VideoOutDriver::Flip(const Request& req) {
                 std::printf("UB2_QCOM_GPU_WORK uniform_draws=%llu fragmentless_depth_draws=%llu\n",
                     static_cast<unsigned long long>(qcom_ubo),
                     static_cast<unsigned long long>(depth_only));
+            const auto bind_hits = Gow3Stats::ub2_pipeline_binds_avoided.exchange(0);
+            const auto vertex_hits = Gow3Stats::ub2_vertex_inputs_avoided.exchange(0);
+            const auto buffer_hits = Gow3Stats::ub2_vertex_buffers_avoided.exchange(0);
+            const auto index_hits = Gow3Stats::ub2_index_binds_avoided.exchange(0);
+            const auto payload_bytes = Gow3Stats::ub2_direct_payload_bytes.exchange(0);
+            const auto fragment_hits = Gow3Stats::ub2_fragment_memo_hits.exchange(0);
+            const auto pipeline_hits = Gow3Stats::ub2_pipeline_lookup_hits.exchange(0);
+            const auto sampler_hits = Gow3Stats::ub2_sampler_memo_hits.exchange(0);
+            const auto wakes_avoided = Gow3Stats::ub2_copy_wakes_avoided.exchange(0);
+            if (bind_hits || vertex_hits || buffer_hits || index_hits || payload_bytes ||
+                fragment_hits || pipeline_hits || sampler_hits || wakes_avoided)
+                std::printf("UB2_CPU_MEMO pipeline_binds=%llu vertex_input=%llu vertex_buffers=%llu index_binds=%llu payload_bytes_saved=%llu fragment_spec_hits=%llu pipeline_lookup_hits=%llu sampler_hits=%llu copy_wakes_avoided=%llu\n",
+                    static_cast<unsigned long long>(bind_hits),
+                    static_cast<unsigned long long>(vertex_hits),
+                    static_cast<unsigned long long>(buffer_hits),
+                    static_cast<unsigned long long>(index_hits),
+                    static_cast<unsigned long long>(payload_bytes),
+                    static_cast<unsigned long long>(fragment_hits),
+                    static_cast<unsigned long long>(pipeline_hits),
+                    static_cast<unsigned long long>(sampler_hits),
+                    static_cast<unsigned long long>(wakes_avoided));
             presenter->GetRasterizer().GetPipelineCache().ReportCompilerStats();
             Vulkan::WaitDiagnostics::Report();
             // Frame pacing: spread of the guest flip intervals (judder that the mean hides).

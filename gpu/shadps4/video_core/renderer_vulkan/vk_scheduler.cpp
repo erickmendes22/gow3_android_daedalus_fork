@@ -24,6 +24,7 @@
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/host_copy_wait.h"
 #include "gow3_threads.h"
+#include "video_core/renderer_vulkan/ub2_qcom_gpu_policy.h"
 
 namespace Vulkan {
 
@@ -31,6 +32,18 @@ std::mutex Scheduler::submit_mutex;
 
 Scheduler::Scheduler(const Instance& instance, bool threaded_recording)
     : instance{instance}, work_semaphore{instance}, command_pool{instance, &work_semaphore} {
+#ifdef __ANDROID__
+    const char* memo = std::getenv("GOW3_UB2_BIND_MEMO");
+    const char* low = std::getenv("GOW3_ANDROID_8GB_MEMORY");
+    const char* pipe = std::getenv("GOW3_DRAW_PIPE");
+    ub2_binding_memo = threaded_recording &&
+        Ub2QcomGpu::Qualified(std::getenv("BB_AOT") != nullptr,
+            instance.GetDriverID() == vk::DriverId::eQualcommProprietary,
+            instance.SupportsSparseBuffers(), low && low[0] == '1',
+            std::getenv("GOW3_ARENA_PAGE_MB") || (pipe && pipe[0] == '1'),
+            instance.GetModelName()) && !(memo && memo[0] == '0');
+    std::printf("UB2_CPU_BIND_MEMO enabled=%d\n", int(ub2_binding_memo));
+#endif
     // gow3: GOW3_VK_RECORD_THREAD=0 records on the calling thread.
     const char* env = std::getenv("GOW3_VK_RECORD_THREAD");
     if (threaded_recording && !(env && env[0] == '0')) {
@@ -115,7 +128,7 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
         return;
     }
     // The attachment infos live on this stack frame: the recorded closure keeps copies.
-    Record([info = rendering_info, color_attachments, depth_attachment,
+    RecordPreservingGraphicsBindings([info = rendering_info, color_attachments, depth_attachment,
             stencil_attachment](vk::CommandBuffer cmdbuf) mutable {
         info.pColorAttachments = color_attachments.data();
         if (info.pDepthAttachment) {
@@ -133,7 +146,7 @@ void Scheduler::EndRendering() {
         return;
     }
     is_rendering = false;
-    Record([](vk::CommandBuffer cmdbuf) { cmdbuf.endRendering(); });
+    RecordPreservingGraphicsBindings([](vk::CommandBuffer cmdbuf) { cmdbuf.endRendering(); });
 }
 
 void Scheduler::TraceDirectRecording(void* caller) {
@@ -191,7 +204,7 @@ void Scheduler::SignalAfterHostCopies(std::function<void()> signal) {
     }
     Gow3Copy::FlushBatch();
     deferred_signals_issued.fetch_add(1, std::memory_order_relaxed);
-    Record([signal = std::move(signal), done = deferred_signals_done](vk::CommandBuffer) mutable {
+    RecordPreservingGraphicsBindings([signal = std::move(signal), done = deferred_signals_done](vk::CommandBuffer) mutable {
         Gow3Copy::AfterCopies([signal = std::move(signal), done = std::move(done)] {
             signal();
             done->fetch_add(1, std::memory_order_release);
@@ -460,6 +473,7 @@ void Scheduler::AllocateWorkerCommandBuffers() {
         .flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit,
     };
 
+    InvalidateGraphicsBindings();
     current_cmdbuf = command_pool.Commit();
     Check(current_cmdbuf.begin(begin_info));
 

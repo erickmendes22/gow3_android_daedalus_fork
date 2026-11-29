@@ -1311,7 +1311,9 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
                 Gow3Stats::ub2_vrs_mrt.fetch_add(1, std::memory_order_relaxed);
         }
     }
-    scheduler.Record([=, this](vk::CommandBuffer cmdbuf) {
+    const bool bind_pipeline = scheduler.ShouldBindGraphicsPipeline(handle);
+    if (square) scheduler.InvalidateGraphicsBindings();
+    scheduler.RecordPreservingGraphicsBindings([=, this](vk::CommandBuffer cmdbuf) {
         const auto draw = [&] {
             if (is_indexed) {
                 cmdbuf.drawIndexed(num_indices, num_instances, 0, s32(first_vertex),
@@ -1320,7 +1322,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
                 cmdbuf.draw(num_indices, num_instances, first_vertex, first_instance);
             }
         };
-        cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, handle);
+        if (bind_pipeline) cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, handle);
         predication.BeginDraw(cmdbuf, zpass_query, pred.predicated, predicate_state);
         draw();
         if (square) [[unlikely]] {
@@ -1478,13 +1480,18 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
         Gow3Stats::ub2_vrs_total.fetch_add(1, std::memory_order_relaxed);
         if (vrs_eligible) Gow3Stats::ub2_vrs_eligible.fetch_add(1, std::memory_order_relaxed);
     }
-    scheduler.Record([=, this](vk::CommandBuffer cmdbuf) {
+    const bool bind_pipeline = scheduler.ShouldBindGraphicsPipeline(handle);
+    if (square) scheduler.InvalidateGraphicsBindings();
+    scheduler.RecordPreservingGraphicsBindings([=, this](vk::CommandBuffer cmdbuf) {
         predication.BeginDraw(cmdbuf, zpass_query, pred.predicated, predicate_state);
+        bool first = true;
         for (const vk::Pipeline bound : {handle, square}) {
             if (!bound) {
                 break;
             }
-            cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, bound);
+            if (!first || bind_pipeline)
+                cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, bound);
+            first = false;
             if (is_indexed) {
                 if (counts) {
                     cmdbuf.drawIndexedIndirectCount(args, args_offset, counts, counts_offset, max_count,
@@ -1928,31 +1935,55 @@ void Rasterizer::EmitVertexBuffers() {
     auto& v = vertex_binds;
     const bool dynamic_input = instance.IsVertexInputDynamicState();
     const u32 num_buffers = v.num_buffers;
-    scheduler.ReserveRecordData(
-        v.bindings.size() * sizeof(v.bindings[0]) + v.attributes.size() * sizeof(v.attributes[0]) +
-        num_buffers * (sizeof(vk::Buffer) + 3 * sizeof(vk::DeviceSize)) + 128);
-    if (dynamic_input) {
-        scheduler.Record([bindings = scheduler.RecordData(std::span<const vk::VertexInputBindingDescription2EXT>{v.bindings.data(), v.bindings.size()}),
+    const bool memo = dynamic_input && scheduler.Ub2BindingMemoEnabled();
+    const auto epoch = scheduler.GraphicsBindingEpoch();
+    const bool input_hit = memo && vertex_input_epoch == epoch &&
+        v.bindings == last_vertex_binds.bindings && v.attributes == last_vertex_binds.attributes;
+    const bool buffers_hit = memo && num_buffers && vertex_buffers_epoch == epoch &&
+        v.host_buffers == last_vertex_binds.host_buffers &&
+        v.host_offsets == last_vertex_binds.host_offsets;
+    if (memo && Gow3Stats::enabled) {
+        if (input_hit) Gow3Stats::ub2_vertex_inputs_avoided.fetch_add(1, std::memory_order_relaxed);
+        if (buffers_hit) Gow3Stats::ub2_vertex_buffers_avoided.fetch_add(1, std::memory_order_relaxed);
+    }
+    const size_t input_bytes = dynamic_input && !input_hit ?
+        v.bindings.size() * sizeof(v.bindings[0]) + v.attributes.size() * sizeof(v.attributes[0]) : 0;
+    const size_t buffer_bytes = !buffers_hit ?
+        num_buffers * (sizeof(vk::Buffer) + 3 * sizeof(vk::DeviceSize)) : 0;
+    if (input_bytes || buffer_bytes || (dynamic_input && !input_hit))
+        scheduler.ReserveRecordData(input_bytes + buffer_bytes + 128);
+    if (dynamic_input && !input_hit) {
+        if (memo) {
+            last_vertex_binds.bindings = v.bindings;
+            last_vertex_binds.attributes = v.attributes;
+            vertex_input_epoch = epoch;
+        }
+        scheduler.RecordPreservingGraphicsBindings([bindings = scheduler.RecordData(std::span<const vk::VertexInputBindingDescription2EXT>{v.bindings.data(), v.bindings.size()}),
                           attributes = scheduler.RecordData(std::span<const vk::VertexInputAttributeDescription2EXT>{
                               v.attributes.data(), v.attributes.size()})](
                              vk::CommandBuffer cmdbuf) {
             cmdbuf.setVertexInputEXT(bindings, attributes);
         });
     }
-    if (num_buffers == 0) {
+    if (num_buffers == 0 || buffers_hit) {
         return;
+    }
+    if (memo) {
+        last_vertex_binds.host_buffers = v.host_buffers;
+        last_vertex_binds.host_offsets = v.host_offsets;
+        vertex_buffers_epoch = epoch;
     }
     const auto buffers = scheduler.RecordData(std::span<const vk::Buffer>{v.host_buffers.data(), num_buffers});
     const auto offsets = scheduler.RecordData(std::span<const vk::DeviceSize>{v.host_offsets.data(), num_buffers});
     if (dynamic_input) {
-        scheduler.Record([num_buffers, buffers, offsets](vk::CommandBuffer cmdbuf) {
+        scheduler.RecordPreservingGraphicsBindings([num_buffers, buffers, offsets](vk::CommandBuffer cmdbuf) {
             cmdbuf.bindVertexBuffers(0, num_buffers, buffers.data(), offsets.data());
         });
         return;
     }
     const auto sizes = scheduler.RecordData(std::span<const vk::DeviceSize>{v.host_sizes.data(), num_buffers});
     const auto strides = scheduler.RecordData(std::span<const vk::DeviceSize>{v.host_strides.data(), num_buffers});
-    scheduler.Record([num_buffers, buffers, offsets, sizes, strides](vk::CommandBuffer cmdbuf) {
+    scheduler.RecordPreservingGraphicsBindings([num_buffers, buffers, offsets, sizes, strides](vk::CommandBuffer cmdbuf) {
         cmdbuf.bindVertexBuffers2(0, num_buffers, buffers.data(), offsets.data(), sizes.data(),
                                   strides.data());
     });
@@ -2097,7 +2128,17 @@ void Rasterizer::BindIndexBuffer(u32 index_offset) {
 }
 
 void Rasterizer::EmitIndexBuffer() {
-    scheduler.Record([handle = index_bind.handle, offset = index_bind.offset,
+    if (scheduler.Ub2BindingMemoEnabled()) {
+        const auto epoch = scheduler.GraphicsBindingEpoch();
+        if (index_buffer_epoch == epoch && index_bind == last_index_bind) {
+            if (Gow3Stats::enabled)
+                Gow3Stats::ub2_index_binds_avoided.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+        index_buffer_epoch = epoch;
+        last_index_bind = index_bind;
+    }
+    scheduler.RecordPreservingGraphicsBindings([handle = index_bind.handle, offset = index_bind.offset,
                       type = index_bind.type](vk::CommandBuffer cmdbuf) {
         cmdbuf.bindIndexBuffer(handle, offset, type);
     });
@@ -2897,9 +2938,11 @@ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedSt
         Gow3Toggle::Disabled(Gow3Toggle::TextureSetMemo) || FrameCapture::Active()) {
         return false;
     }
-    for (const auto& image : stage.images) {
-        if (image.is_written || image.mip_fallback_mode != Shader::MipStorageFallbackMode::None) {
-            return false;
+    // The direct caller has already checked this immutable stage list.
+    if (!direct) {
+        for (const auto& image : stage.images) {
+            if (image.is_written || image.mip_fallback_mode != Shader::MipStorageFallbackMode::None)
+                return false;
         }
     }
     const u64* hashes = direct ? nullptr : prepared->image_hashes;
@@ -2935,6 +2978,9 @@ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedSt
         }
         return false;
     }
+    // Retain all per-image checks, but read these per-stage policies only once.
+    const bool proxies_on = !Gow3Toggle::Disabled(Gow3Toggle::SampleSceneProxies);
+    const bool upscaling = upscaler->Enabled();
     // Every image still has the backing its view belongs to and needs no refresh.
     for (u32 i = 0; i < count; ++i) {
         const auto& entry = set.entries[i];
@@ -2950,7 +2996,6 @@ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedSt
         const auto& image = texture_cache.GetImage(entry.id);
         // Proxy entries need a current proxy; native entries of a proxied image go through
         // BindTextures, which may sample the proxy instead.
-        const bool proxies_on = !Gow3Toggle::Disabled(Gow3Toggle::SampleSceneProxies);
         if (image.backing != entry.backing || image.binding.needs_rebind ||
             image.binding.is_target || image.binding.force_general || !texture_cache.IsUpToDate(entry.id) ||
             (direct && (entry.proxy || image.scene_proxy || image.info.props.is_depth ||
@@ -2959,7 +3004,7 @@ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedSt
                                !scene_targets->ProxyCurrent(image, entry.range.base.level,
                                                             entry.range.extent.levels)
                          : image.scene_proxy && proxies_on) ||
-            (upscaler->Enabled() && upscaler->RedirectsSampled(entry.id))) {
+            (upscaling && upscaler->RedirectsSampled(entry.id))) {
             ++texture_set_why[2];
             ++texture_set_misses;
             if (direct) ++direct_texture_misses;
@@ -3640,7 +3685,7 @@ void Rasterizer::UpdateDynamicState(const GraphicsPipeline* pipeline, const bool
     dynamic_state.CommitWith(instance.IsDepthBoundsSupported(),
                              instance.IsDynamicColorWriteMaskSupported(),
                              instance.IsAttachmentFeedbackLoopLayoutSupported(),
-                             [&](auto&& command) { scheduler.Record(std::move(command)); });
+                             [&](auto&& command) { scheduler.RecordPreservingGraphicsBindings(std::move(command)); });
 }
 
 void Rasterizer::UpdateViewportScissorState() const {

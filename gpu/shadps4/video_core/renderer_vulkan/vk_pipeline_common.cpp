@@ -90,38 +90,56 @@ bool Pipeline::TryBindUb2PushTemplate(const DescriptorWrites& writes, const Shad
                                      vk::ShaderStageFlags stage_flags) const {
     if (!ub2_push_template || !scheduler.IsRecordingDeferred() ||
         writes.size() != ub2_template_types.size()) return false;
-    std::array<Ub2DescriptorPayload::Slot, Ub2DescriptorPayload::MaxBindings> packed;
+    static const bool direct_payload = [] {
+        const char* env = std::getenv("GOW3_UB2_DIRECT_PAYLOAD");
+        return !(env && env[0] == '0');
+    }();
+    static_assert(sizeof(vk::DescriptorImageInfo) == sizeof(Ub2DescriptorPayload::Slot));
+    static_assert(sizeof(vk::DescriptorBufferInfo) == sizeof(Ub2DescriptorPayload::Slot));
+    std::array<const void*, Ub2DescriptorPayload::MaxBindings> sources;
     for (u32 i = 0; i < writes.size(); ++i) {
         const auto& w = writes[i];
         if (!Ub2DescriptorPayload::Matches(i, static_cast<u32>(ub2_template_types[i]),
                 w.dstBinding, static_cast<u32>(w.descriptorType), w.descriptorCount,
                 w.dstArrayElement, w.pNext != nullptr)) return false;
-        bool ok;
+        const void* source = nullptr;
         switch (w.descriptorType) {
         case vk::DescriptorType::eUniformBuffer:
         case vk::DescriptorType::eStorageBuffer:
-            ok = Ub2DescriptorPayload::Copy(packed[i], w.pBufferInfo);
+            source = w.pBufferInfo;
             break;
         case vk::DescriptorType::eSampledImage:
         case vk::DescriptorType::eStorageImage:
         case vk::DescriptorType::eSampler:
-            ok = Ub2DescriptorPayload::Copy(packed[i], w.pImageInfo);
+            source = w.pImageInfo;
             break;
         default:
             return false;
         }
-        if (!ok) return false;
+        if (!source) return false;
+        sources[i] = source;
     }
     const auto layout = *pipeline_layout;
     const auto update = *ub2_push_template;
-    scheduler.RecordWithPayload(std::span<const Ub2DescriptorPayload::Slot>{packed.data(), writes.size()},
-        [layout, update, stage_flags, push_data](vk::CommandBuffer cmd,
+    const auto fill = [&](std::span<Ub2DescriptorPayload::Slot> dst) {
+        for (size_t i = 0; i < dst.size(); ++i)
+            std::memcpy(dst[i].data, sources[i], sizeof(dst[i]));
+    };
+    const auto record = [layout, update, stage_flags, push_data](vk::CommandBuffer cmd,
                 std::span<const Ub2DescriptorPayload::Slot> data) {
             cmd.pushConstants(layout, stage_flags, 0u, sizeof(push_data), &push_data);
             VULKAN_HPP_DEFAULT_DISPATCHER.vkCmdPushDescriptorSetWithTemplateKHR(
                 static_cast<VkCommandBuffer>(cmd), static_cast<VkDescriptorUpdateTemplate>(update),
                 static_cast<VkPipelineLayout>(layout), 0, data.data());
-        });
+        };
+    if (direct_payload && scheduler.Ub2BindingMemoEnabled()) {
+        scheduler.RecordGeneratedCompactPayload(writes.size(), fill, record);
+    } else {
+        std::array<Ub2DescriptorPayload::Slot, Ub2DescriptorPayload::MaxBindings> packed;
+        fill(std::span<Ub2DescriptorPayload::Slot>{packed.data(), writes.size()});
+        scheduler.RecordBindingPayload(
+            std::span<const Ub2DescriptorPayload::Slot>{packed.data(), writes.size()}, record);
+    }
     if (Gow3Stats::enabled) {
         Gow3Stats::ub2_template_pushes.fetch_add(1, std::memory_order_relaxed);
         Gow3Stats::ub2_template_descriptors.fetch_add(writes.size(), std::memory_order_relaxed);
@@ -138,7 +156,7 @@ void Pipeline::BindResources(DescriptorWrites& set_writes,
     const auto stage_flags = IsCompute() ? vk::ShaderStageFlagBits::eCompute : AllGraphicsStageBits;
     const vk::PipelineLayout layout = *pipeline_layout;
     if (TryBindUb2PushTemplate(set_writes, push_data, stage_flags)) return;
-    scheduler.Record([layout, stage_flags, push_data](vk::CommandBuffer cmdbuf) {
+    scheduler.RecordPreservingGraphicsBindings([layout, stage_flags, push_data](vk::CommandBuffer cmdbuf) {
         cmdbuf.pushConstants(layout, stage_flags, 0u, sizeof(push_data), &push_data);
     });
 
@@ -149,7 +167,7 @@ void Pipeline::BindResources(DescriptorWrites& set_writes,
 
     if (uses_push_descriptors) {
         if (!scheduler.IsRecordingDeferred()) {
-            scheduler.Record([&](vk::CommandBuffer cmdbuf) {
+            scheduler.RecordPreservingGraphicsBindings([&](vk::CommandBuffer cmdbuf) {
                 cmdbuf.pushDescriptorSetKHR(bind_point, layout, 0, set_writes);
             });
             return;
@@ -179,7 +197,7 @@ void Pipeline::BindResources(DescriptorWrites& set_writes,
                     scheduler.RecordData(std::span{write.pTexelBufferView, write.descriptorCount}).data();
             }
         }
-        scheduler.Record([bind_point, layout, writes](vk::CommandBuffer cmdbuf) {
+        scheduler.RecordPreservingGraphicsBindings([bind_point, layout, writes](vk::CommandBuffer cmdbuf) {
             cmdbuf.pushDescriptorSetKHR(bind_point, layout, 0, writes);
         });
         return;
@@ -191,7 +209,7 @@ void Pipeline::BindResources(DescriptorWrites& set_writes,
         set_write.dstSet = desc_set;
     }
     instance.GetDevice().updateDescriptorSets(set_writes, {});
-    scheduler.Record([bind_point, layout, desc_set](vk::CommandBuffer cmdbuf) {
+    scheduler.RecordPreservingGraphicsBindings([bind_point, layout, desc_set](vk::CommandBuffer cmdbuf) {
         cmdbuf.bindDescriptorSets(bind_point, layout, 0, desc_set, {});
     });
 }

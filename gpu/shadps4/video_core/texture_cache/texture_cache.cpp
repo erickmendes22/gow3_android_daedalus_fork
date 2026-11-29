@@ -1510,6 +1510,21 @@ vk::Sampler TextureCache::GetSampler(const AmdGpu::Sampler& sampler,
                                  u64(std::bit_cast<u32>(extra_lod_bias)));
 
     std::scoped_lock lock{samplers_mutex};
+    const bool memo_enabled = scheduler.Ub2BindingMemoEnabled();
+    auto& memo = sampler_memo[hash % sampler_memo.size()];
+    const u32 bias_bits = std::bit_cast<u32>(extra_lod_bias);
+    if (memo_enabled && memo.handle && memo.hash == hash &&
+        memo.depth == is_depth && memo.lod_bias_bits == bias_bits &&
+        std::memcmp(&memo.sharp, &sampler, sizeof(sampler)) == 0) {
+        // Touch itself does nothing for a tick that was already recorded.
+        if (memo.tick != gc_tick) {
+            sampler_lru_cache.Touch(memo.lru_id, gc_tick);
+            memo.tick = gc_tick;
+        }
+        if (Gow3Stats::enabled)
+            Gow3Stats::ub2_sampler_memo_hits.fetch_add(1, std::memory_order_relaxed);
+        return memo.handle;
+    }
     const auto [it, new_sampler] = samplers.try_emplace(hash, instance, sampler, border_color_base,
                                                         is_depth, extra_lod_bias);
     if (new_sampler) {
@@ -1517,8 +1532,11 @@ vk::Sampler TextureCache::GetSampler(const AmdGpu::Sampler& sampler,
     } else {
         sampler_lru_cache.Touch(it->second.lru_id, gc_tick);
     }
-
-    return it->second.Handle();
+    const auto handle = it->second.Handle();
+    if (memo_enabled) {
+        memo = {sampler, hash, gc_tick, it->second.lru_id, handle, bias_bits, is_depth};
+    }
+    return handle;
 }
 
 void TextureCache::RegisterImage(ImageId image_id) {
@@ -1845,6 +1863,11 @@ void TextureCache::GarbageCollectSamplers() {
         }
         --num_deletions;
         const size_t lru_id = samplers.at(hash).lru_id;
+        // An evicted handle/LRU ID may be reused immediately.
+        if (scheduler.Ub2BindingMemoEnabled()) {
+            auto& memo = sampler_memo[hash % sampler_memo.size()];
+            if (memo.handle && memo.hash == hash) memo = {};
+        }
         samplers.erase(hash);
         sampler_lru_cache.Free(lru_id);
         return false;

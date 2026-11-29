@@ -474,12 +474,14 @@ private:
         VertexInputs<vk::DeviceSize> host_sizes;
         VertexInputs<vk::DeviceSize> host_strides;
         u32 num_buffers = 0;
-    } vertex_binds;
+    } vertex_binds, last_vertex_binds;
+    u64 vertex_input_epoch{}, vertex_buffers_epoch{}, index_buffer_epoch{};
     struct IndexBind {
         vk::Buffer handle;
         u64 offset;
         vk::IndexType type;
-    } index_bind{};
+        bool operator==(const IndexBind&) const = default;
+    } index_bind{}, last_index_bind{};
     /// The direct draw whose vertex/index buffers BindResources may resolve early.
     struct DrawInputs {
         const GraphicsPipeline* pipeline;

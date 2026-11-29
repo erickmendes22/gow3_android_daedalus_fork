@@ -61,7 +61,7 @@ void GpuProfiler::WriteTimestamp(u64 key) {
     const u32 query = slice * SliceQueries + used[slice]++;
     keys[slice].push_back(key);
     current = key;
-    scheduler.Record([pool = *pool, query](vk::CommandBuffer cmdbuf) {
+    scheduler.RecordPreservingGraphicsBindings([pool = *pool, query](vk::CommandBuffer cmdbuf) {
         cmdbuf.writeTimestamp2(vk::PipelineStageFlagBits2::eAllCommands, pool, query);
     });
 }
@@ -75,7 +75,7 @@ void GpuProfiler::BeginFrame() {
             if (used[slice] > 0 && used[slice] < SliceQueries) {
                 scheduler.EndRendering();
                 const u32 query = slice * SliceQueries + used[slice]++;
-                scheduler.Record([pool = *pool, query](vk::CommandBuffer cmdbuf) {
+                scheduler.RecordPreservingGraphicsBindings([pool = *pool, query](vk::CommandBuffer cmdbuf) {
                     cmdbuf.writeTimestamp2(vk::PipelineStageFlagBits2::eAllCommands, pool, query);
                 });
                 pending[slice] = true;
@@ -103,7 +103,7 @@ void GpuProfiler::BeginFrame() {
     if (!paused && used[slice] > 0 && used[slice] < SliceQueries) {
         scheduler.EndRendering();
         const u32 query = slice * SliceQueries + used[slice]++;
-        scheduler.Record([pool = *pool, query](vk::CommandBuffer cmdbuf) {
+        scheduler.RecordPreservingGraphicsBindings([pool = *pool, query](vk::CommandBuffer cmdbuf) {
             cmdbuf.writeTimestamp2(vk::PipelineStageFlagBits2::eAllCommands, pool, query);
         });
         pending[slice] = true;

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <atomic>
+#include <array>
 #include <chrono>
 #include <cstring>
 #include <condition_variable>
@@ -28,6 +29,7 @@
 #include "video_core/renderer_vulkan/vk_semaphore.h"
 #include "video_core/renderer_vulkan/host_copy_wait.h"
 #include "video_core/renderer_vulkan/ub2_descriptor_payload.h"
+#include "video_core/renderer_vulkan/ub2_cpu_binding_memo.h"
 
 namespace tracy {
 class VkCtxScope;
@@ -738,6 +740,7 @@ public:
             direct_recordings.fetch_add(1, std::memory_order_relaxed);
             TraceDirectRecording(__builtin_return_address(0));
         }
+        InvalidateGraphicsBindings();
         return current_cmdbuf;
     }
 
@@ -746,8 +749,28 @@ public:
 
     /// Records `func(vk::CommandBuffer)` in order with other commands. The closure must own
     /// everything it uses (capture by value): it may run later on the recording thread.
+    // Unknown commands and raw command buffer access invalidate the producer
+    // memo. Only explicitly audited commands may preserve it.
+    [[nodiscard]] bool Ub2BindingMemoEnabled() const noexcept { return ub2_binding_memo; }
+    [[nodiscard]] u64 GraphicsBindingEpoch() const noexcept { return graphics_bindings.Epoch(); }
+    void InvalidateGraphicsBindings() noexcept {
+        if (ub2_binding_memo) graphics_bindings.Invalidate();
+    }
+    [[nodiscard]] bool ShouldBindGraphicsPipeline(vk::Pipeline pipeline) {
+        if (!ub2_binding_memo || graphics_bindings.Change(pipeline)) return true;
+        if (Gow3Stats::enabled)
+            Gow3Stats::ub2_pipeline_binds_avoided.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+
     template <typename Func>
     void Record(Func&& func) {
+        InvalidateGraphicsBindings();
+        RecordPreservingGraphicsBindings(std::forward<Func>(func));
+    }
+
+    template <typename Func>
+    void RecordPreservingGraphicsBindings(Func&& func) {
         if (!recording_threaded || direct_mode) {
             func(current_cmdbuf);
             return;
@@ -802,6 +825,13 @@ public:
     /// the same chunk even if the live recording toggle changes.
     template <typename T, typename Func>
     void RecordWithPayload(std::span<const T> data, Func&& func) {
+        InvalidateGraphicsBindings();
+        RecordBindingPayload(data, std::forward<Func>(func));
+    }
+
+    // Compact descriptor pushes do not change pipeline/vertex/index bindings.
+    template <typename T, typename Func>
+    void RecordBindingPayload(std::span<const T> data, Func&& func) {
         if (!recording_threaded || direct_mode) {
             func(current_cmdbuf, data);
             return;
@@ -830,6 +860,42 @@ public:
         }
     }
 
+    // Sources have already been validated. Fill directly into chunk storage,
+    // with a stack fallback when recording switches to immediate mode.
+    template <typename Fill, typename Func>
+    void RecordGeneratedCompactPayload(size_t count, Fill&& fill, Func&& func) {
+        using T = Ub2DescriptorPayload::Slot;
+        ASSERT(count <= Ub2DescriptorPayload::MaxBindings);
+        if (!IsRecordingDeferred()) {
+            if (recording_threaded && !direct_mode) {
+                SyncRecording();
+                direct_mode = true;
+            }
+            std::array<T, Ub2DescriptorPayload::MaxBindings> local;
+            std::span<T> dst{local.data(), count};
+            fill(dst);
+            func(current_cmdbuf, std::span<const T>{dst});
+            return;
+        }
+        static_assert(sizeof(std::decay_t<Func>) <= 512);
+        const size_t bytes = count * sizeof(T);
+        const size_t required = bytes + alignof(T) + 1024;
+        ASSERT(required <= RecordChunk::Capacity);
+        if (RecordChunk::Capacity - CurrentChunk().Size() < required) RetireChunk();
+        auto* dst = static_cast<T*>(CurrentChunk().Allocate(bytes, alignof(T)));
+        ASSERT(dst);
+        // Slot is an implicit-lifetime, trivially destructible type.
+        std::uninitialized_default_construct_n(dst, count);
+        fill(std::span<T>{dst, count});
+        const auto owned = std::span<const T>{dst, count};
+        const bool pushed = CurrentChunk().Push(
+            [owned, fn = std::forward<Func>(func)](vk::CommandBuffer cmd) { fn(cmd, owned); });
+        ASSERT(pushed);
+        CurrentChunk().MarkCompactPayload();
+        if (Gow3Stats::enabled)
+            Gow3Stats::ub2_direct_payload_bytes.fetch_add(bytes, std::memory_order_relaxed);
+    }
+
     /// Hands recorded commands to the recording thread. Called at points where no caller holds
     /// the raw command buffer (end of draws and dispatches); small batches are kept.
     void KickRecording(bool force = false);
@@ -847,7 +913,7 @@ public:
     /// work anyway, so small copies cost no wakeup); WaitHostCopies() covers it.
     template <typename Func>
     void RecordHostCopy(Func&& copy) {
-        Record([copy = std::forward<Func>(copy), this,
+        RecordPreservingGraphicsBindings([copy = std::forward<Func>(copy), this,
                 seq = ++host_copies_issued](vk::CommandBuffer) {
             copy();
             host_copies_done.Publish(seq);
@@ -968,6 +1034,8 @@ private:
     std::jthread priority_pending_ops_thread;
     RenderState render_state;
     bool is_rendering = false;
+    bool ub2_binding_memo = false;
+    Ub2CpuBindingMemo::State<vk::Pipeline> graphics_bindings;
     // gow3: threaded recording
     std::unique_ptr<RecordChunk> record_chunk;
     std::vector<std::unique_ptr<RecordChunk>> full_chunks;

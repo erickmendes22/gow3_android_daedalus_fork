@@ -55,6 +55,17 @@ struct Program {
     Shader::Info info;
     ModuleList modules{};
     size_t last_used = 0; ///< gow3: permutation of the previous lookup, compared first
+    // Exact snapshot for a fragment program without external fetch/tess data.
+    // Populated only after a normal successful specialization comparison.
+    struct FragmentMemo {
+        Shader::RuntimeInfo runtime{};
+        Shader::Backend::Bindings start{};
+        std::vector<u32> flat;
+        VAddr pgm_base{};
+        size_t permutation{};
+        bool valid = false;
+    };
+    std::unique_ptr<FragmentMemo> fragment_memo;
     /// gow3: `info` as translated, for draw-preparation workers (they must not read `info`,
     /// whose user data the GPU thread rewrites every draw). Guarded by programs_mutex.
     std::unique_ptr<Shader::Info> info_template;
@@ -67,11 +78,13 @@ struct Program {
         : info{stage, l_stage, params} {}
 
     void AddPermut(vk::ShaderModule module, Shader::StageSpecialization&& spec) {
+        if (fragment_memo) fragment_memo->valid = false;
         modules.emplace_back(module, std::move(spec));
     }
 
     void InsertPermut(vk::ShaderModule module, Shader::StageSpecialization&& spec,
                       size_t perm_idx) {
+        if (fragment_memo) fragment_memo->valid = false;
         modules.resize(std::max(modules.size(), perm_idx + 1)); // <-- beware of realloc
         modules[perm_idx] = {module, std::move(spec)};
     }
@@ -246,6 +259,10 @@ private:
     const PreparedDraw* used_prepared = nullptr;
     tsl::robin_map<ComputePipelineKey, std::unique_ptr<ComputePipeline>> compute_pipelines;
     tsl::robin_map<GraphicsPipelineKey, std::unique_ptr<GraphicsPipeline>> graphics_pipelines;
+    // The full key is still rebuilt, including every resource specialization.
+    // Cache only its final map lookup, not mutable guest state.
+    const GraphicsPipeline* last_graphics_pipeline = nullptr;
+    GraphicsPipelineKey last_graphics_key{};
     PipelineSelection sel{}; ///< GPU thread selection state
     ComputePipelineKey compute_key{};
     u32 num_new_pipelines{}; // new pipelines added to the cache since the game start
