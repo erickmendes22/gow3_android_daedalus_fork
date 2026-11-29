@@ -48,9 +48,24 @@ class FexNoExecRegression(unittest.TestCase):
         self.assertIn("(unsigned char)(i == 2)", PROBE)
 
     def test_native_x86_gameplay_paths_untouched(self):
-        self.assertIn("if (gpu_enabled) install_cheats(app0, segments, ns, size);", PROBE)
-        self.assertIn("if (gpu_enabled) install_cheats_fex(app0, segments, ns, size);", PROBE)
-        self.assertIn("if (gpu_enabled) install_auto_qte_fex(segments, ns, size);", PROBE)
+        body = body_between("if (patch_file) apply_patches", "#ifdef _WIN32")
+        native = body.split("#if defined(GUEST_CPU_NATIVE)", 1)[1].split("#else", 1)[0]
+        for call in ("install_orb_multiplier", "install_cheats",
+                     "install_actor_watch", "install_stat_multipliers"):
+            self.assertIn(f"if (gpu_enabled) {call}(app0, segments, ns, size);", native)
+        self.assertNotIn("BB_AOT", native)
+
+    def test_fex_hooks_preserved_but_never_installed_for_aot(self):
+        body = body_between("if (patch_file) apply_patches", "#ifdef _WIN32")
+        translated = body.split("#else", 1)[1].split("#endif", 1)[0]
+        # Require both hooks inside the GPU-enabled, non-AOT guard and no
+        # other executable statement in this branch. An unconditional hook,
+        # reversed condition or missing FEX hook must fail this regression.
+        self.assertRegex(translated, r'^\s*if\s*\(gpu_enabled\s*&&\s*!getenv\("BB_AOT"\)\)\s*\{\s*install_cheats_fex\(app0, segments, ns, size\);\s*install_auto_qte_fex\(segments, ns, size\);\s*\}\s*
+
+if __name__ == "__main__":
+    unittest.main()
+)
 
 if __name__ == "__main__":
     unittest.main()
