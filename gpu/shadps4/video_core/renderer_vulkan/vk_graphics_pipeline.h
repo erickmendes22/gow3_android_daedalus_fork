@@ -113,6 +113,10 @@ public:
     bool IsUb2VrsShaderSafe() const { return ub2_vrs_shader_safe; }
     bool IsUb2DepthOnly() const noexcept { return ub2_depth_only; }
     bool IsUb2Wave32() const noexcept { return ub2_wave32; }
+    u32 Ub2HostSamples() const noexcept { return ub2_host_samples; }
+    u32 Ub2VrsRejectMask() const noexcept { return ub2_vrs_reject; }
+    u32 Ub2WaveRejectMask() const noexcept { return ub2_wave_reject; }
+    u32 Ub2WaveStageMask() const noexcept { return ub2_wave_stages; }
     bool IsUb2VrsExtended() const noexcept { return ub2_vrs_extended; }
     bool IsUb2VrsEffects() const noexcept { return ub2_vrs_effects; }
     vk::Pipeline Ub2CoarseHandle() const noexcept { return *ub2_coarse_pipeline; }
@@ -141,6 +145,10 @@ private:
     bool ub2_vrs_shader_safe = false;
     bool ub2_depth_only = false;
     bool ub2_wave32 = false;
+    u32 ub2_host_samples = 1;
+    u32 ub2_vrs_reject = 1;
+    u32 ub2_wave_reject = 0;
+    u32 ub2_wave_stages = 0;
     bool ub2_vrs_extended = false;
     bool ub2_vrs_effects = false;
     std::array<u16, MaxShaderStages> uniform_buffer_masks{};

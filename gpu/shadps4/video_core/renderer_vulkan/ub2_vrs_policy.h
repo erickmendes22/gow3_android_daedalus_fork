@@ -57,6 +57,15 @@ constexpr FragmentClass Classify(std::span<const std::uint32_t> words) {
     return position ? FragmentClass::Position : FragmentClass::Color;
 }
 
+// Vulkan sample-count bits equal the corresponding numerical sample count.
+constexpr bool RateCompatible(std::uint32_t mask, std::uint32_t guest, std::uint32_t host,
+                              bool uniform, bool allow_msaa, bool sample_shading,
+                              bool coverage, bool explicit_mask) {
+    if (sample_shading || coverage || explicit_mask || !uniform || guest != host ||
+        !host || (host & (host - 1)) || !(mask & host)) return false;
+    return host == 1 || (allow_msaa && (host == 2 || host == 4));
+}
+
 constexpr bool AllowsCoarse(FragmentClass type, bool allow_position) {
     return type == FragmentClass::Color || (allow_position && type == FragmentClass::Position);
 }

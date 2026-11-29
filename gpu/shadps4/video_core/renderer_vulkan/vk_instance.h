@@ -128,6 +128,7 @@ public:
 
     /// gow3: true when VK_EXT_conditional_rendering is enabled (IT_SET_PREDICATION).
     bool IsUb2VrsSupported() const { return ub2_vrs_2x2; }
+    u32 Ub2Vrs2x2SampleMask() const { return ub2_vrs_2x2 ? ub2_vrs_sample_mask : 0; }
     bool IsConditionalRenderingSupported() const {
         return conditional_rendering;
     }
@@ -274,6 +275,10 @@ public:
     /// Returns true if the subgroup size can be set to match guest subgroup size
     bool IsSubgroupSize64Supported() const {
         return vk13_features.subgroupSizeControl && vk13_props.maxSubgroupSize >= 64;
+    }
+    bool IsSubgroupSize64Supported(vk::ShaderStageFlagBits stage) const {
+        return IsSubgroupSize64Supported() && vk13_props.minSubgroupSize <= 64 &&
+            bool(vk13_props.requiredSubgroupSizeStages & stage);
     }
     bool IsSubgroupSize32Supported(vk::ShaderStageFlagBits stage) const {
         return vk13_features.subgroupSizeControl && vk13_props.minSubgroupSize<=32 &&
@@ -615,6 +620,7 @@ private:
     bool compute_shader_derivatives{};
     bool mixed_float_dot_product{}; // gow3: VK_VALVE_shader_mixed_float_dot_product (FSR 4.1.1)
     bool ub2_vrs_2x2{};
+    u32 ub2_vrs_sample_mask{};
     bool conditional_rendering{};   // gow3: VK_EXT_conditional_rendering (IT_SET_PREDICATION)
     bool supports_memory_budget{};
     bool supports_block_texel_view{};

@@ -988,6 +988,33 @@ bool Rasterizer::FilterDrawPasses() const {
     return !(mode == Mode::Disable && (depth_copy || stencil_copy));
 }
 
+// Sampled pass census; the shader pair describes this draw, not merely the
+// first pipeline in the pass. Time remains attached to the whole pass.
+static void Ub2ObserveCostDraw(const GraphicsPipeline* pipeline, bool eligible, bool coarse,
+                               bool indexed, bool indirect, bool depth_write, bool stencil,
+                               bool predicated, bool square, bool depth_test, bool feedback,
+                               u32 draw_reject, u64 elements, u32 instances, u32 indirect_max) {
+    auto* profiler=GpuProfiler::Get();
+    if (!profiler || !profiler->Capturing()) return;
+    const auto& key=pipeline->GetGraphicsKey();
+    const auto& vs=pipeline->GetStage(Shader::SwStage::Vertex);
+    const auto* ps=pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
+    const u32 flags=unsigned(eligible) | (unsigned(coarse)<<1) | (unsigned(indexed)<<2) |
+        (unsigned(indirect)<<3) | (unsigned(depth_write)<<4) | (unsigned(stencil)<<5) |
+        (unsigned(key.blend_controls[0].enable)<<6) | (unsigned(predicated)<<7) |
+        (unsigned(square)<<8) | (unsigned(pipeline->IsUb2DepthOnly())<<9) |
+        (unsigned(depth_test)<<10) | (unsigned(feedback)<<11);
+    const u64 config=u64(key.num_samples) | (u64(pipeline->Ub2HostSamples())<<8) |
+        (u64(key.depth_samples)<<16) | (u64(flags)<<24) |
+        (u64(pipeline->Ub2WaveStageMask())<<40) | (u64(key.prim_type)<<48) |
+        (u64(key.mrt_mask & 255u)<<56);
+    const u64 resources=u64(vs.buffers.size()) | (u64(vs.images.size())<<16) |
+        (u64(ps ? ps->buffers.size() : 0)<<32) | (u64(ps ? ps->images.size() : 0)<<48);
+    profiler->ObserveDraw(vs.pgm_hash, ps ? ps->pgm_hash : 0, config,
+        pipeline->Ub2VrsRejectMask(),draw_reject,pipeline->Ub2WaveRejectMask(),resources,
+        elements,instances,indirect_max);
+}
+
 void Rasterizer::Draw(bool is_indexed, u32 index_offset, const PreparedDraw* prepared) {
     RENDERER_TRACE;
     Gow3Stats::draws.fetch_add(1, std::memory_order_relaxed);
@@ -1296,6 +1323,27 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         (!pipeline->IsUb2VrsEffects() || (!regs.depth_control.depth_write_enable &&
             !regs.depth_control.stencil_enable && (num_indices>6 || num_instances>1)));
     const vk::Pipeline handle = coarse ? pipeline->Ub2CoarseHandle() : pipeline->Handle();
+    if (auto* profile=GpuProfiler::Get(); profile && profile->Capturing()) {
+        u32 reject=0;
+        if (!vrs_eligible) reject|=1u<<0;
+        if (num_indices<12) reject|=1u<<1;
+        if (state.width<640 || state.height<360) reject|=1u<<2;
+        if (regs.IsClipDisabled()) reject|=1u<<3;
+        if (is_display_draw) reject|=1u<<4;
+        if (!db_desc.first || !state.depth_stencil_attachment.has_depth) reject|=1u<<5;
+        if (!regs.depth_control.depth_enable) reject|=1u<<6;
+        if (regs.depth_render_control.depth_clear_enable || regs.depth_render_control.stencil_clear_enable) reject|=1u<<7;
+        if (attachment_feedback_loop) reject|=1u<<8;
+        if (pred.predicated) reject|=1u<<9;
+        if (square) reject|=1u<<10;
+        if (FrameCapture::Active()) reject|=1u<<11;
+        if (pipeline->IsUb2VrsEffects() && (regs.depth_control.depth_write_enable ||
+            regs.depth_control.stencil_enable || (num_indices<=6 && num_instances<=1))) reject|=1u<<12;
+        Ub2ObserveCostDraw(pipeline,vrs_eligible,coarse,is_indexed,false,
+            bool(regs.depth_control.depth_write_enable),bool(regs.depth_control.stencil_enable),
+            pred.predicated,bool(square),bool(regs.depth_control.depth_enable),
+            attachment_feedback_loop,reject,u64(num_indices)*num_instances,num_instances,0);
+    }
     if (Gow3Stats::enabled) {
         if (pipeline->IsUb2DepthOnly())
             Gow3Stats::ub2_depth_only_draws.fetch_add(1, std::memory_order_relaxed);
@@ -1478,6 +1526,14 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
     const u64 counts_offset = count_address != 0 ? count_offset : 0;
     const bool vrs_supported = instance.IsUb2VrsSupported();
     const bool vrs_eligible = vrs_supported && pipeline->IsUb2VrsShaderSafe();
+    if (auto* profile=GpuProfiler::Get(); profile && profile->Capturing()) {
+        // Indirect command count is an upper bound; never read back arguments
+        // merely to get a geometry count.
+        Ub2ObserveCostDraw(pipeline,vrs_eligible,false,is_indexed,true,
+            bool(regs.depth_control.depth_write_enable),bool(regs.depth_control.stencil_enable),
+            pred.predicated,bool(square),bool(regs.depth_control.depth_enable),false,
+            (1u<<13) | (!vrs_eligible ? 1u : 0u),0,0,max_count);
+    }
     if (Gow3Stats::enabled) {
         if (pipeline->IsUb2DepthOnly())
             Gow3Stats::ub2_depth_only_draws.fetch_add(1, std::memory_order_relaxed);
@@ -4099,7 +4155,22 @@ void Rasterizer::MarkPass(const GraphicsPipeline* pipeline, const RenderState& s
                             ? u64(texture_cache.GetImage(cb_descs[cb].first).info.pixel_format) + 1
                             : 0;
     }
+    const auto& graphics_key=pipeline->GetGraphicsKey();
+    const auto backing_samples=[&](const auto& id) -> u32 {
+        if (!id) return 0;
+        const auto& image=texture_cache.GetImage(id);
+        return image.backing ? static_cast<u32>(image.backing->image.image_ci.samples) : 0;
+    };
+    const u32 depth_backing=backing_samples(db_desc.first);
+    u64 color_backing=0;
+    for (u32 cb=0;cb<state.num_color_attachments && cb<AmdGpu::NUM_COLOR_BUFFERS;++cb)
+        color_backing |= u64(backing_samples(cb_descs[cb].first)&255u) << (cb*8);
+    parts[AmdGpu::NUM_COLOR_BUFFERS+4]=u64(graphics_key.num_samples) |
+        (u64(pipeline->Ub2HostSamples())<<8) | (u64(graphics_key.depth_samples)<<16) |
+        (u64(depth_backing)<<24);
+    parts[AmdGpu::NUM_COLOR_BUFFERS+5]=color_backing;
     const u64 key = XXH3_64bits(parts.data(), sizeof(parts));
+    profiler->SetPass(key);
     profiler->Mark(key, [&] {
         std::string targets;
         for (u32 cb = 0; cb < state.num_color_attachments; ++cb) {
@@ -4108,12 +4179,14 @@ void Rasterizer::MarkPass(const GraphicsPipeline* pipeline, const RenderState& s
                            : std::string{"-"};
             targets += ' ';
         }
-        return fmt::format("pass {}x{} [{}] depth {} vs {:016x} ps {:016x}", state.width,
+        return fmt::format("pass {}x{} [{}] depth {} first_vs {:016x} first_ps {:016x} guest_samples={} vk_samples={} guest_depth_samples={} backing_depth_samples={} backing_color_samples={:016x}", state.width,
                            state.height, targets,
                            db_desc.first ? vk::to_string(
                                                texture_cache.GetImage(db_desc.first).info.pixel_format)
                                          : std::string{"-"},
-                           vs.pgm_hash, ps ? ps->pgm_hash : 0);
+                           vs.pgm_hash, ps ? ps->pgm_hash : 0, unsigned(graphics_key.num_samples),
+                           pipeline->Ub2HostSamples(), unsigned(graphics_key.depth_samples),
+                           depth_backing,color_backing);
     });
 }
 

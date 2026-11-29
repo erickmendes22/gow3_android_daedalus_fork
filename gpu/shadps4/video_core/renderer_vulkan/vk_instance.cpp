@@ -400,18 +400,22 @@ bool Instance::CreateDevice() {
             if (query_rates(physical, &count, rates.data()) == VK_SUCCESS) {
                 for (uint32_t i = 0; i < count; ++i) {
                     const auto& rate = rates[i];
-                    if (rate.fragmentSize.width == 2 && rate.fragmentSize.height == 2 &&
-                        (rate.sampleCounts & VK_SAMPLE_COUNT_1_BIT)) {
-                        ub2_vrs_2x2 = add_extension(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
-                        break;
+                    if (rate.fragmentSize.width == 2 && rate.fragmentSize.height == 2) {
+                        ub2_vrs_sample_mask |= rate.sampleCounts;
                     }
                 }
+                if (ub2_vrs_sample_mask & VK_SAMPLE_COUNT_1_BIT)
+                    ub2_vrs_2x2 = add_extension(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
             }
         }
     }
     std::printf("UB2_VRS requested=%d extension=%d pipeline_feature=%d supported_2x2=%d\n",
                 int(vrs_requested), int(rate_extension), int(vrs_features.pipelineFragmentShadingRate),
                 int(ub2_vrs_2x2));
+    std::printf("UB2_GPU_CAPS vrs_2x2_sample_mask=%#x subgroup_native=%u subgroup_min=%u subgroup_max=%u subgroup_control=%u subgroup_required_stages=%#x\n",
+                Ub2Vrs2x2SampleMask(), vk11_props.subgroupSize, vk13_props.minSubgroupSize,
+                vk13_props.maxSubgroupSize, unsigned(vk13_features.subgroupSizeControl),
+                static_cast<VkShaderStageFlags>(vk13_props.requiredSubgroupSizeStages));
 #endif
     // gow3: FSR 4 v07 INT8 (vk_temporal_upscaler): quad derivatives in compute shaders.
     compute_shader_derivatives = add_extension(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);

@@ -22,9 +22,9 @@ constexpr unsigned UniformRange(unsigned level, unsigned limit) {
     return level ? std::min(limit, level == 3 ? 16384u : 65536u) : 0;
 }
 constexpr bool DepthOnlyPipeline(bool qualified, bool has_depth, bool has_color,
-                                 bool single_sample, bool coverage, bool motion,
+                                 bool compatible_samples, bool coverage, bool motion,
                                  bool side_effects, bool proven_module) {
-    return qualified && has_depth && !has_color && single_sample && !coverage &&
+    return qualified && has_depth && !has_color && compatible_samples && !coverage &&
            !motion && !side_effects && proven_module;
 }
 inline bool EqualsString(std::span<const std::uint32_t> words, std::string_view s) {

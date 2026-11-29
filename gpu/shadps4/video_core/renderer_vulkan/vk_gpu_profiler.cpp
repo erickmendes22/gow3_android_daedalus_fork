@@ -51,9 +51,24 @@ GpuProfiler::GpuProfiler(const Instance& instance, Scheduler& scheduler_, bool s
                 sampled ? "sampled 1/64 frames" : "continuous", period_ns);
 }
 
+void GpuProfiler::ObserveDraw(u64 vs, u64 ps, u64 config, u32 pipeline_reject,
+                              u32 draw_reject, u32 wave_reject, u64 resources,
+                              u64 input_elements, u32 instances, u32 indirect_max) {
+    if (!Capturing() || paused) return;
+    DrawKey key{pass_key, vs, ps, config,
+                u64(pipeline_reject) | (u64(draw_reject) << 32), wave_reject, resources};
+    auto& work = census[slice][key];
+    ++work.draws;
+    work.elements += input_elements;
+    work.instances += instances;
+    work.indirect_max += indirect_max;
+}
+
 void GpuProfiler::WriteTimestamp(u64 key) {
-    if (!Capturing() || paused || used[slice] + 1 >= SliceQueries) {
-        return; // the frame's slice is full: the rest of the frame goes to the last label
+    if (!Capturing() || paused) return;
+    if (used[slice] + 1 >= SliceQueries) {
+        ++saturated_marks;
+        return;
     }
     // Outside render passes: radv_CmdWriteTimestamp2 crashed inside some. Marks sit where a
     // pass, dispatch or submission ends anyway.
@@ -86,6 +101,7 @@ void GpuProfiler::BeginFrame() {
         if ((sample_frame & 63u) != 0) return;
         const u32 next = (slice + 1) % NumSlices;
         if (pending[next] && !scheduler.IsFree(ticks[next])) {
+            ++skipped_samples;
             Print();
             return;
         }
@@ -94,9 +110,14 @@ void GpuProfiler::BeginFrame() {
         if (used[slice]) device.resetQueryPool(*pool, slice * SliceQueries, used[slice]);
         used[slice] = 0;
         keys[slice].clear();
+        census[slice].clear();
         pending[slice] = false;
+        pass_key = 0;
         sample_active = true;
         Print();
+        Mark(0x5542324652414d45ull, [] {
+            return std::string{"frame start / unclassified GPU work"};
+        });
         return;
     }
     // Close the frame: one more timestamp without a label.
@@ -127,6 +148,8 @@ void GpuProfiler::BeginFrame() {
     }
     used[slice] = 0;
     keys[slice].clear();
+    census[slice].clear();
+    pass_key = 0;
     pending[slice] = false;
     Print();
 }
@@ -138,9 +161,11 @@ void GpuProfiler::Collect(u32 which) {
     const auto result = device.getQueryPoolResults(
         *pool, which * SliceQueries, count, count * sizeof(u64), stamps.data(), sizeof(u64),
         vk::QueryResultFlagBits::e64);
-    if (result != vk::Result::eSuccess) {
+    if (result != vk::Result::eSuccess || count < 2 || keys[which].size() < count - 1) {
+        ++failed_samples;
         return;
     }
+    for (const auto& [key, work] : census[which]) draw_totals[key].Add(work);
     for (u32 i = 0; i + 1 < count; ++i) {
         const double ms = double((stamps[i + 1] - stamps[i]) & timestamp_mask) * period_ns / 1e6;
         auto& total = totals[keys[which][i]];
@@ -164,12 +189,58 @@ void GpuProfiler::Print() {
     }
     std::printf("GPU profile: %.2f ms/frame over %llu %sframes, %zu labels\n", sum / frames,
                 static_cast<unsigned long long>(frames), sampled ? "sampled " : "", sorted.size());
-    for (size_t i = 0; i < std::min<size_t>(sorted.size(), 30); ++i) {
-        const auto& [key, total] = sorted[i];
-        std::printf("  %6.3f ms/frame %5.1f/frame  %s\n", total.ms / frames,
-                    double(total.segments) / frames, described[key].c_str());
+    // Export every timing label, not only the top 30.
+    for (const auto& [key, total] : sorted) {
+        std::printf("  %6.3f ms/frame %5.1f/frame  %s cost_id=%016llx\n",
+                    total.ms / frames, double(total.segments) / frames,
+                    described[key].c_str(), static_cast<unsigned long long>(key));
+    }
+    if (sampled) {
+        std::vector<std::pair<DrawKey, DrawWork>> groups(draw_totals.begin(), draw_totals.end());
+        const auto duration = [&](u64 pass) {
+            const auto it=totals.find(pass);
+            return it==totals.end() ? 0.0 : it->second.ms;
+        };
+        std::ranges::sort(groups, [&](const auto& a, const auto& b) {
+            const double ta=duration(a.first[0]), tb=duration(b.first[0]);
+            if (ta != tb) return ta > tb;
+            return a.second.draws > b.second.draws;
+        });
+        std::map<u64, DrawWork> pass_totals;
+        DrawWork all{}, omitted{};
+        for (const auto& [key, work] : groups) {
+            all.Add(work); pass_totals[key[0]].Add(work);
+        }
+        for (const auto& [pass, work] : pass_totals) {
+            std::printf("UB2_COST_PASS id=%016llx ms_per_frame=%.4f draws=%llu input_elements=%llu instances=%llu indirect_max=%llu\n",
+                        static_cast<unsigned long long>(pass), duration(pass)/frames,
+                        static_cast<unsigned long long>(work.draws),
+                        static_cast<unsigned long long>(work.elements),
+                        static_cast<unsigned long long>(work.instances),
+                        static_cast<unsigned long long>(work.indirect_max));
+        }
+        constexpr size_t max_groups=1024;
+        const size_t reported=std::min(groups.size(),max_groups);
+        for (size_t i=0;i<groups.size();++i) {
+            const auto& [k,w]=groups[i];
+            if (i>=reported) { omitted.Add(w); continue; }
+            std::printf("UB2_COST_DRAW pass=%016llx vs=%016llx ps=%016llx config=%016llx vrs_pipeline=%08x vrs_draw=%08x wave_reject=%08x resources=%016llx draws=%llu input_elements=%llu instances=%llu indirect_max=%llu\n",
+                static_cast<unsigned long long>(k[0]), static_cast<unsigned long long>(k[1]),
+                static_cast<unsigned long long>(k[2]), static_cast<unsigned long long>(k[3]),
+                static_cast<unsigned>(k[4]), static_cast<unsigned>(k[4]>>32),
+                static_cast<unsigned>(k[5]), static_cast<unsigned long long>(k[6]),
+                static_cast<unsigned long long>(w.draws), static_cast<unsigned long long>(w.elements),
+                static_cast<unsigned long long>(w.instances), static_cast<unsigned long long>(w.indirect_max));
+        }
+        std::printf("UB2_COST_COVERAGE frames=%llu gpu_labels=%zu pass_groups=%zu shader_groups=%zu reported=%zu omitted_draws=%llu sampled_draws=%llu skipped_samples=%llu failed_samples=%llu saturated_marks=%llu\n",
+            static_cast<unsigned long long>(frames), sorted.size(),pass_totals.size(),groups.size(),reported,
+            static_cast<unsigned long long>(omitted.draws),static_cast<unsigned long long>(all.draws),
+            static_cast<unsigned long long>(skipped_samples),static_cast<unsigned long long>(failed_samples),
+            static_cast<unsigned long long>(saturated_marks));
     }
     totals.clear();
+    draw_totals.clear();
+    skipped_samples = failed_samples = saturated_marks = 0;
     frames = 0;
 }
 

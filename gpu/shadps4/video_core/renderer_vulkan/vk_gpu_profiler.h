@@ -8,6 +8,7 @@
 
 #include <array>
 #include <chrono>
+#include <map>
 #include <cstdio>
 #include <string>
 #include <unordered_map>
@@ -40,6 +41,11 @@ public:
         WriteTimestamp(key);
     }
 
+    // CPU-side census: no draw-level Vulkan timestamps or extra GPU waits.
+    void SetPass(u64 key) noexcept { pass_key = key; }
+    void ObserveDraw(u64 vs, u64 ps, u64 config, u32 pipeline_reject, u32 draw_reject,
+                     u32 wave_reject, u64 resources, u64 input_elements, u32 instances,
+                     u32 indirect_max);
     /// The label of the open segment, for Resume after a nested segment (transfers).
     [[nodiscard]] u64 Current() const noexcept {
         return current;
@@ -86,8 +92,19 @@ private:
         u64 segments = 0;
     };
     std::unordered_map<u64, Total> totals;
+    using DrawKey = std::array<u64, 7>;
+    struct DrawWork {
+        u64 draws = 0, elements = 0, instances = 0, indirect_max = 0;
+        void Add(const DrawWork& b) {
+            draws += b.draws; elements += b.elements;
+            instances += b.instances; indirect_max += b.indirect_max;
+        }
+    };
+    std::array<std::map<DrawKey, DrawWork>, NumSlices> census;
+    std::map<DrawKey, DrawWork> draw_totals;
     u64 frames = 0;
-    u64 current = 0;
+    u64 current = 0, pass_key = 0;
+    u64 skipped_samples = 0, failed_samples = 0, saturated_marks = 0;
     std::chrono::steady_clock::time_point window = std::chrono::steady_clock::now();
 };
 

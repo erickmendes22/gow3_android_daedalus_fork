@@ -17,6 +17,7 @@ int main() {
     static_assert(!UniformLevel(true,true,true,65536,0));
     static_assert(UniformRange(3,65536)==16384 && UniformRange(2,65536)==65536);
     static_assert(DepthOnlyPipeline(true,true,false,true,false,false,false,true));
+    static_assert(!DepthOnlyPipeline(true,true,false,false,false,false,false,true));
     static_assert(!DepthOnlyPipeline(true,true,true,true,false,false,false,true));
     static_assert(!DepthOnlyPipeline(true,true,false,true,true,false,false,true));
     static_assert(!DepthOnlyPipeline(true,true,false,true,false,false,true,true));

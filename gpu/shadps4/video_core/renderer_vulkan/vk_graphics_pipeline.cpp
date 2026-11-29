@@ -197,6 +197,7 @@ GraphicsPipeline::GraphicsPipeline(
         dynamic_states.push_back(vk::DynamicState::eVertexInputBindingStride);
     }
 
+    ub2_host_samples = static_cast<u32>(sdata.multisampling.rasterizationSamples);
     if (instance.IsUb2VrsSupported()) {
         const auto stage = u32(Shader::SwStage::Fragment);
         const auto* ps = infos[stage];
@@ -251,17 +252,39 @@ GraphicsPipeline::GraphicsPipeline(
             type==Ub2Vrs::FragmentClass::Color && IsUb2ColorExportsOnly(modules[stage]) &&
             rgba8 && key.blend_controls[0].enable &&
             !sdata.multisampling.alphaToCoverageEnable && !sdata.multisampling.alphaToOneEnable;
-        ub2_vrs_shader_safe = ps && (single || dual || extended || effects) &&
-            key.num_samples == 1 &&
-            key.z_format != AmdGpu::DepthBuffer::ZFormat::Invalid &&
-            (key.prim_type == AmdGpu::PrimitiveType::TriangleList ||
-             key.prim_type == AmdGpu::PrimitiveType::TriangleStrip) &&
-            key.logic_op == AmdGpu::ColorControl::LogicOp::Copy &&
-            (!key.blend_controls[0].enable || effects) &&
-            !key.motion_vectors && !sdata.multisampling.sampleShadingEnable &&
-            !ps->uses_dma &&
-            std::ranges::none_of(ps->buffers, [](const auto& b) { return b.is_written; }) &&
-            std::ranges::none_of(ps->images, [](const auto& i) { return i.is_written || i.is_atomic; });
+        // Exact advertised sample count; preserve attachment samples and coverage.
+        const char* msaa_opt = std::getenv("GOW3_UB2_MSAA_VRS");
+        const bool allow_msaa = !(msaa_opt && msaa_opt[0] == '0') &&
+            instance.GetDriverID() == vk::DriverId::eQualcommProprietary &&
+            scheduler.Ub2BindingMemoEnabled() && (single || dual) && !effects && !extended;
+        const bool uniform_samples = key.depth_samples == key.num_samples &&
+            std::ranges::all_of(key.color_samples, [&](u8 n) {
+                return n == 0 || n == key.num_samples;
+            });
+        const bool rate_ok = Ub2Vrs::RateCompatible(instance.Ub2Vrs2x2SampleMask(),
+            key.num_samples, ub2_host_samples, uniform_samples, allow_msaa,
+            bool(sdata.multisampling.sampleShadingEnable),
+            bool(sdata.multisampling.alphaToCoverageEnable) ||
+                bool(sdata.multisampling.alphaToOneEnable),
+            sdata.multisampling.pSampleMask != nullptr);
+        ub2_vrs_reject = 0;
+        if (!ps) ub2_vrs_reject |= 1u << 1;
+        if (!(single || dual || extended || effects)) ub2_vrs_reject |= 1u << 2;
+        if (!rate_ok) ub2_vrs_reject |= 1u << 3;
+        if (key.z_format == AmdGpu::DepthBuffer::ZFormat::Invalid) ub2_vrs_reject |= 1u << 4;
+        if (key.prim_type != AmdGpu::PrimitiveType::TriangleList &&
+            key.prim_type != AmdGpu::PrimitiveType::TriangleStrip) ub2_vrs_reject |= 1u << 5;
+        if (key.logic_op != AmdGpu::ColorControl::LogicOp::Copy) ub2_vrs_reject |= 1u << 6;
+        if (key.blend_controls[0].enable && !effects) ub2_vrs_reject |= 1u << 7;
+        if (key.motion_vectors) ub2_vrs_reject |= 1u << 8;
+        if (sdata.multisampling.sampleShadingEnable) ub2_vrs_reject |= 1u << 9;
+        if (ps && ps->uses_dma) ub2_vrs_reject |= 1u << 10;
+        if (ps && std::ranges::any_of(ps->buffers, [](const auto& b) { return b.is_written; }))
+            ub2_vrs_reject |= 1u << 11;
+        if (ps && std::ranges::any_of(ps->images, [](const auto& i) { return i.is_written || i.is_atomic; }))
+            ub2_vrs_reject |= 1u << 12;
+        if (!Ub2Vrs::AllowsCoarse(type, allow_position)) ub2_vrs_reject |= 1u << 13;
+        ub2_vrs_shader_safe = ub2_vrs_reject == 0;
         ub2_vrs_extended=ub2_vrs_shader_safe && (extended || effects);
         ub2_vrs_effects=ub2_vrs_shader_safe && effects;
         // Both variants bake their fragment rate. Draws select a handle,
@@ -353,11 +376,13 @@ GraphicsPipeline::GraphicsPipeline(
     ub2_depth_only = ps && Ub2QcomGpu::DepthOnlyPipeline(
         qcom_qualified && !(depth_opt && depth_opt[0] == '0'),
         key.z_format != AmdGpu::DepthBuffer::ZFormat::Invalid,
-        has_color, key.num_samples == 1 && key.depth_samples == 1 &&
-            sdata.multisampling.rasterizationSamples == vk::SampleCountFlagBits::e1,
+        has_color, key.num_samples == key.depth_samples &&
+            key.num_samples == ub2_host_samples &&
+            (key.num_samples == 1 || key.num_samples == 2 || key.num_samples == 4),
         bool(sdata.multisampling.sampleShadingEnable) ||
             bool(sdata.multisampling.alphaToCoverageEnable) ||
             bool(sdata.multisampling.alphaToOneEnable) ||
+            sdata.multisampling.pSampleMask != nullptr ||
             runtime_infos[stage].hw.fs.clip_distance_emulation,
         bool(key.motion_vectors), side_effects, IsUb2ColorExportsOnly(original_fragment));
 #endif
@@ -370,6 +395,7 @@ GraphicsPipeline::GraphicsPipeline(
             });
         } else {
             ub2_vrs_shader_safe = false;
+            ub2_vrs_reject |= 1u << 14;
         }
     } else if (runtime_infos[u32(Shader::SwStage::Fragment)].hw.fs.clip_distance_emulation) {
         if (!preloading) {
@@ -393,17 +419,26 @@ GraphicsPipeline::GraphicsPipeline(
     bool wave32_enabled=false;
 #ifdef __ANDROID__
     const char* wave_opt=std::getenv("GOW3_UB2_WAVE32");
-    wave32_enabled=qcom_qualified && !(wave_opt&&wave_opt[0]=='0') &&
-        instance.IsSubgroupSize64Supported();
+    wave32_enabled=qcom_qualified && !(wave_opt&&wave_opt[0]=='0');
 #endif
     // Use wave32 only for supported graphics stages whose complete SPIR-V
     // proves it is independent of the guest's subgroup width.
     for (auto& stage : shader_stages) {
-        const bool small_wave=wave32_enabled && instance.IsSubgroupSize32Supported(stage.stage) &&
-            (stage.stage==vk::ShaderStageFlagBits::eVertex || stage.stage==vk::ShaderStageFlagBits::eFragment) &&
+        const bool graphics_stage=stage.stage==vk::ShaderStageFlagBits::eVertex ||
+            stage.stage==vk::ShaderStageFlagBits::eFragment;
+        const bool can32=instance.IsSubgroupSize32Supported(stage.stage);
+        const bool independent=wave32_enabled && graphics_stage && can32 &&
             IsUb2IndependentGraphicsWave(stage.module);
+        const bool small_wave=wave32_enabled && graphics_stage && can32 && independent;
+        if (graphics_stage) {
+            const unsigned shift=stage.stage==vk::ShaderStageFlagBits::eVertex ? 0u : 8u;
+            const u32 reasons=(!wave32_enabled ? 1u : 0u) | (!can32 ? 2u : 0u) |
+                (wave32_enabled && can32 && !independent ? 4u : 0u);
+            ub2_wave_reject |= reasons << shift;
+            if (small_wave) ub2_wave_stages |= 1u << (shift / 8);
+        }
         stage.pNext=small_wave ? &small_subgroup_ci :
-            instance.IsSubgroupSize64Supported() ? &subgroup_size_ci : nullptr;
+            instance.IsSubgroupSize64Supported(stage.stage) ? &subgroup_size_ci : nullptr;
         ub2_wave32 |= small_wave;
     }
 
@@ -592,8 +627,10 @@ GraphicsPipeline::GraphicsPipeline(
         }
         ub2_depth_only=false;
         ub2_wave32=false;
+        ub2_wave_stages=0;
+        ub2_wave_reject |= 1u << 16;
         for (auto& stage:shader_stages)
-            stage.pNext=instance.IsSubgroupSize64Supported()?&subgroup_size_ci:nullptr;
+            stage.pNext=instance.IsSubgroupSize64Supported(stage.stage)?&subgroup_size_ci:nullptr;
         pipeline_info.stageCount=static_cast<u32>(shader_stages.size());
         pipeline_info.pStages=shader_stages.data();
         auto fallback=CreateCachedGraphicsPipeline(device,pipeline_cache,pipeline_info,key,
@@ -626,11 +663,13 @@ GraphicsPipeline::GraphicsPipeline(
             // No dynamic state is required on the original 1x1 pipeline.
             // Fail open to native shading on a driver rejecting this variant.
             ub2_vrs_shader_safe = false;
+            ub2_vrs_reject |= 1u << 15;
             LOG_WARNING(Render_Vulkan, "UB2 VRS static 2x2 variant unavailable: {}",
                         vk::to_string(coarse_result));
         }
     } else {
         ub2_vrs_shader_safe = false;
+        if (needs_square_pass) ub2_vrs_reject |= 1u << 16;
     }
 
     if (needs_square_pass) {

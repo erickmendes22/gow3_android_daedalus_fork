@@ -13,6 +13,17 @@ static FragmentClass With(std::initializer_list<std::uint32_t> instruction) {
     return Classify(s);
 }
 int main() {
+    static_assert(RateCompatible(1,1,1,true,false,false,false,false));
+    static_assert(RateCompatible(7,2,2,true,true,false,false,false));
+    static_assert(RateCompatible(7,4,4,true,true,false,false,false));
+    static_assert(!RateCompatible(1,4,4,true,true,false,false,false));
+    static_assert(!RateCompatible(7,4,1,true,true,false,false,false));
+    static_assert(!RateCompatible(7,4,4,false,true,false,false,false));
+    static_assert(!RateCompatible(7,4,4,true,false,false,false,false));
+    static_assert(!RateCompatible(7,4,4,true,true,true,false,false));
+    static_assert(!RateCompatible(7,4,4,true,true,false,true,false));
+    static_assert(!RateCompatible(7,4,4,true,true,false,false,true));
+    static_assert(!RateCompatible(15,8,8,true,true,false,false,false));
     assert(Classify(Fragment()) == FragmentClass::Color);
     assert(With({(4u<<16)|71u, 1, 11, 15}) == FragmentClass::Position);
     assert(With({(4u<<16)|71u, 1, 11, 22}) == FragmentClass::Sensitive);
