@@ -357,9 +357,8 @@ void TextureCache::ReportImageCreates() {
 }
 
 void TextureCache::PrefetchTinyReadback(ImageId image_id) {
-    // The guest can read the last published value in this mode. Batch the
-    // next copy with ordinary EOP work instead of submitting at the draw.
-    if (UsesMaliStaleReadbacks()) return;
+    // Previous-copy reads do not stall, but writes sharing the exposure
+    // page still can. Start this exact 4-byte copy at its producer.
     static const bool enabled = [] {
         const char* opt = std::getenv("GOW3_MALI_TINY_PRODUCER_PREFETCH");
         const char* pipe = std::getenv("GOW3_DRAW_PIPE");
@@ -654,8 +653,8 @@ void TextureCache::ProcessDownloadImages(bool tiny_only) {
 }
 
 void TextureCache::SubmitPendingReadbacks(bool tiny_only) {
-    // Beta 3 records downloads at EOP. Normal submissions, explicit
-    // consumers and queue-budget pressure still send the pending copies.
+    // In the previous-copy mode, EOP does not inject a separate submit.
+    // The exposure producer prefetch already has its own ready tick.
     if (UsesMaliStaleReadbacks()) return;
     static const bool enabled = [] {
         const char* value = std::getenv("GOW3_MALI_EARLY_READBACK_SUBMIT");

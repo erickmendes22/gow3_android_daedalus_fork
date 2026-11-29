@@ -50,12 +50,15 @@ class Beta3Ports(unittest.TestCase):
             "TextureCache::TakeTinyPrefetch",1)[0]
         submit = cache.split("void TextureCache::SubmitPendingReadbacks(",1)[1].split(
             "TextureCache::RecordImageDownload",1)[0]
-        for path in (prefetch, submit):
-            self.assertLess(path.index("if (UsesMaliStaleReadbacks()) return;"),
-                            path.index("scheduler.Flush();"))
+        self.assertNotIn("if (UsesMaliStaleReadbacks()) return;",prefetch)
+        self.assertLess(prefetch.index("IsMaliExposureReadback(i)"),prefetch.index("scheduler.Flush();"))
+        self.assertLess(submit.index("if (UsesMaliStaleReadbacks()) return;"),
+                        submit.index("scheduler.Flush();"))
         self.assertIn("stale_readbacks && !UsesMaliStaleReadbacks() && source == ReadbackSource::CpuWrite",cache)
         self.assertIn("tracker.UpdatePageWatchers<track, false>(address, size)",cache)
         self.assertIn("if (entry.watched) WatchReadback<false>(entry.address, entry.size)",cache)
         raster = (V/"renderer_vulkan/vk_rasterizer.cpp").read_text()
-        self.assertIn("if (tiny_first && !texture_cache.UsesMaliStaleReadbacks())",raster)
+        eop = raster.split("void Rasterizer::ProcessDownloadImages()",1)[1]
+        self.assertLess(eop.index("texture_cache.ProcessDownloadImages(true);"),
+                        eop.index("texture_cache.ProcessDownloadImages();"))
 if __name__=="__main__": unittest.main()
