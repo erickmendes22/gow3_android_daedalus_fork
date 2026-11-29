@@ -1294,6 +1294,14 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         !regs.depth_render_control.stencil_clear_enable && !attachment_feedback_loop &&
         !pred.predicated && !square && !FrameCapture::Active();
     const vk::Pipeline handle = coarse ? pipeline->Ub2CoarseHandle() : pipeline->Handle();
+    if (Gow3Stats::enabled) {
+        if (pipeline->IsUb2DepthOnly())
+            Gow3Stats::ub2_depth_only_draws.fetch_add(1, std::memory_order_relaxed);
+        if (pipeline_cache.GetProfile().uniform_buffer_level == 3 &&
+            (pipeline->UniformBufferMask(Shader::SwStage::Vertex) ||
+             pipeline->UniformBufferMask(Shader::SwStage::Fragment)))
+            Gow3Stats::ub2_qcom_ubo_draws.fetch_add(1, std::memory_order_relaxed);
+    }
     if (vrs_supported && Gow3Stats::enabled) {
         Gow3Stats::ub2_vrs_total.fetch_add(1, std::memory_order_relaxed);
         if (vrs_eligible) Gow3Stats::ub2_vrs_eligible.fetch_add(1, std::memory_order_relaxed);
@@ -1458,6 +1466,14 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
     const u64 counts_offset = count_address != 0 ? count_offset : 0;
     const bool vrs_supported = instance.IsUb2VrsSupported();
     const bool vrs_eligible = vrs_supported && pipeline->IsUb2VrsShaderSafe();
+    if (Gow3Stats::enabled) {
+        if (pipeline->IsUb2DepthOnly())
+            Gow3Stats::ub2_depth_only_draws.fetch_add(1, std::memory_order_relaxed);
+        if (pipeline_cache.GetProfile().uniform_buffer_level == 3 &&
+            (pipeline->UniformBufferMask(Shader::SwStage::Vertex) ||
+             pipeline->UniformBufferMask(Shader::SwStage::Fragment)))
+            Gow3Stats::ub2_qcom_ubo_draws.fetch_add(1, std::memory_order_relaxed);
+    }
     if (vrs_supported && Gow3Stats::enabled) {
         Gow3Stats::ub2_vrs_total.fetch_add(1, std::memory_order_relaxed);
         if (vrs_eligible) Gow3Stats::ub2_vrs_eligible.fetch_add(1, std::memory_order_relaxed);

@@ -19,6 +19,8 @@
 #include "common/elf_info.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
+#include "video_core/renderer_vulkan/ub2_qcom_gpu_policy.h"
+#include <cstdio>
 
 namespace Vulkan {
 
@@ -298,12 +300,47 @@ GraphicsPipeline::GraphicsPipeline(
         });
     }
     stage = u32(Shader::SwStage::Fragment);
-    if (infos[stage]) {
-        shader_stages.emplace_back(vk::PipelineShaderStageCreateInfo{
-            .stage = vk::ShaderStageFlagBits::eFragment,
-            .module = modules[stage],
-            .pName = "main",
-        });
+    const auto* ps = infos[stage];
+    const auto original_fragment = modules[stage];
+#ifdef __ANDROID__
+    const char* depth_opt = std::getenv("GOW3_UB2_DEPTH_ONLY");
+    const char* low_memory = std::getenv("GOW3_ANDROID_8GB_MEMORY");
+    const char* draw_pipe = std::getenv("GOW3_DRAW_PIPE");
+    const bool qcom_qualified = Ub2QcomGpu::Qualified(std::getenv("BB_AOT") != nullptr,
+        instance.GetDriverID() == vk::DriverId::eQualcommProprietary,
+        instance.SupportsSparseBuffers(), low_memory && low_memory[0] == '1',
+        std::getenv("GOW3_ARENA_PAGE_MB") || (draw_pipe && draw_pipe[0] == '1'),
+        instance.GetModelName());
+    // These key members are populated only for real bound color targets.
+    // Zero samples plus zero write masks prove that no color target exists.
+    const bool has_color = std::ranges::any_of(key.color_samples, [](u8 n) { return n != 0; }) ||
+        std::ranges::any_of(key.write_masks, [](auto mask) { return bool(mask); });
+    const bool side_effects = !ps || ps->uses_dma ||
+        std::ranges::any_of(ps->buffers, [](const auto& b) { return b.is_written; }) ||
+        std::ranges::any_of(ps->images, [](const auto& i) { return i.is_written || i.is_atomic; });
+    // Do not trust transient shader metadata on warm-up. The SPIR-V classifier
+    // runs on the loaded module too and rejects all depth/coverage exports.
+    ub2_depth_only = ps && Ub2QcomGpu::DepthOnlyPipeline(
+        qcom_qualified && !(depth_opt && depth_opt[0] == '0'),
+        key.z_format != AmdGpu::DepthBuffer::ZFormat::Invalid,
+        has_color, key.num_samples == 1 && key.depth_samples == 1 &&
+            sdata.multisampling.rasterizationSamples == vk::SampleCountFlagBits::e1,
+        bool(sdata.multisampling.sampleShadingEnable) ||
+            bool(sdata.multisampling.alphaToCoverageEnable) ||
+            bool(sdata.multisampling.alphaToOneEnable) ||
+            runtime_infos[stage].hw.fs.clip_distance_emulation,
+        bool(key.motion_vectors), side_effects, IsUb2ColorExportsOnly(original_fragment));
+#endif
+    if (ps) {
+        if (!ub2_depth_only) {
+            shader_stages.emplace_back(vk::PipelineShaderStageCreateInfo{
+                .stage = vk::ShaderStageFlagBits::eFragment,
+                .module = original_fragment,
+                .pName = "main",
+            });
+        } else {
+            ub2_vrs_shader_safe = false;
+        }
     } else if (runtime_infos[u32(Shader::SwStage::Fragment)].hw.fs.clip_distance_emulation) {
         if (!preloading) {
             const auto& vs = runtime_infos[static_cast<u32>(Shader::SwStage::Vertex)].hw.vs;
@@ -501,6 +538,27 @@ GraphicsPipeline::GraphicsPipeline(
     auto [pipeline_result, pipe] =
         CreateCachedGraphicsPipeline(device, pipeline_cache, pipeline_info, key,
                                      instance.GetPipelineBinaryGlobalKey(), binary_directory);
+    if (ub2_depth_only && (pipeline_result != vk::Result::eSuccess || !pipe)) {
+        // If the driver does not accept a fragmentless depth-only pipeline,
+        // restore exactly the original stage; do not lose the draw.
+        ub2_depth_only = false;
+        shader_stages.emplace_back(vk::PipelineShaderStageCreateInfo{
+            .pNext = instance.IsSubgroupSize64Supported() ? &subgroup_size_ci : nullptr,
+            .stage = vk::ShaderStageFlagBits::eFragment,
+            .module = original_fragment,
+            .pName = "main",
+        });
+        auto original_info = pipeline_info;
+        original_info.stageCount = static_cast<u32>(shader_stages.size());
+        original_info.pStages = shader_stages.data();
+        auto fallback = CreateCachedGraphicsPipeline(device, pipeline_cache, original_info, key,
+            instance.GetPipelineBinaryGlobalKey(), binary_directory);
+        pipeline_result = fallback.result;
+        pipe = std::move(fallback.value);
+    }
+    if (ub2_depth_only)
+        std::printf("UB2_DEPTH_ONLY_PIPELINE hash=%016llx\n",
+                    static_cast<unsigned long long>(ps->pgm_hash));
     ASSERT_MSG(pipeline_result == vk::Result::eSuccess, "Failed to create graphics pipeline: {}",
                vk::to_string(pipeline_result));
     pipeline = std::move(pipe);

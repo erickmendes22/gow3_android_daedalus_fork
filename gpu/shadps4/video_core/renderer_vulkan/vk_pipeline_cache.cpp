@@ -37,6 +37,7 @@
 #include "video_core/renderer_vulkan/vk_pipeline_serialization.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
+#include "video_core/renderer_vulkan/ub2_qcom_gpu_policy.h"
 
 namespace Vulkan {
 
@@ -438,7 +439,25 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
             uniform_buffer_level = static_cast<u8>(level[0] - '0');
         }
     }
-    std::printf("GoW III Turnip uniform buffers: level=%u (0=off, 1=vertex, 2=vertex+fragment)\n",
+    const char* qcom_ubo = std::getenv("GOW3_UB2_QCOM_UBO");
+    const char* low_memory = std::getenv("GOW3_ANDROID_8GB_MEMORY");
+    const char* draw_pipe = std::getenv("GOW3_DRAW_PIPE");
+    const bool qualified = Ub2QcomGpu::Qualified(std::getenv("BB_AOT") != nullptr,
+        instance.GetDriverID() == vk::DriverId::eQualcommProprietary,
+        instance.SupportsSparseBuffers(), low_memory && low_memory[0] == '1',
+        std::getenv("GOW3_ARENA_PAGE_MB") || (draw_pipe && draw_pipe[0] == '1'),
+        instance.GetModelName());
+    if (qualified) {
+        uniform_buffer_level = static_cast<u8>(Ub2QcomGpu::UniformLevel(
+            qualified, instance.HasStandardUniformBufferLayout(),
+            !(qcom_ubo && qcom_ubo[0] == '0'), instance.MaxUniformBufferRange(),
+            instance.MaxGraphicsUniformBufferSlots()));
+        std::printf("UB2_QCOM_UBO level=%u range=%u slots=%u standard_layout=%d\n",
+            unsigned(uniform_buffer_level),
+            Ub2QcomGpu::UniformRange(uniform_buffer_level, instance.MaxUniformBufferRange()),
+            instance.MaxGraphicsUniformBufferSlots(), int(instance.HasStandardUniformBufferLayout()));
+    }
+    std::printf("GoW III uniform buffers: level=%u (0=off, 1=vertex, 2=Turnip vertex+fragment, 3=Qualcomm vertex+fragment)\n",
                 unsigned(uniform_buffer_level));
 #endif
     profile = Shader::Profile{
@@ -448,9 +467,8 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
         .supported_spirv = SpirvVersion1_6,
         .subgroup_size = instance.SubgroupSize(),
         .sparse_page_shift = sparse_page_shift,
-        .uniform_buffer_max_range = uniform_buffer_level
-                                        ? std::min(instance.MaxUniformBufferRange(), 65536u)
-                                        : 0,
+        .uniform_buffer_max_range = Ub2QcomGpu::UniformRange(
+            uniform_buffer_level, instance.MaxUniformBufferRange()),
         .uniform_buffer_alignment = uniform_buffer_level
                                         ? static_cast<u32>(std::max(instance.UniformMinAlignment(),
                                                                     instance.StorageMinAlignment()))

@@ -6,18 +6,28 @@
 #include <unordered_map>
 #include "common/assert.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
+#include "video_core/renderer_vulkan/ub2_qcom_gpu_policy.h"
 
 namespace Vulkan {
 namespace {
 // Only shader creation and pipeline creation touch this map, never draws.
 // Reused handles are overwritten even for non-fragment modules.
 std::mutex ub2_shader_mutex;
-std::unordered_map<VkShaderModule, Ub2Vrs::FragmentClass> ub2_shader_classes;
+struct Ub2ShaderProperties {
+    Ub2Vrs::FragmentClass fragment_class;
+    bool color_exports_only;
+};
+std::unordered_map<VkShaderModule, Ub2ShaderProperties> ub2_shader_classes;
 }
 Ub2Vrs::FragmentClass GetUb2VrsFragmentClass(vk::ShaderModule module) {
     std::scoped_lock lock{ub2_shader_mutex};
     const auto it = ub2_shader_classes.find(static_cast<VkShaderModule>(module));
-    return it == ub2_shader_classes.end() ? Ub2Vrs::FragmentClass::Unknown : it->second;
+    return it == ub2_shader_classes.end() ? Ub2Vrs::FragmentClass::Unknown : it->second.fragment_class;
+}
+bool IsUb2ColorExportsOnly(vk::ShaderModule module) {
+    std::scoped_lock lock{ub2_shader_mutex};
+    const auto it = ub2_shader_classes.find(static_cast<VkShaderModule>(module));
+    return it != ub2_shader_classes.end() && it->second.color_exports_only;
 }
 
 vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device) {
@@ -33,8 +43,11 @@ vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device) {
     static const bool classify = std::getenv("BB_AOT") != nullptr;
     if (classify && module) {
         const auto type = Ub2Vrs::Classify(code);
+        const bool color_exports_only = (type == Ub2Vrs::FragmentClass::Color ||
+            type == Ub2Vrs::FragmentClass::Position) && Ub2QcomGpu::ColorExportsOnly(code);
         std::scoped_lock lock{ub2_shader_mutex};
-        ub2_shader_classes.insert_or_assign(static_cast<VkShaderModule>(module), type);
+        ub2_shader_classes.insert_or_assign(static_cast<VkShaderModule>(module),
+            Ub2ShaderProperties{type, color_exports_only});
     }
 #endif
     return module;

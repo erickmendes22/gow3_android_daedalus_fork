@@ -1,4 +1,4 @@
-name: GoW III UB2 stable 2010818 recovery APK
+name: GoW III UB2 Qualcomm uniform memory and depth-only GPU APK
 
 on:
   push:
@@ -37,6 +37,8 @@ jobs:
           timeout 30s /tmp/ub2-copy-test
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_ub2_vrs_policy.cpp -o /tmp/ub2-vrs-test
           /tmp/ub2-vrs-test
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_ub2_qcom_gpu_policy.cpp -o /tmp/ub2-qcom-gpu-test
+          /tmp/ub2-qcom-gpu-test
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -I cpu tests/test_fex_android_va_probe.cpp -o /tmp/ub2-fex-va-test
           /tmp/ub2-fex-va-test
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_dense_arena_policy.cpp -o /tmp/ub2-dense-test
@@ -86,7 +88,7 @@ jobs:
           bash android-launcher/gradlew -p android-launcher :app:assembleRelease -Pgow3Bionic=true -Pgow3BionicUboTest=true --no-daemon --max-workers=2
           mkdir -p out/ub2-delivery
           bt="$ANDROID_HOME/build-tools/36.0.0"
-          apk=out/ub2-delivery/GoW3-UB2-Stable-Recovery-unsigned.apk
+          apk=out/ub2-delivery/GoW3-UB2-Qcom-GPU-unsigned.apk
           "$bt/zipalign" -P 16 -f 4 android-launcher/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk "$apk"
           "$bt/zipalign" -P 16 -c -v 4 "$apk"
           python3 tools/android/bionic/validate_apk.py "$apk" --aapt "$bt/aapt" --ubo-test
@@ -98,7 +100,7 @@ jobs:
           (cd out/ub2-delivery && sha256sum *.apk apksigner.jar > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: gow3-ub2-stable-recovery-unsigned
+          name: gow3-ub2-qcom-gpu-unsigned
           path: out/ub2-delivery/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4

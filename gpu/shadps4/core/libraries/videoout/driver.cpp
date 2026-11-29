@@ -565,6 +565,12 @@ void VideoOutDriver::Flip(const Request& req) {
                 std::printf("UB2_COMPACT_KICK early=%llu bytes=%llu\n",
                     static_cast<unsigned long long>(compact_kicks),
                     static_cast<unsigned long long>(compact_bytes));
+            const auto qcom_ubo = Gow3Stats::ub2_qcom_ubo_draws.exchange(0);
+            const auto depth_only = Gow3Stats::ub2_depth_only_draws.exchange(0);
+            if (qcom_ubo || depth_only)
+                std::printf("UB2_QCOM_GPU_WORK uniform_draws=%llu fragmentless_depth_draws=%llu\n",
+                    static_cast<unsigned long long>(qcom_ubo),
+                    static_cast<unsigned long long>(depth_only));
             presenter->GetRasterizer().GetPipelineCache().ReportCompilerStats();
             Vulkan::WaitDiagnostics::Report();
             // Frame pacing: spread of the guest flip intervals (judder that the mean hides).
