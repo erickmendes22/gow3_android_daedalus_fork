@@ -51,8 +51,15 @@ class MaliWarmupSafetyTest(unittest.TestCase):
 
 
     def test_cache_serialization_rejects_old_pointer_bearing_format(self):
-        self.assertIn("ShaderMetaVersion = 9u", self.code)
-        self.assertIn("Shader::UniformBufferLevel()", self.code)
+        # The metadata schema may advance, but must never accept the old
+        # pointer-bearing layout or silently omit the UBO mode from its ABI.
+        import re
+        match = re.search(r"ShaderMetaVersion\s*=\s*(\d+)u\s*\+\s*16u\s*\*\s*u32\(Shader::UniformBufferLevel\(\)\)", self.code)
+        self.assertIsNotNone(match)
+        self.assertGreaterEqual(int(match.group(1)), 9)
+        self.assertIn("if (meta_version != Serialization::ShaderMetaVersion)", self.code)
+        self.assertIn("if (binary_version != Serialization::ShaderBinaryVersion)", self.code)
+        self.assertIn("if (version != Serialization::PipelineKeyVersion)", self.code)
         self.assertNotIn("info.Write(this, sizeof(InfoPersistent))", self.code)
         self.assertNotIn("info.Read(this, sizeof(Shader::InfoPersistent))", self.code)
         for name in ("buffers", "images", "samplers", "fmasks"):
