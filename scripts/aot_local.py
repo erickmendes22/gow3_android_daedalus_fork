@@ -251,12 +251,8 @@ def resume_equivalent_shards(work, native_hash, tool_inputs):
             continue
         try:
             context = read_record(other / 'resume-context.json')
-            report = read_record(other / 'aot-report.json')
-            if context:
-                if (context.get('native_sha256') != native_hash or
-                        context.get('tool_inputs') != tool_inputs):
-                    continue
-            elif report.get('boot_sha256') != native_hash:
+            if (context.get('native_sha256') != native_hash or
+                    context.get('tool_inputs') != tool_inputs):
                 continue
             candidates.append((other.stat().st_mtime_ns, other))
         except OSError:

@@ -1,4 +1,4 @@
-name: GoW III UB2 2010836 native-only ARM64, A6xx and Turnip APK
+name: GoW III UB2 2010837 inline ARM64 compilation and validated launch
 
 on:
   push:
@@ -23,10 +23,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-          fetch-depth: 3
-      - name: Require native-only rebuild
+          fetch-depth: 10
+      - name: Verify exact native-runtime reuse eligibility
         id: ui_only
-        run: echo "reuse=false" >> "$GITHUB_OUTPUT"
+        shell: bash
+        run: |
+          base=2ae1b401f77ac97d2319161206e2cd8cf79ff375
+          if git merge-base --is-ancestor "$base" HEAD; then
+            mapfile -t changed < <(git diff --name-only "$base" HEAD)
+            echo "reuse=$(python3 tools/android/bionic/reuse_ub2_aot_launcher_runtime.py eligible "$base" "${changed[@]}")" >> "$GITHUB_OUTPUT"
+          else
+            echo "reuse=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -68,6 +76,9 @@ jobs:
           python3 -m unittest discover -s tests -p test_ub2_aot_local.py
           python3 -m unittest discover -s tests -p test_ub2_regional_patches.py
           python3 -m unittest discover -s tests -p test_ub2_native_only.py
+          python3 -m unittest discover -s tests -p test_ub2_aot_launcher_gate.py
+          javac -d /tmp/ub2-aot-progress android-launcher/app/src/main/java/ro/cobrabm/fexdroid/Arm64Progress.java tests/Arm64ProgressTest.java
+          java -cp /tmp/ub2-aot-progress Arm64ProgressTest
           bash -n tools/android/bionic/run-bionic.sh tools/android/bionic/build_runtime.sh
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_dense_arena_policy.cpp -o /tmp/ub2-dense-test
           /tmp/ub2-dense-test
@@ -79,14 +90,14 @@ jobs:
           /tmp/ub2-descriptor-test
       - name: Verify active launcher performance controls
         run: python3 -m unittest discover -s tests -p test_ub2_performance_ui.py
-      - name: Stage exact successful 2010824 native runtime
+      - name: Stage exact 2010836 native runtime with new AOT scripts
         if: steps.ui_only.outputs.reuse == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download 46267640708 --repo "$GITHUB_REPOSITORY" --name gow3-ub2-combined-unsigned --dir out/ub2-ui-base
-          (cd out/ub2-ui-base && sha256sum -c SHA256SUMS)
-          python3 tools/android/bionic/reuse_ub2_ui_runtime.py stage out/ub2-ui-base/GoW3-UB2-Combined-unsigned.apk
+          gh run download 46322296931 --repo "$GITHUB_REPOSITORY" --name gow3-ub2-native-only-unsigned --dir out/ub2-aot-base
+          (cd out/ub2-aot-base && sha256sum -c SHA256SUMS)
+          python3 tools/android/bionic/reuse_ub2_aot_launcher_runtime.py stage out/ub2-aot-base/GoW3-UB2-Native-Only-2010836-unsigned.apk
       - name: Recover SHA-pinned release inputs
         if: steps.ui_only.outputs.reuse != 'true'
         run: |
@@ -137,22 +148,22 @@ jobs:
           bash android-launcher/gradlew -p android-launcher :app:assembleRelease -Pgow3Bionic=true -Pgow3BionicUboTest=true --no-daemon --max-workers=2
           mkdir -p out/ub2-delivery
           bt="$ANDROID_HOME/build-tools/36.0.0"
-          apk=out/ub2-delivery/GoW3-UB2-Native-Only-2010836-unsigned.apk
+          apk=out/ub2-delivery/GoW3-UB2-ARM64-Inline-2010837-unsigned.apk
           "$bt/zipalign" -P 16 -f 4 android-launcher/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk "$apk"
           "$bt/zipalign" -P 16 -c -v 4 "$apk"
           python3 tools/android/bionic/validate_apk.py "$apk" --aapt "$bt/aapt" --ubo-test
           "$bt/aapt" dump badging "$apk" > out/ub2-delivery/badging.txt
-          grep "name='com.gow3.android.bionic.ub2' versionCode='2010836'" out/ub2-delivery/badging.txt
+          grep "name='com.gow3.android.bionic.ub2' versionCode='2010837'" out/ub2-delivery/badging.txt
           unzip -l "$apk" | grep 'lib/arm64-v8a/libbbrecomp.so'
           if [ '${{ steps.ui_only.outputs.reuse }}' = true ]; then
-            python3 tools/android/bionic/reuse_ub2_ui_runtime.py verify out/ub2-ui-base/GoW3-UB2-Combined-unsigned.apk "$apk"
+            python3 tools/android/bionic/reuse_ub2_aot_launcher_runtime.py verify out/ub2-aot-base/GoW3-UB2-Native-Only-2010836-unsigned.apk "$apk"
           fi
           cp "$bt/lib/apksigner.jar" out/ub2-delivery/apksigner.jar
           git rev-parse HEAD > out/ub2-delivery/source-commit.txt
           (cd out/ub2-delivery && sha256sum *.apk apksigner.jar > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: gow3-ub2-native-only-unsigned
+          name: gow3-ub2-arm64-inline-unsigned
           path: out/ub2-delivery/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
