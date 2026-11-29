@@ -57,6 +57,13 @@ GraphicsPipeline::GraphicsPipeline(
     const auto started = Clock::now();
     const vk::Device device = instance.GetDevice();
     std::ranges::copy(infos, stages.begin());
+#ifdef __ANDROID__
+    // Log only AOT modules known to the existing shader classifier. No
+    // draw-time work, new driver queries, or modification of SPIR-V.
+    for (u32 i=0;i<infos.size() && i<modules.size();++i) {
+        if (infos[i] && modules[i]) ReportUb2ShaderCost(modules[i],infos[i]->pgm_hash,i);
+    }
+#endif
     if (!preloading && profile.uniform_buffer_level) {
         for (const auto* stage : stages) {
             if (!stage) {

@@ -753,6 +753,7 @@ public:
     // Unknown commands and raw command buffer access invalidate the producer
     // memo. Only explicitly audited commands may preserve it.
     [[nodiscard]] bool Ub2BindingMemoEnabled() const noexcept { return ub2_binding_memo; }
+    [[nodiscard]] bool Ub2ReadOnlyDepthStoreNone(const RenderState& state) const noexcept;
     [[nodiscard]] u64 GraphicsBindingEpoch() const noexcept { return graphics_bindings.Epoch(); }
     void InvalidateGraphicsBindings() noexcept {
         if (ub2_binding_memo) {
@@ -1043,6 +1044,7 @@ private:
     RenderState render_state;
     bool is_rendering = false;
     bool ub2_binding_memo = false;
+    bool ub2_depth_store_none = false;
     Ub2CpuBindingMemo::State<vk::Pipeline> graphics_bindings;
     Ub2ResourceMemo::State<vk::PipelineLayout> resource_memo;
     // gow3: threaded recording

@@ -1,9 +1,31 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "video_core/renderer_vulkan/ub2_qcom_gpu_policy.h"
+#include "video_core/renderer_vulkan/ub2_shader_cost.h"
 #include <cassert>
 #include <vector>
 using namespace Vulkan::Ub2QcomGpu;
 int main() {
+    static_assert(ReadOnlyDepthStore(true,true,true,true,true,false,false,false));
+    static_assert(ReadOnlyDepthStore(true,true,true,false,false,true,false,false));
+    static_assert(ReadOnlyDepthStore(true,true,false,true,true,false,false,false));
+    static_assert(!ReadOnlyDepthStore(false,true,true,true,true,false,false,false));
+    static_assert(!ReadOnlyDepthStore(true,false,true,true,true,false,false,false));
+    static_assert(!ReadOnlyDepthStore(true,true,false,false,true,false,false,false));
+    static_assert(!ReadOnlyDepthStore(true,true,true,true,false,true,false,false));
+    static_assert(!ReadOnlyDepthStore(true,true,true,true,false,false,false,false));
+    static_assert(!ReadOnlyDepthStore(true,true,true,true,true,false,true,false));
+    static_assert(!ReadOnlyDepthStore(true,true,true,true,true,false,false,true));
+    const std::vector<std::uint32_t> census_words{0x07230203,0x00010000,0,32,0,
+        (3u<<16)|16u,1,9,(4u<<16)|61u,1,2,3,(3u<<16)|62u,2,3,
+        (5u<<16)|87u,1,2,3,4,(1u<<16)|252u};
+    const auto census=Vulkan::Ub2ShaderCost::Analyze(census_words);
+    assert(census.valid && census.early_tests==1 && census.loads==1 &&
+           census.stores==1 && census.sampling==1 && census.kills==1 &&
+           census.instructions==5);
+    auto malformed=census_words;
+    malformed.push_back(0);
+    assert(!Vulkan::Ub2ShaderCost::Analyze(malformed).valid);
+
     static_assert(Qualified(true,true,true,false,false,"Adreno (TM) 840"));
     static_assert(!Qualified(true,true,true,false,false,"Adreno (TM) 660"));
     static_assert(!Qualified(true,true,true,true,false,"Adreno (TM) 840"));

@@ -4170,7 +4170,7 @@ void Rasterizer::MarkPass(const GraphicsPipeline* pipeline, const RenderState& s
     }
     const auto& vs = pipeline->GetStage(Shader::SwStage::Vertex);
     const auto* ps = pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
-    std::array<u64, AmdGpu::NUM_COLOR_BUFFERS + 6> parts{};
+    std::array<u64, AmdGpu::NUM_COLOR_BUFFERS + 8> parts{};
     parts[0] = state.width | u64(state.height) << 32;
     parts[1] = vs.pgm_hash;
     parts[2] = ps ? ps->pgm_hash : 0;
@@ -4194,6 +4194,11 @@ void Rasterizer::MarkPass(const GraphicsPipeline* pipeline, const RenderState& s
         (u64(pipeline->Ub2HostSamples())<<8) | (u64(graphics_key.depth_samples)<<16) |
         (u64(depth_backing)<<24);
     parts[AmdGpu::NUM_COLOR_BUFFERS+5]=color_backing;
+    const auto& db=state.depth_stencil_attachment;
+    const bool depth_store_none=scheduler.Ub2ReadOnlyDepthStoreNone(state);
+    parts[AmdGpu::NUM_COLOR_BUFFERS+6]=u64(db.image_layout);
+    parts[AmdGpu::NUM_COLOR_BUFFERS+7]=u64(db.has_depth) | (u64(db.has_stencil)<<1) |
+        (u64(db.depth_clear)<<2) | (u64(db.stencil_clear)<<3) | (u64(depth_store_none)<<4);
     const u64 key = XXH3_64bits(parts.data(), sizeof(parts));
     profiler->SetPass(key);
     profiler->Mark(key, [&] {
@@ -4204,14 +4209,15 @@ void Rasterizer::MarkPass(const GraphicsPipeline* pipeline, const RenderState& s
                            : std::string{"-"};
             targets += ' ';
         }
-        return fmt::format("pass {}x{} [{}] depth {} first_vs {:016x} first_ps {:016x} guest_samples={} vk_samples={} guest_depth_samples={} backing_depth_samples={} backing_color_samples={:016x}", state.width,
+        return fmt::format("pass {}x{} [{}] depth {} first_vs {:016x} first_ps {:016x} guest_samples={} vk_samples={} guest_depth_samples={} backing_depth_samples={} backing_color_samples={:016x} depth_layout={} depth_clear={} stencil_clear={} depth_store_none={}", state.width,
                            state.height, targets,
                            db_desc.first ? vk::to_string(
                                                texture_cache.GetImage(db_desc.first).info.pixel_format)
                                          : std::string{"-"},
                            vs.pgm_hash, ps ? ps->pgm_hash : 0, unsigned(graphics_key.num_samples),
                            pipeline->Ub2HostSamples(), unsigned(graphics_key.depth_samples),
-                           depth_backing,color_backing);
+                           depth_backing,color_backing,vk::to_string(db.image_layout),
+                           unsigned(db.depth_clear),unsigned(db.stencil_clear),unsigned(depth_store_none));
     });
 }
 
