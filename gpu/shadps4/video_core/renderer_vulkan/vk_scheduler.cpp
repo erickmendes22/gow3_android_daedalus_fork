@@ -47,8 +47,7 @@ Scheduler::Scheduler(const Instance& instance, bool threaded_recording)
         (!attachment_order || attachment_order[0] != '0');
     const char* g720_attachment_order = std::getenv("GOW3_MALI_G720_ATTACHMENT_ORDER");
     mali_g720_attachment_order = std::getenv("GOW3_ANDROID_PORT") &&
-        instance.GetVendorID() == 0x13B5 &&
-        instance.GetModelName().find("Mali-G720") != std::string_view::npos &&
+        instance.IsMaliG720() &&
         (!g720_attachment_order || g720_attachment_order[0] != '0');
     mali_g720_mc7_attachment_order = mali_g720_attachment_order &&
         instance.GetModelName().ends_with(" MC7") &&

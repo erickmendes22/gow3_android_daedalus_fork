@@ -401,12 +401,15 @@ bool Instance::CreateDevice() {
 
     // Only enable an extension and feature actually advertised by this ICD.
     const char* batch_opt = std::getenv("GOW3_MALI_NATIVE_DRAW_BATCH");
-    if (is_mali && std::getenv("GOW3_ANDROID_PORT") && batch_opt && batch_opt[0] == '1' &&
-        feature_chain.get<vk::PhysicalDeviceMultiDrawFeaturesEXT>().multiDraw &&
-        properties_chain.get<vk::PhysicalDeviceMultiDrawPropertiesEXT>().maxMultiDrawCount > 1 &&
+    const bool batch_requested =
+        std::getenv("GOW3_ANDROID_PORT") && batch_opt && batch_opt[0] == '1';
+    const bool multi_draw_feature =
+        feature_chain.get<vk::PhysicalDeviceMultiDrawFeaturesEXT>().multiDraw;
+    const u32 max_multi_draw =
+        properties_chain.get<vk::PhysicalDeviceMultiDrawPropertiesEXT>().maxMultiDrawCount;
+    if (is_mali && batch_requested && multi_draw_feature && max_multi_draw > 1 &&
         add_extension(VK_EXT_MULTI_DRAW_EXTENSION_NAME)) {
-        native_draw_batch_limit = std::min<u32>(32u,
-            properties_chain.get<vk::PhysicalDeviceMultiDrawPropertiesEXT>().maxMultiDrawCount);
+        native_draw_batch_limit = std::min(32u, max_multi_draw);
     }
     // Optional
     maintenance_5 = add_extension(VK_KHR_MAINTENANCE_5_EXTENSION_NAME) &&
@@ -868,11 +871,16 @@ bool Instance::CreateDevice() {
     device = std::move(dev);
 
     VULKAN_HPP_DEFAULT_DISPATCHER.init(*device);
-    if (native_draw_batch_limit &&
-        (!VULKAN_HPP_DEFAULT_DISPATCHER.vkCmdDrawMultiEXT ||
-         !VULKAN_HPP_DEFAULT_DISPATCHER.vkCmdDrawMultiIndexedEXT)) native_draw_batch_limit = 0;
-    if (is_mali)
-        std::printf("GOW3_MALI_NATIVE_DRAW_BATCH limit=%u\n", native_draw_batch_limit);
+    const bool multi_draw_entry_points = VULKAN_HPP_DEFAULT_DISPATCHER.vkCmdDrawMultiEXT &&
+                                         VULKAN_HPP_DEFAULT_DISPATCHER.vkCmdDrawMultiIndexedEXT;
+    if (!multi_draw_entry_points) native_draw_batch_limit = 0;
+    if (is_mali) {
+        const bool advertised = std::find(available_extensions.begin(), available_extensions.end(),
+                                         VK_EXT_MULTI_DRAW_EXTENSION_NAME) != available_extensions.end();
+        std::printf("GOW3_MALI_NATIVE_DRAW_BATCH limit=%u requested=%d advertised=%d feature=%d "
+                    "device_max=%u entry_points=%d\n", native_draw_batch_limit, batch_requested,
+                    advertised, multi_draw_feature, max_multi_draw, multi_draw_entry_points);
+    }
     if (pipeline_binaries) {
         const auto& dispatch = VULKAN_HPP_DEFAULT_DISPATCHER;
         const bool callable = dispatch.vkGetPipelineKeyKHR && dispatch.vkCreatePipelineBinariesKHR &&

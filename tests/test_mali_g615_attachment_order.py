@@ -21,12 +21,22 @@ class G615AttachmentOrder(unittest.TestCase):
         self.assertIn("u64{1} << 61", scope)
     def test_g720_orders_direct_render_scope_switches(self):
         s = (VK / "vk_scheduler.cpp").read_text()
-        self.assertIn('GetModelName().find("Mali-G720")', s)
+        self.assertIn("instance.IsMaliG720()", s)
         self.assertIn("GOW3_MALI_G720_ATTACHMENT_ORDER", s)
         self.assertIn("mali_g615_attachment_order || (mali_g720_attachment_order && switching_attachments)", s)
         begin = s.split("void Scheduler::BeginRendering", 1)[1].split("void Scheduler::EndRendering", 1)[0]
         self.assertLess(begin.index("EndRendering(true);"), begin.index("is_rendering = true;"))
         self.assertEqual(s.count("EndRendering(true);"), 1)
+
+    def test_g720_is_recognized_under_both_driver_names(self):
+        instance = (VK / "vk_instance.h").read_text()
+        texture_cache = (VK.parent / "texture_cache" / "texture_cache.cpp").read_text()
+        classifier = instance.split("bool IsMaliG720() const", 1)[1].split("\n    }", 1)[0]
+        self.assertIn('model.starts_with("Mali-G720 ")', classifier)
+        self.assertIn('model.starts_with("PanVK-G720 ")', classifier)
+        self.assertLess(classifier.index("vk::DriverId::eMesaPanvk"), classifier.index('"PanVK-G720"'))
+        self.assertIn("properties.vendorID != 0x13B5", classifier)
+        self.assertEqual(texture_cache.count("instance.IsMaliG720()"), 2)
 
     def test_panvk_mc7_also_orders_transfer_and_submit_boundaries(self):
         scheduler = (VK / "vk_scheduler.cpp").read_text()

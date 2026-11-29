@@ -11,7 +11,9 @@ class NativeBatch(unittest.TestCase):
     def test_feature_gates(self):
         for x in ("PhysicalDeviceMultiDrawFeaturesEXT","maxMultiDrawCount","VK_EXT_MULTI_DRAW_EXTENSION_NAME","device_chain.unlink<vk::PhysicalDeviceMultiDrawFeaturesEXT>","vkCmdDrawMultiEXT","vkCmdDrawMultiIndexedEXT"):
             self.assertIn(x,I)
-        self.assertIn("std::min<u32>(32u",I)
+        self.assertIn("multi_draw_feature && max_multi_draw > 1", I)
+        self.assertIn("std::min(32u, max_multi_draw)", I)
+        self.assertIn("if (!multi_draw_entry_points) native_draw_batch_limit = 0", I)
     def test_real_native_commands_and_ordering(self):
         self.assertIn("dispatch.vkCmdDrawMultiIndexedEXT(",S)
         self.assertIn("dispatch.vkCmdDrawMultiEXT(",S)

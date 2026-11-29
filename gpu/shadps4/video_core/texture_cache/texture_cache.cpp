@@ -1111,7 +1111,7 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
     // GPU-written pixels or an image still bound by the current renderer.
     static const bool fast_mali_bc_retire = [this] {
         const char* opt = std::getenv("GOW3_MALI_BC_ALIAS_RETIRE");
-        const bool g720 = instance.GetModelName().find("Mali-G720") != std::string_view::npos;
+        const bool g720 = instance.IsMaliG720();
         return std::getenv("GOW3_ANDROID_PORT") != nullptr &&
                (opt && (opt[0] == '1' || (opt[0] == '2' && g720)));
     }();
@@ -2780,7 +2780,7 @@ void TextureCache::DeleteImage(ImageId image_id, bool completed_layout_alias) {
         const char* on = std::getenv("GOW3_MALI_EAGER_COMPLETED_RETIRE");
         const char* cpu = std::getenv("GOW3_MALI_CPU_PRESENT");
         const char* pipe = std::getenv("GOW3_DRAW_PIPE");
-        const bool g720 = instance.GetModelName().find("Mali-G720") != std::string_view::npos;
+        const bool g720 = instance.IsMaliG720();
         return cpu && cpu[0] == '1' && (!on || on[0] == '1' || (on[0] == '2' && g720)) &&
                !(pipe && pipe[0] == '1') &&
                instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5;
