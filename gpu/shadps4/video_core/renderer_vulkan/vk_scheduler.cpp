@@ -1086,8 +1086,13 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
     SyncRecording();
     FlushNativeDrawBatch(current_cmdbuf);
     heavy_phase("recorder-end");
-    // Guest memory copies into staging read by this submission (copy threads).
-    WaitHostCopies();
+    if (info.uses_guest_host_copies) {
+        // Guest uploads must be visible before submission. The local lock
+        // protects this scheduler while the queue accepts ready presentation work.
+        if (mali_unlocked_submit_throttle) lk.unlock();
+        WaitHostCopies();
+        if (mali_unlocked_submit_throttle) lk.lock();
+    }
     heavy_phase("host-copies-end");
     if (mali_submit_sample)
         MaliPerfStats::Record(MaliPerfStats::Stage::SubmitHostCopies, recording_start);

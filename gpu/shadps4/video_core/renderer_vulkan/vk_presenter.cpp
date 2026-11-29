@@ -1462,6 +1462,9 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
                                    vk::PipelineStageFlagBits::eAllCommands,
                                    {}, {}, {}, restore_frame);
         SubmitInfo cpu_info{};
+        // This command buffer only reads the prepared Vulkan frame. Its
+        // ready timeline orders any guest uploads used to produce that frame.
+        cpu_info.uses_guest_host_copies = false;
         cpu_info.AddWait(frame->ready_semaphore, frame->ready_tick);
         cpu_info.AddSignal(frame->present_done);
         if (mali_perf_sample)

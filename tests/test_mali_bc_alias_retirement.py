@@ -14,14 +14,15 @@ class AliasRetireTest(unittest.TestCase):
   self.assertIn("cache_image.tick_accessed_last != 0",S)
   self.assertIn("scheduler.IsFree(cache_image.tick_accessed_last)",S)
   self.assertIn("!cache_image.binding.is_target && !cache_image.binding.is_bound",S)
-  self.assertIn("False(cache_image.flags & ImageFlagBits::GpuModified)",S)
+  self.assertIn("False(cache_image.flags & (ImageFlagBits::GpuDirty | ImageFlagBits::GpuModified))",S)
  def test_only_mali_and_bc_one_sample_strict_tile_pair(self):
   self.assertIn("vendorID == 0x13B5",S)
   self.assertIn("old_info.props.is_block != image_info.props.is_block",S)
   self.assertIn("old_info.num_samples == 1 && image_info.num_samples == 1",S)
   self.assertIn("u32(old_info.tile_mode) == 8 && u32(image_info.tile_mode) == 13",S)
   self.assertIn("u32(old_info.tile_mode) == 13 && u32(image_info.tile_mode) == 8",S)
-  self.assertIn("GOW3_MALI_BC_ALIAS_RETIRE=${GOW3_MALI_BC_ALIAS_RETIRE:-1}",SH)
+  self.assertIn("GOW3_MALI_BC_ALIAS_RETIRE=${GOW3_MALI_BC_ALIAS_RETIRE:-2}",SH)
+  self.assertIn("opt[0] == '2' && g720",S)
  def test_no_disk_or_view_reinterpretation(self):
   self.assertIn("GOW3_TEXTURE_OVERLAP_LAYOUT_REJECT",S)
   self.assertIn("GOW3_BC_ALIAS_RETIRED",S)

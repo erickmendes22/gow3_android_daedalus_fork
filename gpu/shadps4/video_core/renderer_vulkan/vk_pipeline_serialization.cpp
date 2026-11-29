@@ -1711,9 +1711,16 @@ void PipelineCache::StopWarmUp() {
     }
     background->stopping = true;
     background->pool->Drain();
-    // ponytail: leaked with its parked threads (this runs at exit only): a thread that ended
-    // while the game ran crashed in ntdll (RtlWakeAllConditionVariable). Join them once the
-    // cause is known.
+    if (background->mali) {
+        // Save completed driver work even if the user exits before the live
+        // pump finishes publishing the warmup queue. The worker is now idle.
+        if (!background->finished && background->mali_worker_cache) {
+            MergeMaliWarmupCache(*background->mali_worker_cache);
+        }
+        delete background;
+    }
+    // The desktop path keeps its existing shutdown behavior: joining parked
+    // warmup threads has crashed in RtlWakeAllConditionVariable on Windows.
     background = nullptr;
     Gow3Overlay::SetBackgroundLoading(0, 0);
 }

@@ -329,7 +329,7 @@ case "${GOW3_VULKAN_DRIVER:-}" in
       # tick is already retired. Release those images at the verified tick
       # rather than deferring clean BC handles to an unrelated future tick.
       # =0 preserves the previous deferred-release policy for rollback.
-      export GOW3_MALI_EAGER_COMPLETED_RETIRE=${GOW3_MALI_EAGER_COMPLETED_RETIRE:-0}
+      export GOW3_MALI_EAGER_COMPLETED_RETIRE=${GOW3_MALI_EAGER_COMPLETED_RETIRE:-2}
       # G720 logs isolate repeated 88-232 ms vkAllocateMemory stalls when VMA
       # requests 128/256 MiB. Prefer 32 MiB for ordinary heap blocks, retaining
       # VMA budget/dedicated-allocation checks; set =0 for the original policy.
@@ -348,6 +348,8 @@ case "${GOW3_VULKAN_DRIVER:-}" in
       export GOW3_MALI_PERF_STATS=${GOW3_MALI_PERF_STATS:-1}
       # Lightweight five-second per-frame workload and GPU-thread wait statistics.
       export GOW3_FRAME_STATS=${GOW3_FRAME_STATS:-1}
+      # Count actual guest file reads for Pos050 independently of WAD_STATS allocations.
+      export GOW3_MALI_WAD_IO=${GOW3_MALI_WAD_IO:-1}
       # G720 matched driver/960x540: the 2-worker + deep-queue experiment
       # ran ~5 FPS vs ~6 FPS with the old 1-worker/2-submit baseline.
       # This is a paired configuration regression, not a proof that the

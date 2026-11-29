@@ -74,6 +74,7 @@ struct SubmitInfo {
     u32 num_wait_semas;
     u32 num_signal_semas;
     u64 diagnostic_upload_bytes{}; // CPU breadcrumbs for large upload submissions only
+    bool uses_guest_host_copies{true};
 
     void AddWait(vk::Semaphore semaphore, u64 tick = 1) {
         ASSERT(num_wait_semas < wait_semas.size());

@@ -29,6 +29,21 @@ class R10Priorities(unittest.TestCase):
         self.assertLess(a.index("scheduler.Wait(required)"),a.index("it = download_images.begin()"))
         self.assertIn("pending_readbacks.HasExactVersion",C)
         self.assertIn("if (upcoming_writes) ++gpu_write_epoch",(T/"image.cpp").read_text())
+        self.assertIn("image.last_readback_tick, image.image_uid, image.alias_generation",C)
+        self.assertNotIn("image.last_readback_tick == scheduler.CurrentTick()",C)
+    def test_clean_eviction_keeps_pending_guest_readbacks(self):
+        policy=C.split("bool TextureCache::CanKeepReadbacksOnFree",1)[1].split("void TextureCache::FreeImage",1)[0]
+        for guard in ("mali_exact_readback_ranges && deferred_readbacks", "ImageFlagBits::GpuDirty | ImageFlagBits::GpuModified", "!image.binding.is_bound && !image.binding.is_target"):
+            self.assertIn(guard,policy)
+        free=C.split("void TextureCache::FreeImage",1)[1].split("void TextureCache::DeleteImage",1)[0]
+        self.assertIn("if (!keep_readbacks) {\n        ResolveReadbacks",free)
+        self.assertIn("if (!keep_readbacks) {\n        CancelReadbacks",free)
+        unmap=C.split("void TextureCache::UnmapMemory",1)[1].split("ImageId TextureCache::ResolveDepthOverlap",1)[0]
+        self.assertLess(unmap.index("CancelReadbacks"),unmap.index("FreeImage"))
+        refresh=C.split("void TextureCache::RefreshImage",1)[1].split("void TextureCache::MaybeSubmitTextureBatch",1)[0]
+        self.assertIn("!mali_exact_readback_ranges || maybe_cpu_dirty || (is_gpu_modified && !is_gpu_dirty)",refresh)
+        self.assertLess(refresh.index("ReadbackSource::ImageRefresh"),refresh.index("XXH3_64bits"))
+        self.assertIn("buffer_cache.ObtainBufferForImage",refresh)
     def test_descriptor_and_upload_paths(self):
         self.assertIn("if (!same_descriptors && !writes.empty())",S)
         self.assertIn("if (!same_push) cmdbuf.pushConstants",S)

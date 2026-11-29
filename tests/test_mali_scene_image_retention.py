@@ -70,13 +70,14 @@ class MaliSceneRetentionTests(unittest.TestCase):
         self.assertIn("FreeImage(cache_image_id, clean_alias_retirable);", TEXTURE)
         header = (ROOT / "gpu/shadps4/video_core/texture_cache/texture_cache.h").read_text()
         self.assertIn("void FreeImage(ImageId image_id, bool completed_layout_alias = false)", header)
-        self.assertIn("DeleteImage(image_id, completed_layout_alias);", header)
+        self.assertIn("DeleteImage(image_id, completed_layout_alias);", TEXTURE)
         expand = TEXTURE.split("ImageId TextureCache::ExpandImage", 1)[1].split(
             "ImageId TextureCache::FindImage", 1)[0]
         self.assertIn("runtime.CopyImage(&src_image, &new_image);", expand)
         self.assertIn("FreeImage(image_id);", expand)
         self.assertNotIn("FreeImage(image_id, true)", expand)
-        self.assertIn('GOW3_MALI_EAGER_COMPLETED_RETIRE:-0', RUN)
+        self.assertIn('GOW3_MALI_EAGER_COMPLETED_RETIRE:-2', RUN)
+        self.assertIn("on[0] == '2' && g720", body)
         self.assertIn('eager_completed_retire=$GOW3_MALI_EAGER_COMPLETED_RETIRE', RUN)
         self.assertLess(body.index("reclaim();"), body.index("scheduler.DeferOperation(std::move(reclaim))"))
         # Do not introduce blocking waits or GPU-wide drains in image cleanup.

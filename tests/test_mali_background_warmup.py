@@ -148,6 +148,14 @@ class MaliWarmupSafetyTest(unittest.TestCase):
         self.assertIn("return StartBackgroundWarmUp();", self.code)
         self.assertIn("warm.mali_worker_cache", self.code)
 
+    def test_android_shutdown_persists_completed_warmup_work(self):
+        stop = self.code.split("void PipelineCache::StopWarmUp()", 1)[1].split("void PipelineCache::Sync()", 1)[0]
+        self.assertLess(stop.index("background->pool->Drain()"), stop.index("MergeMaliWarmupCache"))
+        self.assertLess(stop.index("MergeMaliWarmupCache"), stop.index("delete background"))
+        self.assertIn("if (!background->finished && background->mali_worker_cache)", stop)
+        sync = self.code.split("void PipelineCache::Sync()", 1)[1]
+        self.assertLess(sync.index("StopWarmUp()"), sync.index("SaveDriverCache()"))
+
 
 if __name__ == "__main__":
     unittest.main()

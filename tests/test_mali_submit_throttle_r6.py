@@ -14,10 +14,17 @@ class SubmitThrottleR6(unittest.TestCase):
         self.assertLess(S.index("work_semaphore.Wait(signal_value - MaxAndroidInFlightSubmissions)"),S.index("lk.lock();"))
         self.assertLess(S.index("lk.lock();"),S.index("const auto reserved = work_semaphore.NextTick();"))
         self.assertLess(S.index("WaitHostCopies();"),S.index("const auto reserved = work_semaphore.NextTick();"))
+        self.assertIn("if (mali_unlocked_submit_throttle) lk.unlock();\n        WaitHostCopies();\n        if (mali_unlocked_submit_throttle) lk.lock();",S)
         self.assertIn("if (!mali_unlocked_submit_throttle) wait_for_capacity();",S)
         self.assertLess(S.index("const auto reserved = work_semaphore.NextTick();"),S.index("GetGraphicsQueue().submit"))
         self.assertNotIn("while (",S)
         self.assertIn("reserved == signal_value",S)
+    def test_present_readback_depends_on_the_rendered_frame(self):
+        present=(V/"vk_presenter.cpp").read_text().split("SubmitInfo cpu_info{};",1)[1].split("cpu_scheduler.Flush(cpu_info);",1)[0]
+        self.assertIn("uses_guest_host_copies{true}",H)
+        self.assertIn("if (info.uses_guest_host_copies)",S)
+        self.assertIn("cpu_info.uses_guest_host_copies = false;",present)
+        self.assertIn("cpu_info.AddWait(frame->ready_semaphore, frame->ready_tick);",present)
     def test_wait_count_and_driver_fallback(self):
         self.assertIn("Gow3Stats::WaitTimer timer{Gow3Stats::tick_wait_ns}",S)
         self.assertIn('WaitDiagnostics::Get().Add("submit_throttle", 0, 0, elapsed)',S)
@@ -29,8 +36,10 @@ class SubmitThrottleR6(unittest.TestCase):
         self.assertIn("caller.file_name(), caller.line(), caller.function_name()",sem)
         self.assertIn("ASSERT_MSG(result == vk::Result::eSuccess",sem)
     def test_texture_cache_integrity_preserved(self):
-        for flag in ("GOW3_MALI_REBIND_RETIRED_MEMORY","GOW3_MALI_BC_ALIAS_RETIRE","GOW3_MALI_EAGER_COMPLETED_RETIRE","GOW3_TEXTURE_HELPER"):
+        for flag in ("GOW3_MALI_REBIND_RETIRED_MEMORY","GOW3_TEXTURE_HELPER"):
             self.assertIn(flag+":-0",RUN)
+        for flag in ("GOW3_MALI_BC_ALIAS_RETIRE","GOW3_MALI_EAGER_COMPLETED_RETIRE"):
+            self.assertIn(flag+":-2",RUN)
         self.assertIn("GOW3_DEFERRED_READBACK:-1",RUN)
         self.assertIn("export GOW3_STALE_READBACK=0",RUN)
 if __name__=="__main__": unittest.main()

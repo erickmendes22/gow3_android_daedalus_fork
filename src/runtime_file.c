@@ -47,13 +47,24 @@ typedef struct {
 _Static_assert(sizeof(GuestStat)==120,"FreeBSD stat layout");
 
 typedef struct { char *names; size_t count, *offsets; unsigned char *types; } Listing;
-typedef struct { int used, host; Listing *dir; size_t position; char path[512]; } File;
+typedef struct {
+    int used, host;
+    Listing *dir;
+    size_t position;
+    char path[512];
+#ifdef __ANDROID__
+    uint64_t wad_read_calls, wad_pread_calls, wad_bytes;
+#endif
+} File;
 typedef struct { char guest[64]; char host[512]; } Mount;
 static File files[MAX_FILES];
 static Mount mounts[MAX_MOUNTS];
 static size_t mount_count, opens, reads, writes, missing;
 static uint64_t bytes_read;
 static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
+#ifdef __ANDROID__
+static size_t wad_open_id[MAX_FILES]; // Published under lock, sampled before host reads.
+#endif
 
 int runtime_file_mount(const char *guest,const char *host) {
     pthread_mutex_lock(&lock);
@@ -244,6 +255,15 @@ static int64_t do_open(const char *guest,int flags,int mode) {
     files[fd]=(File){.used=1,.host=host,.dir=dir};
     snprintf(files[fd].path,sizeof(files[fd].path),"%s",guest);
     ++opens;
+#ifdef __ANDROID__
+    const char *wad_trace = getenv("GOW3_MALI_WAD_IO");
+    const char *basename = strrchr(guest, '/');
+    if (wad_trace && wad_trace[0] == '1' && !dir && game_path(guest) &&
+        strcasestr(basename ? basename + 1 : guest, "pos050")) {
+        __atomic_store_n(&wad_open_id[fd], opens, __ATOMIC_RELEASE);
+        printf("GOW3_MALI_WAD_IO op=open id=%zu fd=%d file=%s\n", opens, fd, guest);
+    }
+#endif
     pthread_mutex_unlock(&lock);
     if (audio_trace() && strstr(guest,"sound/")) printf("Audio trace: open(%s) -> fd %d, %lld bytes\n",guest,fd,(long long)s.st_size);
     const char *mod_trace=getenv("GOW3_MOD_TRACE"), *mod_root=getenv("GOW3_MODS_DIR");
@@ -264,6 +284,14 @@ static int64_t do_close(int fd) {
     pthread_mutex_lock(&lock);
     File *f=get(fd);
     if (!f) { pthread_mutex_unlock(&lock); return -EBADF; }
+#ifdef __ANDROID__
+    const size_t wad_id = __atomic_exchange_n(&wad_open_id[fd], 0, __ATOMIC_ACQ_REL);
+    if (wad_id) {
+        printf("GOW3_MALI_WAD_IO op=close id=%zu fd=%d read=%llu pread=%llu bytes=%llu\n",
+               wad_id, fd, (unsigned long long)f->wad_read_calls,
+               (unsigned long long)f->wad_pread_calls, (unsigned long long)f->wad_bytes);
+    }
+#endif
     if (f->host>=0) close(f->host);
     free_listing(f->dir);
     *f=(File){0};
@@ -275,6 +303,28 @@ static int host_fd(int fd) {
     File *f=get(fd);
     return f ? f->host : -1;
 }
+#ifdef __ANDROID__
+static size_t wad_read_id(int fd) {
+    return fd >= 3 && fd < MAX_FILES ? __atomic_load_n(&wad_open_id[fd], __ATOMIC_ACQUIRE) : 0;
+}
+
+static void report_wad_read(int fd, size_t id, uint64_t bytes, int64_t offset) {
+    if (!id || !bytes) return;
+    pthread_mutex_lock(&lock);
+    // A concurrent close and reopen can recycle the guest descriptor.
+    if (id == wad_read_id(fd)) {
+        File *f = &files[fd];
+        uint64_t calls = offset < 0 ? ++f->wad_read_calls : ++f->wad_pread_calls;
+        f->wad_bytes += bytes;
+        if (calls <= 4 || (calls & 127) == 0) {
+            printf("GOW3_MALI_WAD_IO op=%s id=%zu offset=%lld bytes=%llu total=%llu\n",
+                   offset < 0 ? "read" : "pread", id, (long long)offset,
+                   (unsigned long long)bytes, (unsigned long long)f->wad_bytes);
+        }
+    }
+    pthread_mutex_unlock(&lock);
+}
+#endif
 #ifdef _WIN32
 /* The CRT reads and writes at most INT_MAX bytes per call. */
 static ssize_t host_read(int h,void *buffer,uint64_t size) { return read(h,buffer,(unsigned)(size>0x7ffff000 ? 0x7ffff000 : size)); }
@@ -295,21 +345,33 @@ static void touch_for_write(void *buffer,uint64_t size) {
     }
 }
 static int64_t do_read(int fd,void *buffer,uint64_t size) {
+#ifdef __ANDROID__
+    const size_t wad_id = wad_read_id(fd);
+#endif
     int h=host_fd(fd);
     if (h<0) return -EBADF;
     touch_for_write(buffer,size);
     ssize_t n=host_read(h,buffer,size);
     if (n<0) { if (audio_trace()) printf("Audio trace: read(fd %d, %llu) failed, errno %d\n",fd,(unsigned long long)size,errno); return -errno; }
     __atomic_add_fetch(&reads,1,__ATOMIC_RELAXED); __atomic_add_fetch(&bytes_read,(uint64_t)n,__ATOMIC_RELAXED);
+#ifdef __ANDROID__
+    report_wad_read(fd, wad_id, (uint64_t)n, -1);
+#endif
     return n;
 }
 static int64_t do_pread(int fd,void *buffer,uint64_t size,int64_t offset) {
+#ifdef __ANDROID__
+    const size_t wad_id = wad_read_id(fd);
+#endif
     int h=host_fd(fd);
     if (h<0) return -EBADF;
     touch_for_write(buffer,size);
     ssize_t n=pread(h,buffer,size,offset);
     if (n<0) { if (audio_trace()) printf("Audio trace: pread(fd %d, %llu @%lld) failed, errno %d\n",fd,(unsigned long long)size,(long long)offset,errno); return -errno; }
     __atomic_add_fetch(&reads,1,__ATOMIC_RELAXED); __atomic_add_fetch(&bytes_read,(uint64_t)n,__ATOMIC_RELAXED);
+#ifdef __ANDROID__
+    report_wad_read(fd, wad_id, (uint64_t)n, offset);
+#endif
     return n;
 }
 static int64_t do_write(int fd,const void *buffer,uint64_t size) {

@@ -496,8 +496,9 @@ void TextureCache::ProcessDownloadImages(bool tiny_only) {
             }
             const u64 size = ImageDownloadBytes(image.info, mali_exact_readback_ranges);
             // Strict duplicate suppression only when the GPU producer version,
-            // physical image, and pending copy are all identical. A new GPU
-            // write gets a new alias_generation; zero means unknown.
+            // physical image, and latest pending copy are all identical.
+            // A submitted copy of that version is just as valid as one
+            // recorded in the current tick. A new GPU write changes the epoch.
             static const bool dedup = [] {
                 const char* value = std::getenv("GOW3_MALI_READBACK_VERSION_DEDUP");
                 return value && value[0] == '1';
@@ -507,9 +508,9 @@ void TextureCache::ProcessDownloadImages(bool tiny_only) {
                 image.last_readback_generation == image.alias_generation &&
                 image.last_readback_write_epoch == image.gpu_write_epoch &&
                 image.last_readback_backing == std::bit_cast<u64>(image.GetImage()) &&
-                image.last_readback_tick == scheduler.CurrentTick() &&
                 pending_readbacks.HasExactVersion(image.info.guest_address, size,
-                    scheduler.CurrentTick(), image.image_uid, image.alias_generation, image.gpu_write_epoch)) {
+                    image.last_readback_tick, image.image_uid, image.alias_generation,
+                    image.gpu_write_epoch)) {
                 static u64 skipped = 0;
                 if (++skipped <= 4 || (skipped & 255u) == 0)
                     std::printf("GOW3_MALI_READBACK_VERSION_DEDUP count=%llu\n", (unsigned long long)skipped);
@@ -1917,15 +1918,23 @@ void TextureCache::RefreshImage(Image& image) {
     if (False(image.flags & ImageFlagBits::Dirty) || image.info.num_samples > 1) {
         return;
     }
-    ResolveReadbacks(image.info.guest_address, image.info.guest_size, true,
-                     ReadbackSource::ImageRefresh);
+    const bool maybe_cpu_dirty = True(image.flags & ImageFlagBits::MaybeCpuDirty) &&
+                                 False(image.flags & ImageFlagBits::CpuDirty);
+    const bool is_gpu_modified = True(image.flags & ImageFlagBits::GpuModified);
+    const bool is_gpu_dirty = True(image.flags & ImageFlagBits::GpuDirty);
+    // Guest VA hashing can fault on a protected page. The normal Mali
+    // upload uses ObtainBufferForImage, which resolves the actual bytes
+    // through the backing view before handing them to host copy workers.
+    if (!mali_exact_readback_ranges || maybe_cpu_dirty || (is_gpu_modified && !is_gpu_dirty)) {
+        ResolveReadbacks(image.info.guest_address, image.info.guest_size, true,
+                         ReadbackSource::ImageRefresh);
+    }
     Gow3Stats::Timer timer{Gow3Stats::t_refresh};
 
     RENDERER_TRACE;
     TRACE_HINT(fmt::format("{:x}:{:x}", image.info.guest_address, image.info.guest_size));
 
-    if (True(image.flags & ImageFlagBits::MaybeCpuDirty) &&
-        False(image.flags & ImageFlagBits::CpuDirty)) {
+    if (maybe_cpu_dirty) {
         // MaybeCpuDirty is used only when an image fits inside the single
         // untracked page. Comparing just its first 8x8 texels misses guest
         // writes elsewhere on that same page and incorrectly reuses a stale
@@ -1941,8 +1950,6 @@ void TextureCache::RefreshImage(Image& image) {
 
     const u32 num_layers = image.info.resources.layers;
     const u32 num_mips = image.info.resources.levels;
-    const bool is_gpu_modified = True(image.flags & ImageFlagBits::GpuModified);
-    const bool is_gpu_dirty = True(image.flags & ImageFlagBits::GpuDirty);
 
     u64 recorded_upload_bytes = 0;
     u64 first_upload_byte = image.info.guest_size, last_upload_byte = 0;
@@ -2468,8 +2475,10 @@ void TextureCache::GarbageCollectImages() {
         // ResolveReadbacks and the deletion quota apply only to an image
         // actually being freed. Previously skipped dirty/tiled images used
         // up the deletion quota and triggered avoidable synchronization.
-        ResolveReadbacks(image.info.guest_address, image.info.guest_size, true,
-                         ReadbackSource::CacheCleanup);
+        if (!CanKeepReadbacksOnFree(image)) {
+            ResolveReadbacks(image.info.guest_address, image.info.guest_size, true,
+                             ReadbackSource::CacheCleanup);
+        }
         --num_deletions;
         if (download && mali_gc_batch_download) {
             // Do not change semantics when two GPU images alias the same
@@ -2639,9 +2648,32 @@ void TextureCache::TouchImage(const Image& image) {
     lru_cache.Touch(image.lru_id, gc_tick);
 }
 
+bool TextureCache::CanKeepReadbacksOnFree(const Image& image) const {
+    return mali_exact_readback_ranges && deferred_readbacks &&
+           False(image.flags & (ImageFlagBits::GpuDirty | ImageFlagBits::GpuModified)) &&
+           !image.binding.is_bound && !image.binding.is_target;
+}
+
+void TextureCache::FreeImage(ImageId image_id, bool completed_layout_alias) {
+    const auto& image = slot_images[image_id];
+    const bool keep_readbacks = CanKeepReadbacksOnFree(image);
+    if (!keep_readbacks) {
+        ResolveReadbacks(image.info.guest_address, image.info.guest_size, true,
+                         ReadbackSource::ImageFree);
+    }
+    UntrackImage(image_id);
+    UnregisterImage(image_id);
+    if (!keep_readbacks) {
+        CancelReadbacks(image.info.guest_address, image.info.guest_size, true);
+    }
+    // Queued copies own their staging and page watchers independently of
+    // this image. A clean cache eviction leaves them available to readers.
+    // UnmapMemory explicitly cancels the unmapped bytes before freeing images.
+    DeleteImage(image_id, completed_layout_alias);
+}
+
 void TextureCache::DeleteImage(ImageId image_id, bool completed_layout_alias) {
     Image& image = slot_images[image_id];
-    CancelReadbacks(image.info.guest_address, image.info.guest_size, true);
     ASSERT_MSG(!image.IsTracked(), "Image was not untracked");
     ASSERT_MSG(False(image.flags & ImageFlagBits::Registered), "Image was not unregistered");
 
@@ -2715,7 +2747,8 @@ void TextureCache::DeleteImage(ImageId image_id, bool completed_layout_alias) {
         const char* on = std::getenv("GOW3_MALI_EAGER_COMPLETED_RETIRE");
         const char* cpu = std::getenv("GOW3_MALI_CPU_PRESENT");
         const char* pipe = std::getenv("GOW3_DRAW_PIPE");
-        return cpu && cpu[0] == '1' && (!on || on[0] != '0') &&
+        const bool g720 = instance.GetModelName().find("Mali-G720") != std::string_view::npos;
+        return cpu && cpu[0] == '1' && (!on || on[0] == '1' || (on[0] == '2' && g720)) &&
                !(pipe && pipe[0] == '1') &&
                instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5;
     }();
@@ -2734,7 +2767,7 @@ void TextureCache::DeleteImage(ImageId image_id, bool completed_layout_alias) {
     if (clean_gpu_retired) {
         // UniqueImage::~UniqueImage returns the retired BC image to its exact
         // Vulkan-descriptor pool *now*, instead of after another submission.
-        // RGBA128 without pooling is freed now, reducing live memory pressure.
+        // RGBA128 also returns to its exact pool or is destroyed immediately.
         static u64 early_count = 0;
         ++early_count;
         if (early_count <= 4 || (early_count & 127u) == 0) {

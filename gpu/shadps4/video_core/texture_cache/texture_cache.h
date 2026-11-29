@@ -436,14 +436,8 @@ private:
     /// Touch the image in the LRU cache.
     void TouchImage(const Image& image);
 
-    void FreeImage(ImageId image_id, bool completed_layout_alias = false) {
-        const auto& image = slot_images[image_id];
-        ResolveReadbacks(image.info.guest_address, image.info.guest_size, true,
-                         ReadbackSource::ImageFree);
-        UntrackImage(image_id);
-        UnregisterImage(image_id);
-        DeleteImage(image_id, completed_layout_alias);
-    }
+    bool CanKeepReadbacksOnFree(const Image& image) const;
+    void FreeImage(ImageId image_id, bool completed_layout_alias = false);
 
     void GarbageCollectImages();
     void GarbageCollectSamplers();

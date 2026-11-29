@@ -46,7 +46,7 @@ class MaliVkAllocationPolicy(unittest.TestCase):
         self.assertIn('FreeImage(cache_image_id, clean_alias_retirable);', TEXTURE)
         self.assertIn('completed_layout_alias && mali_eager_completed_retire', TEXTURE)
         self.assertIn('void FreeImage(ImageId image_id, bool completed_layout_alias = false)', HEADER)
-        self.assertIn('DeleteImage(image_id, completed_layout_alias);', HEADER)
+        self.assertIn('DeleteImage(image_id, completed_layout_alias);', TEXTURE)
         self.assertIn('scheduler.GetWorkSemaphore()->IsFree(image.tick_accessed_last)', TEXTURE)
         expand = TEXTURE.split('ImageId TextureCache::ExpandImage', 1)[1].split(
             'ImageId TextureCache::FindImage', 1)[0]

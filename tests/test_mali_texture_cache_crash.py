@@ -39,8 +39,10 @@ class TextureCacheCrash(unittest.TestCase):
         self.assertIn("texture_upload_batch_tick == scheduler.CurrentTick()",runtime)
         self.assertIn("GOW3_MALI_TEXTURE_BATCH_MIB:-16",RUN)
     def test_cache_stability_defaults_preserve_exact_pools(self):
-        for flag in ("GOW3_MALI_REBIND_RETIRED_MEMORY","GOW3_MALI_BC_ALIAS_RETIRE","GOW3_MALI_EAGER_COMPLETED_RETIRE","GOW3_TEXTURE_HELPER"):
+        for flag in ("GOW3_MALI_REBIND_RETIRED_MEMORY","GOW3_TEXTURE_HELPER"):
             self.assertIn(flag+":-0",RUN)
+        for flag in ("GOW3_MALI_BC_ALIAS_RETIRE","GOW3_MALI_EAGER_COMPLETED_RETIRE"):
+            self.assertIn(flag+":-2",RUN)
         for flag in ("GOW3_MALI_BC_IMAGE_POOL","GOW3_MALI_RGBA128_IMAGE_POOL"):
             self.assertIn(flag+":-1",RUN)
         self.assertIn("GOW3_MALI_VMA_BLOCK_MIB:-128",RUN)

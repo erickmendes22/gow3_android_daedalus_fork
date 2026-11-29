@@ -1,4 +1,4 @@
-name: GoW3 Mali R22 - image reuse, wide aliases and G615 ordering
+name: GoW3 Mali R23 - readbacks, image retirement and pipeline cache
 
 on:
   push:
@@ -150,6 +150,8 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_mali_r20_ub2_memory.py' -v || regression_failures=$((regression_failures + 1))
           python3 -m unittest discover -s tests -p 'test_mali_g615_attachment_order.py' -v || regression_failures=$((regression_failures + 1))
           python3 -m unittest discover -s tests -p 'test_mali_r22_image_pool.py' -v || regression_failures=$((regression_failures + 1))
+          python3 -m unittest discover -s tests -p 'test_mali_bc_alias_retirement.py' -v || regression_failures=$((regression_failures + 1))
+          python3 -m unittest discover -s tests -p 'test_mali_scene_image_retention.py' -v || regression_failures=$((regression_failures + 1))
           if [ "$regression_failures" -ne 0 ]; then echo "::error::$regression_failures regression suites failed"; exit 1; fi
           python3 -m compileall -q tools/android/bionic scripts
           "$ANDROID_HOME/build-tools/$GOW3_BUILD_TOOLS/aapt2" compile --dir android-launcher/app/src/main/res -o "$RUNNER_TEMP/resources.zip"
@@ -189,6 +191,7 @@ jobs:
             CMakeFiles/gow3gpu.dir/shadps4/video_core/renderer_vulkan/vk_instance.cpp.o \
             CMakeFiles/gow3gpu.dir/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp.o \
             CMakeFiles/gow3gpu.dir/shadps4/video_core/renderer_vulkan/vk_pipeline_common.cpp.o \
+            CMakeFiles/gow3gpu.dir/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp.o \
             CMakeFiles/gow3gpu.dir/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp.o \
             CMakeFiles/gow3gpu.dir/shadps4/video_core/renderer_vulkan/vk_runtime.cpp.o \
             CMakeFiles/gow3gpu.dir/shadps4/video_core/texture_cache/texture_cache.cpp.o \
@@ -240,7 +243,7 @@ jobs:
           (cd out/release && sha256sum -c God-of-War-III-Mali-Diagnostic-v2.1.8-arm64.apk.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: GoW3-Mali-R22
+          name: GoW3-Mali-R23
           path: |
             out/release/God-of-War-III-Mali-Diagnostic-v2.1.8-arm64.apk
             out/release/God-of-War-III-Mali-Diagnostic-v2.1.8-arm64.apk.sha256
