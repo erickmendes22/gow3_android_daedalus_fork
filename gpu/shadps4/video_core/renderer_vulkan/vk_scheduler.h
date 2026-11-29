@@ -847,6 +847,33 @@ public:
         }
     }
 
+    /// Fill a payload and enqueue its consumer in the same recorder chunk.
+    /// The caller selected deferred recording. Keep that decision for this
+    /// command even if the live recorder toggle changes while filling it.
+    template <typename Fill, typename Func>
+    void RecordWithOwnedData(size_t bytes, size_t alignment, bool preserve_graphics_state,
+                             Fill&& fill, Func&& func) {
+        ASSERT(recording_threaded && !direct_mode);
+        constexpr size_t command_space = 1024;
+        static_assert(sizeof(std::decay_t<Func>) + 128 <= command_space);
+        const size_t required = bytes + alignment + command_space;
+        ASSERT(required <= RecordChunk::Capacity);
+        if (RecordChunk::Capacity - CurrentChunk().Size() < required) RetireChunk();
+        auto* data = static_cast<std::byte*>(CurrentChunk().Allocate(bytes, alignment));
+        fill(data);
+        const bool invalidate = !preserve_graphics_state &&
+            (NativeDrawBatchEnabled() || GraphicsResourceCacheEnabled());
+        const bool pushed = CurrentChunk().Push(
+            [this, data, invalidate, fn = std::forward<Func>(func)](vk::CommandBuffer c) mutable {
+                if (invalidate) {
+                    FlushNativeDrawBatch(c);
+                    last_graphics_resource_layout = vk::PipelineLayout{};
+                }
+                fn(c, data);
+            });
+        ASSERT(pushed);
+    }
+
     /// Copies `data` into recording storage that lives until the command that uses it has
     /// been recorded (the same chunk). With threaded recording off, returns `data` itself.
     template <typename T>

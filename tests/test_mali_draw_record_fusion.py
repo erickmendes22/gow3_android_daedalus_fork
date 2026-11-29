@@ -4,18 +4,23 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 P = (ROOT / "gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.cpp").read_text()
+S = (ROOT / "gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h").read_text()
 WORKFLOW = (ROOT / ".github/workflows/gow3-mali-rebind-native-only.yml").read_text()
 
 class RecordFusionTest(unittest.TestCase):
     def test_push_path_records_both_commands_together(self):
         fn = P.split("void Pipeline::BindResources(", 1)[1].split(
             "std::string Pipeline::GetDebugString", 1)[0]
-        self.assertIn("if (uses_push_descriptors && !set_writes.empty())", fn)
+        self.assertIn("if (uses_push_descriptors && (!set_writes.empty()", fn)
         self.assertIn("if (!scheduler.IsRecordingDeferred())", fn)
-        self.assertIn("scheduler.ReserveRecordData(bytes);", fn)
-        self.assertIn("scheduler.RecordData(std::span<const vk::WriteDescriptorSet>{set_writes});", fn)
-        self.assertIn("[bind_point, layout, writes, stage_flags, push_data]", fn)
-        combined = fn.split("scheduler.Record([bind_point, layout, writes, stage_flags, push_data]", 1)[1].split("});", 1)[0]
+        self.assertEqual(fn.count("scheduler.RecordWithOwnedData(bytes, alignment, cached_graphics, fill,"), 1)
+        owned = S.split("void RecordWithOwnedData(", 1)[1].split("/// Copies `data`", 1)[0]
+        self.assertLess(owned.index("CurrentChunk().Allocate"), owned.index("CurrentChunk().Push"))
+        self.assertIn("if (invalidate)", owned)
+        self.assertIn("std::memcpy(data, set_writes.data(), writes_bytes);", fn)
+        for pointer in ("pBufferInfo", "pImageInfo", "pTexelBufferView"):
+            self.assertIn(f"copy_payload(write.{pointer}, write.descriptorCount)", fn)
+        combined = fn.split("scheduler.RecordWithOwnedData(", 1)[1].split("});", 1)[0]
         self.assertLess(combined.find("cmdbuf.pushConstants"), combined.find("cmdbuf.pushDescriptorSetKHR"))
         self.assertIn("cmdbuf.pushDescriptorSetKHR(bind_point, layout, 0, writes);", combined)
         self.assertIn("return;", fn.split("cmdbuf.pushDescriptorSetKHR(bind_point, layout, 0, writes);", 1)[1])

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <cstring>
 #include <span>
 
 #include <boost/container/small_vector.hpp>
@@ -37,9 +39,11 @@ void Pipeline::BindResources(DescriptorWrites& set_writes,
     // the host-side command/queue allocation is removed.
     if (uses_push_descriptors && (!set_writes.empty() ||
         (!IsCompute() && (scheduler.GraphicsResourceCacheEnabled() || scheduler.NativeDrawBatchEnabled())))) {
+        const bool cached_graphics =
+            !IsCompute() && (scheduler.GraphicsResourceCacheEnabled() || scheduler.NativeDrawBatchEnabled());
         if (!scheduler.IsRecordingDeferred()) {
             // The nondeferred Record() executes immediately; set_writes remains valid.
-            if (!IsCompute() && (scheduler.GraphicsResourceCacheEnabled() || scheduler.NativeDrawBatchEnabled())) {
+            if (cached_graphics) {
                 scheduler.RecordBatchState([&](vk::CommandBuffer cmdbuf) {
                     scheduler.BindGraphicsResourcesCached(cmdbuf, layout, stage_flags, set_writes,
                                                          &push_data, sizeof(push_data));
@@ -52,44 +56,55 @@ void Pipeline::BindResources(DescriptorWrites& set_writes,
             }
             return;
         }
-        // Capture all descriptor payloads in the recording chunk. The final
-        // combined closure must stay in the SAME chunk as those payloads.
-        size_t bytes = set_writes.size() * sizeof(vk::WriteDescriptorSet) + 64;
+        // Keep the writes and their arrays in one allocation in the same
+        // recorder chunk as the command. Copy only the payloads each write uses.
+        constexpr size_t alignment = std::max({alignof(vk::WriteDescriptorSet),
+            alignof(vk::DescriptorBufferInfo), alignof(vk::DescriptorImageInfo),
+            alignof(vk::BufferView)});
+        const auto align_up = [](size_t offset) {
+            return (offset + alignment - 1) & ~(alignment - 1);
+        };
+        const size_t writes_bytes = set_writes.size() * sizeof(vk::WriteDescriptorSet);
+        size_t bytes = writes_bytes;
+        const auto size_payload = [&](const auto* pointer, size_t count) {
+            if (pointer && count) bytes = align_up(bytes) + count * sizeof(*pointer);
+        };
         for (const auto& write : set_writes) {
-            bytes += write.descriptorCount *
-                         (sizeof(vk::DescriptorBufferInfo) + sizeof(vk::DescriptorImageInfo) +
-                          sizeof(vk::BufferView)) +
-                     32;
+            size_payload(write.pBufferInfo, write.descriptorCount);
+            size_payload(write.pImageInfo, write.descriptorCount);
+            size_payload(write.pTexelBufferView, write.descriptorCount);
         }
-        scheduler.ReserveRecordData(bytes);
-        const auto writes = scheduler.RecordData(std::span<const vk::WriteDescriptorSet>{set_writes});
-        auto* patched = const_cast<vk::WriteDescriptorSet*>(writes.data());
-        for (size_t i = 0; i < writes.size(); ++i) {
-            auto& write = patched[i];
-            if (write.pBufferInfo) {
-                write.pBufferInfo =
-                    scheduler.RecordData(std::span{write.pBufferInfo, write.descriptorCount}).data();
+        const auto fill = [&](std::byte* data) {
+            if (set_writes.empty()) return;
+            std::memcpy(data, set_writes.data(), writes_bytes);
+            auto* commands = reinterpret_cast<vk::WriteDescriptorSet*>(data);
+            size_t offset = writes_bytes;
+            const auto copy_payload = [&]<typename T>(const T*& pointer, size_t count) {
+                if (!pointer || !count) return;
+                offset = align_up(offset);
+                const size_t size = count * sizeof(T);
+                std::memcpy(data + offset, pointer, size);
+                pointer = reinterpret_cast<const T*>(data + offset);
+                offset += size;
+            };
+            for (auto& write : std::span{commands, set_writes.size()}) {
+                copy_payload(write.pBufferInfo, write.descriptorCount);
+                copy_payload(write.pImageInfo, write.descriptorCount);
+                copy_payload(write.pTexelBufferView, write.descriptorCount);
             }
-            if (write.pImageInfo) {
-                write.pImageInfo =
-                    scheduler.RecordData(std::span{write.pImageInfo, write.descriptorCount}).data();
-            }
-            if (write.pTexelBufferView) {
-                write.pTexelBufferView =
-                    scheduler.RecordData(std::span{write.pTexelBufferView, write.descriptorCount}).data();
-            }
-        }
-        if (!IsCompute() && (scheduler.GraphicsResourceCacheEnabled() || scheduler.NativeDrawBatchEnabled())) {
-            scheduler.RecordBatchState([this, layout, writes, stage_flags, push_data](vk::CommandBuffer cmdbuf) {
-                scheduler.BindGraphicsResourcesCached(cmdbuf, layout, stage_flags, writes,
-                                                     &push_data, sizeof(push_data));
+        };
+        scheduler.RecordWithOwnedData(bytes, alignment, cached_graphics, fill,
+            [recorder = &scheduler, bind_point, layout, stage_flags, push_data,
+             cached_graphics, count = set_writes.size()](vk::CommandBuffer cmdbuf, const std::byte* data) {
+                const std::span writes{reinterpret_cast<const vk::WriteDescriptorSet*>(data), count};
+                if (cached_graphics) {
+                    recorder->BindGraphicsResourcesCached(cmdbuf, layout, stage_flags, writes,
+                                                          &push_data, sizeof(push_data));
+                } else {
+                    cmdbuf.pushConstants(layout, stage_flags, 0u, sizeof(push_data), &push_data);
+                    cmdbuf.pushDescriptorSetKHR(bind_point, layout, 0, writes);
+                }
             });
-        } else {
-            scheduler.Record([bind_point, layout, writes, stage_flags, push_data](vk::CommandBuffer cmdbuf) {
-                cmdbuf.pushConstants(layout, stage_flags, 0u, sizeof(push_data), &push_data);
-                cmdbuf.pushDescriptorSetKHR(bind_point, layout, 0, writes);
-            });
-        }
         return;
     }
 

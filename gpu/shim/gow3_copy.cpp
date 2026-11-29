@@ -51,19 +51,22 @@ public:
     }
 
     void Async(std::function<void()> task) {
+        bool wake_worker;
         {
             std::scoped_lock lk{mutex};
             const u64 epoch = epoch_base + epochs.size() - 1;
             ++epochs.back().pending;
             ++pending;
             async_tasks.push_back({std::move(task), epoch});
+            wake_worker = sleeping_workers != 0;
         }
-        cv.notify_one();
+        if (wake_worker) cv.notify_one();
         done_cv.notify_all();
     }
 
     void AsyncItems(std::span<const Item> items) {
         if (items.empty()) return;
+        bool wake_workers;
         {
             std::scoped_lock lk{mutex};
             const u64 epoch = epoch_base + epochs.size() - 1;
@@ -72,9 +75,10 @@ public:
             }
             epochs.back().pending += items.size();
             pending += items.size();
+            wake_workers = sleeping_workers != 0;
         }
         // All chunks are independent; let every existing copy worker help.
-        cv.notify_all();
+        if (wake_workers) cv.notify_all();
         done_cv.notify_all();
     }
 
@@ -241,9 +245,16 @@ private:
         u64 seen = 0;
         std::unique_lock lk{mutex};
         while (true) {
-            cv.wait(lk, [&] {
+            const auto ready = [&] {
                 return stop || !async_tasks.empty() || (generation != seen && current);
-            });
+            };
+            // Use the queue mutex for both the predicate and waiter count.
+            // An active worker will see queued work before it can sleep again.
+            if (!ready()) {
+                ++sleeping_workers;
+                cv.wait(lk, ready);
+                --sleeping_workers;
+            }
             if (stop) {
                 return;
             }
@@ -267,6 +278,7 @@ private:
     std::mutex mutex;
     std::condition_variable cv;
     std::condition_variable done_cv;
+    std::size_t sleeping_workers = 0;
     std::shared_ptr<Job> current;
     u64 generation = 0;
     bool stop = false;

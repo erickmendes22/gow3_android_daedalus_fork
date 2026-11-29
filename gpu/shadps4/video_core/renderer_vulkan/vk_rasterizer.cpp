@@ -2759,6 +2759,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
     std::array<u64, TextureSet::MaxImages> serial_hashes;
     PreparedStage serial_images{};
     const PreparedStage* image_prepared = prepared;
+    std::span<const AmdGpu::Image> exact_sharps;
     static const bool inline_sets = [] {
         const char* flag = std::getenv("GOW3_MALI_INLINE_TEXTURE_SETS");
         return flag && flag[0] == '1';
@@ -2770,16 +2771,25 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
             return image.is_written ||
                 image.mip_fallback_mode != Shader::MipStorageFallbackMode::None;
         })) {
+        const bool exact = stage.images.size() <= TextureSet::MaxExactImages &&
+            (stage.sw_stage == Shader::SwStage::Vertex || stage.sw_stage == Shader::SwStage::Fragment) &&
+            std::ranges::none_of(stage.images, [](const auto& image) {
+                return image.is_depth || image.is_atomic;
+            });
         for (u32 i = 0; i < stage.images.size(); ++i) {
             serial_sharps[i] = stage.images[i].GetSharp(stage);
-            serial_hashes[i] = ImageDescHash(serial_sharps[i], stage.images[i]);
+            if (!exact) serial_hashes[i] = ImageDescHash(serial_sharps[i], stage.images[i]);
         }
         serial_images.image_sharps = serial_sharps.data();
-        serial_images.image_hashes = serial_hashes.data();
         serial_images.num_images = static_cast<u32>(stage.images.size());
+        if (exact) {
+            exact_sharps = {serial_sharps.data(), stage.images.size()};
+        } else {
+            serial_images.image_hashes = serial_hashes.data();
+        }
         image_prepared = &serial_images;
     }
-    if (!on_helper && BindTexturesFromSet(stage, image_prepared, first_image_idx, barrier, set_slot)) {
+    if (!on_helper && BindTexturesFromSet(stage, image_prepared, exact_sharps, barrier, set_slot)) {
         // Descriptor writes: one per image (no mip arrays in a memoized set).
         for (u32 i = 0; i < stage.images.size(); ++i) {
             auto& set_write = set_writes[write_index++];
@@ -2822,6 +2832,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
         const auto data_fmt = tsharp.GetDataFmt();
         const auto num_fmt = tsharp.GetNumberFmt();
         if (tsharp.Address() == 0 || data_fmt == AmdGpu::DataFormat::FormatInvalid) {
+            if (!exact_sharps.empty()) set_ok = false;
             if (MaliVisualTrace::Enabled(instance.GetVendorID())) {
                 const auto n = MaliVisualTrace::Add(MaliVisualTrace::Counts::empty_sharps);
                 if (MaliVisualTrace::Sample(n))
@@ -2838,6 +2849,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
 
         if (!memory->IsValidGpuMapping(tsharp.Address(), 0) ||
             !IsKnownFormat(data_fmt, num_fmt)) {
+            if (!exact_sharps.empty()) set_ok = false;
             if (MaliVisualTrace::Enabled(instance.GetVendorID())) {
                 const auto n = MaliVisualTrace::Add(MaliVisualTrace::Counts::invalid_sharps);
                 if (MaliVisualTrace::Sample(n))
@@ -2870,7 +2882,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
                                      mip_fallback_mode == Shader::MipStorageFallbackMode::None;
 
         auto& desc_entry =
-            image_prepared
+            image_prepared && image_prepared->image_hashes
                 ? CachedImageDescEntry(tsharp, image_desc, image_prepared->image_hashes[image_index])
                 : CachedImageDescEntry(tsharp, image_desc);
         // GOW3_SCENE_DEBUG: proxied scene targets this binding reads at the native size, and why.
@@ -3147,7 +3159,8 @@ Rasterizer::BeginSignature Rasterizer::MakeBeginSignature(const GraphicsPipeline
 }
 
 bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedStage* prepared,
-                                     u32 first_image_idx, bool& barrier, TextureSet*& slot) {
+                                     std::span<const AmdGpu::Image> exact_sharps,
+                                     bool& barrier, TextureSet*& slot) {
     const u32 count = static_cast<u32>(stage.images.size());
     if (count == 0 || count > TextureSet::MaxImages ||
         Gow3Toggle::Disabled(Gow3Toggle::TextureSetMemo) || FrameCapture::Active()) {
@@ -3158,15 +3171,13 @@ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedSt
             return false;
         }
     }
-    // The memo was previously unusable with GOW3_PREP_WORKERS=0 because
-    // only worker-prepared draws carried image hashes. For the serial or
-    // lagging-worker path derive precisely the same key from the live
-    // shader sharps. A cache hit still validates the registry generation,
-    // original backing, CPU dirtiness, render-target feedback and upscaler.
-    // No image format or image ownership is changed by this fast path.
+    // Small serial sets fit their full T#s in the existing key storage.
+    // Hash those bytes once and require exact equality before reusing views.
+    // Retain the per-image hashes for prepared and larger sets.
     std::array<u64, TextureSet::MaxImages> inline_hashes{};
     const u64* hashes = prepared ? prepared->image_hashes : nullptr;
-    if (!hashes) {
+    const bool exact = !exact_sharps.empty();
+    if (!exact && !hashes) {
         static const bool mali_inline_sets = [] {
             const char* value = std::getenv("GOW3_MALI_INLINE_TEXTURE_SETS");
             return value && value[0] == '1';
@@ -3181,17 +3192,19 @@ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedSt
         }
         hashes = inline_hashes.data();
     }
-    u64 key = XXH3_64bits_withSeed(hashes, count * sizeof(u64),
+    const auto key_bytes = exact ? std::as_bytes(exact_sharps)
+                                 : std::as_bytes(std::span{hashes, count});
+    u64 key = XXH3_64bits_withSeed(key_bytes.data(), key_bytes.size(),
                                    reinterpret_cast<u64>(&stage));
     key |= 1; // 0 marks an empty slot
     auto& set = texture_sets[key % texture_sets.size()];
     slot = &set;
     const u64 generation = texture_cache.RegistryGeneration();
     const bool match = set.key == key && set.stage == &stage && set.count == count &&
+                       set.exact_sharps == exact &&
                        set.generation == generation &&
                        set.scene_generation == scene_targets->Generation() &&
-                       std::equal(set.hashes.begin(), set.hashes.begin() + count,
-                                  hashes);
+                       std::memcmp(set.key_bytes.data(), key_bytes.data(), key_bytes.size()) == 0;
     if (!match) {
         ++texture_set_why[set.key != key ? 0 : set.generation != generation ? 1 : 3];
         ++texture_set_misses;
@@ -3199,7 +3212,8 @@ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedSt
         set.stage = &stage;
         set.count = 0;
         set.generation = ~0ull;
-        std::copy_n(hashes, count, set.hashes.begin());
+        set.exact_sharps = exact;
+        std::memcpy(set.key_bytes.data(), key_bytes.data(), key_bytes.size());
         return false;
     }
     // Every image still has the backing its view belongs to and needs no refresh.
@@ -3251,7 +3265,6 @@ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedSt
                                    vk::AccessFlagBits2::eShaderRead, entry.range);
         image_infos.emplace_back(VK_NULL_HANDLE, entry.view, image.backing->state.layout);
     }
-    (void)first_image_idx;
     return true;
 }
 

@@ -847,9 +847,8 @@ void Scheduler::BindGraphicsResourcesCached(vk::CommandBuffer cmdbuf,
     ends.clear();
     const auto append = [&](const void* data, size_t size) {
         if (!size) return;
-        const size_t old = key.size();
-        key.resize(old + size);
-        std::memcpy(key.data() + old, data, size);
+        const auto* bytes = static_cast<const u8*>(data);
+        key.insert(key.end(), bytes, bytes + size);
     };
     bool cacheable = GraphicsResourceCacheEnabled() || NativeDrawBatchEnabled();
     const auto* push_bytes = static_cast<const u8*>(push_data);

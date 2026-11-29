@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <cstddef>
+
 #include <boost/container/small_vector.hpp>
 
 #include "common/recursive_lock.h"
@@ -283,7 +285,7 @@ private:
     bool BindResources(const Pipeline* pipeline);
     void BindSamplers(const Shader::Info& stage, const PreparedStage* prepared,
                       Shader::Backend::Bindings& binding, u32& write_index);
-    /// gow3: a stage's resolved textures remembered by its prepared T# hashes
+    /// gow3: a stage's resolved textures remembered by its T# key
     /// (TextureSetMemo): a hit only redoes the per-draw effects (binding flags, transitions).
     struct TextureSetEntry {
         VideoCore::ImageId id{}; ///< after the depth redirect; null descriptor when invalid
@@ -298,8 +300,11 @@ private:
         u64 generation = ~0ull;
         u64 scene_generation = 0; ///< SceneTargets::Generation of the proxy views
         u32 count = 0;
+        bool exact_sharps = false;
         static constexpr u32 MaxImages = 16; ///< larger sets are not memoized
-        std::array<u64, MaxImages> hashes{};
+        static constexpr size_t KeyBytes = MaxImages * sizeof(u64);
+        static constexpr size_t MaxExactImages = KeyBytes / sizeof(AmdGpu::Image);
+        std::array<std::byte, KeyBytes> key_bytes{};
         std::array<TextureSetEntry, MaxImages> entries{};
     };
     std::array<TextureSet, 32768> texture_sets{};
@@ -307,7 +312,8 @@ private:
     std::array<u64, 4> texture_set_why{}; ///< misses: other key, generation, image check, new
     /// Returns true when the stage's images were bound from the memo.
     bool BindTexturesFromSet(const Shader::Info& stage, const PreparedStage* prepared,
-                             u32 first_image_idx, bool& barrier, TextureSet*& slot);
+                             std::span<const AmdGpu::Image> exact_sharps,
+                             bool& barrier, TextureSet*& slot);
     /// The prepared sharps of `stage` in the current prepared draw, if they fit it.
     const PreparedStage* FindPreparedStage(const Shader::Info& stage) const;
     /// Whether the helper may bind textures for this pipeline at all (fixed descriptor layout,
