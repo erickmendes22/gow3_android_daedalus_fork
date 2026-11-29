@@ -36,8 +36,12 @@ void Pipeline::BuildUb2PushTemplate(std::span<const vk::DescriptorSetLayoutBindi
             !(low && low[0] == '1') && !std::getenv("GOW3_ARENA_PAGE_MB");
     }();
     const auto& dispatch = VULKAN_HPP_DEFAULT_DISPATCHER;
-    if (!enabled || !instance.SupportsSparseBuffers() ||
-        instance.GetDriverID() != vk::DriverId::eQualcommProprietary ||
+    // Only extend descriptor update templates to the audited Turnip tier.
+    // Creation failure still falls back to ordinary push descriptors.
+    const bool supported_driver =
+        instance.GetDriverID() == vk::DriverId::eQualcommProprietary ||
+        (instance.GetDriverID() == vk::DriverId::eMesaTurnip && scheduler.Ub2BindingMemoEnabled());
+    if (!enabled || !instance.SupportsSparseBuffers() || !supported_driver ||
         !uses_push_descriptors || bindings.empty() ||
         bindings.size() > Ub2DescriptorPayload::MaxBindings ||
         instance.ApiVersion() < VK_API_VERSION_1_1 ||

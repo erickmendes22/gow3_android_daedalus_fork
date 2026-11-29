@@ -10,6 +10,18 @@ int main() {
     static_assert(!Qualified(true,false,true,false,false,"Adreno (TM) 840"));
     static_assert(!Qualified(true,true,false,false,false,"Adreno (TM) 840"));
     static_assert(!Qualified(true,true,true,false,true,"Adreno (TM) 840"));
+    static_assert(TurnipQualified(true,true,true,false,false,"Turnip Adreno (TM) 840"));
+    static_assert(TurnipQualified(true,true,true,false,false,"Turnip Adreno (TM) 740"));
+    static_assert(!TurnipQualified(true,true,true,false,false,"Turnip Adreno (TM) 660"));
+    static_assert(!TurnipQualified(true,true,false,false,false,"Turnip Adreno (TM) 840"));
+    static_assert(!TurnipQualified(true,true,true,true,false,"Turnip Adreno (TM) 840"));
+    static_assert(!TurnipQualified(true,true,true,false,true,"Turnip Adreno (TM) 840"));
+    static_assert(!TurnipQualified(false,true,true,false,false,"Turnip Adreno (TM) 840"));
+    static_assert(!TurnipQualified(true,false,true,false,false,"Turnip Adreno (TM) 840"));
+    static_assert(!TurnipQualified(true,true,true,false,false,"Mali-G720"));
+    static_assert(PortableQualified(true,false,true,true,false,false,"Turnip Adreno 830"));
+    static_assert(PortableQualified(true,true,false,true,false,false,"Adreno (TM) 840"));
+    static_assert(!PortableQualified(true,false,false,true,false,false,"Adreno 840"));
     static_assert(UniformLevel(true,true,true,65536,12)==3);
     static_assert(!UniformLevel(true,false,true,65536,12));
     static_assert(!UniformLevel(true,true,false,65536,12));

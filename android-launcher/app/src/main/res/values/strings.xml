@@ -372,13 +372,9 @@
     <string name="home_cpu_standard">Standard process (FEX)</string>
     <string name="home_cpu_aot">ARM64 AOT (no TSO)</string>
     <string name="home_cpu_summary">CPU mode · %1$s</string>
-    <string name="param_ub2_msaa">MSAA 1x (experimental)</string>
+    <string name="param_ub2_msaa">MSAA 1x</string>
     <string name="param_desc_ub2_msaa">Single-sample scene patch, discovered on the installed executable. May increase aliasing. Restart required.</string>
-    <string name="param_ub2_effect_vrs">Coarse shading of transparent effects</string>
-    <string name="param_desc_ub2_effect_vrs">Experimental 2x2 VRS for eligible blended geometry on supported Qualcomm GPUs. Does not reduce particle count.</string>
     <string name="param_ub2_texture_lod">Texture LOD +0.5</string>
     <string name="param_desc_ub2_texture_lod">Use coarser mipmaps for eligible world textures. Does not change geometry LOD. Restart required.</string>
-    <string name="ub2_performance_title">Performance options (optional)</string>
-    <string name="ub2_performance_note">Changes take effect the next time the game starts. All three options are off by default.</string>
-    <string name="patch_effect_note_regional">Effect patches are located in the installed executable. Only patches with validated signatures are applied; renderer options also depend on GPU support.</string>
+    <string name="patch_effect_note_regional">Optional patches require a compatible game executable.</string>
 </resources>

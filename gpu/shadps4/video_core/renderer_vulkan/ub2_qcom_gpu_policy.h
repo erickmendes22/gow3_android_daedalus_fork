@@ -13,6 +13,23 @@ constexpr bool Qualified(bool aot, bool proprietary, bool sparse, bool low_memor
         (model.find("Adreno (TM) 8") != std::string_view::npos ||
          model.find("Adreno 8") != std::string_view::npos);
 }
+// Mesa's driver ID must be explicitly checked by the caller. Keep the
+// A6xx, dense arena, low-memory and pipelined-draw paths out of this tier.
+constexpr bool TurnipQualified(bool aot, bool turnip, bool sparse, bool low_memory,
+                               bool dense_override, std::string_view model) {
+    const bool family = model.find("Adreno (TM) 7") != std::string_view::npos ||
+                        model.find("Adreno 7") != std::string_view::npos ||
+                        model.find("Adreno (TM) 8") != std::string_view::npos ||
+                        model.find("Adreno 8") != std::string_view::npos;
+    return aot && turnip && sparse && !low_memory && !dense_override && family;
+}
+// The two callers' driver flags come from VkPhysicalDeviceDriverProperties.
+// Do not use this gate for proprietary-only UBO layouts or memory policy.
+constexpr bool PortableQualified(bool aot, bool proprietary, bool turnip, bool sparse,
+                                 bool low_memory, bool dense_override, std::string_view model) {
+    return Qualified(aot, proprietary, sparse, low_memory, dense_override, model) ||
+           TurnipQualified(aot, turnip, sparse, low_memory, dense_override, model);
+}
 // Level 3 has its own disk cache namespace. Levels 1/2 retain the old Turnip path.
 constexpr unsigned UniformLevel(bool qualified, bool standard_layout, bool enabled,
                                 unsigned max_range, unsigned slots) {

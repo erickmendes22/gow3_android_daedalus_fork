@@ -16,7 +16,7 @@ import com.gow3.android.R
 import com.gow3.android.data.Gow3Ini
 import com.gow3.android.ui.components.LauncherColors
 import com.gow3.android.ui.components.ScreenColumn
-import com.gow3.android.ui.components.Ub2PerformanceOptions
+import androidx.compose.ui.platform.testTag
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -34,6 +34,10 @@ private val options = listOf(
     PatchOption("disable_dynamic_shadows", R.string.param_shadows),
     PatchOption("expand_video_arena", R.string.patch_texture_fix, "1"),
     PatchOption("patch_startup_black_screen", R.string.patch_black_screen, "1"),
+)
+private val ub2Options = listOf(
+    PatchOption("patch_msaa_1x", R.string.param_ub2_msaa),
+    PatchOption("ub2_texture_lod", R.string.param_ub2_texture_lod),
 )
 
 @Composable
@@ -74,17 +78,14 @@ internal fun ModsScreen() {
         Text(stringResource(if (isUb2) R.string.patch_effect_note_regional else R.string.patch_effect_note),
             color = LauncherColors.textMuted, fontSize = 12.sp)
         if (failed) Text(stringResource(R.string.patch_save_failed), color = LauncherColors.gold)
-        if (isUb2) {
-            Text(stringResource(R.string.ub2_performance_title), color = LauncherColors.gold,
-                fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            Ub2PerformanceOptions(ini, enabled = loaded && !saving, onToggle = ::saveOption)
-            Spacer(Modifier.height(10.dp))
-        }
-        for (option in options) {
+        // Keep the original compact patch list. UB2 controls are ordinary
+        // rows, not a second verbose performance panel.
+        for (option in if (isUb2) options + ub2Options else options) {
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(option.label), Modifier.weight(1f), color = LauncherColors.textPrimary)
                 Switch(checked = (ini[option.key] ?: option.default) == "1", enabled = loaded && !saving,
+                    modifier = Modifier.testTag(option.key),
                     onCheckedChange = { checked -> saveOption(option.key, if (checked) "1" else "0") })
             }
         }

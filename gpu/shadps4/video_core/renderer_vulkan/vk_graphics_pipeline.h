@@ -119,7 +119,6 @@ public:
     u32 Ub2WaveRejectMask() const noexcept { return ub2_wave_reject; }
     u32 Ub2WaveStageMask() const noexcept { return ub2_wave_stages; }
     bool IsUb2VrsExtended() const noexcept { return ub2_vrs_extended; }
-    bool IsUb2VrsEffects() const noexcept { return ub2_vrs_effects; }
     vk::Pipeline Ub2CoarseHandle() const noexcept { return *ub2_coarse_pipeline; }
     vk::Pipeline Ub2GuardedHandle(bool coarse, const DescriptorWrites& writes,
                                  const Shader::PushData& push) const noexcept;
@@ -153,7 +152,6 @@ private:
     u32 ub2_wave_reject = 0;
     u32 ub2_wave_stages = 0;
     bool ub2_vrs_extended = false;
-    bool ub2_vrs_effects = false;
     std::array<u16, MaxShaderStages> uniform_buffer_masks{};
     std::optional<const Shader::Gcn::FetchShaderData> fetch_shader{};
     vk::UniquePipeline square_pipeline;

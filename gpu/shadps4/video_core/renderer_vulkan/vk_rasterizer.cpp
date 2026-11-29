@@ -26,6 +26,7 @@
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_gpu_profiler.h"
 #include "video_core/renderer_vulkan/ub2_vrs_policy.h"
+#include "video_core/renderer_vulkan/ub2_qcom_gpu_policy.h"
 #include "gow3_threads.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -119,8 +120,13 @@ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime
 #ifdef __ANDROID__
     const char* direct_memo = std::getenv("GOW3_UB2_DIRECT_TEXTURE_MEMO");
     const char* low_memory = std::getenv("GOW3_ANDROID_8GB_MEMORY");
+    const char* turnip_opt = std::getenv("GOW3_UB2_TURNIP");
+    const bool turnip_direct = Ub2QcomGpu::TurnipQualified(std::getenv("BB_AOT") != nullptr,
+        instance.GetDriverID() == vk::DriverId::eMesaTurnip && !(turnip_opt && turnip_opt[0] == '0'),
+        instance.SupportsSparseBuffers(), low_memory && low_memory[0] == '1',
+        std::getenv("GOW3_ARENA_PAGE_MB") != nullptr, instance.GetModelName());
     if (std::getenv("BB_AOT") && !draw_pipe && !buffer_cache.UsesDenseArenas() &&
-        instance.GetDriverID() == vk::DriverId::eQualcommProprietary &&
+        (instance.GetDriverID() == vk::DriverId::eQualcommProprietary || turnip_direct) &&
         !(low_memory && low_memory[0] == '1') && !std::getenv("GOW3_ARENA_PAGE_MB") &&
         !(direct_memo && direct_memo[0] == '0')) {
         direct_texture_sets.resize(2048);
@@ -1328,7 +1334,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         Ub2Vrs::InactivePredicateCoarse(inactive_predicate_opt,
             scheduler.Ub2BindingMemoEnabled(), true, gpu_predicate,
             predication.ShouldSkipPredicatedPacket(), zpass_counting, zpass_query.has_value(),
-            !pipeline->IsUb2VrsEffects() && !pipeline->IsUb2VrsExtended() &&
+            !pipeline->IsUb2VrsExtended() &&
                 !pipeline->GetGraphicsKey().blend_controls[0].enable,
             bool(regs.depth_control.depth_enable), bool(regs.depth_control.depth_write_enable),
             bool(regs.depth_control.stencil_enable), pipeline->Ub2HostSamples());
@@ -1341,9 +1347,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         !is_display_draw && db_desc.first && state.depth_stencil_attachment.has_depth &&
         regs.depth_control.depth_enable && !regs.depth_render_control.depth_clear_enable &&
         !regs.depth_render_control.stencil_clear_enable && !attachment_feedback_loop &&
-        !predicate_blocks_vrs && !square && !FrameCapture::Active() &&
-        (!pipeline->IsUb2VrsEffects() || (!regs.depth_control.depth_write_enable &&
-            !regs.depth_control.stencil_enable && (num_indices>6 || num_instances>1)));
+        !predicate_blocks_vrs && !square && !FrameCapture::Active();
     const vk::Pipeline handle = (!square && !FrameCapture::Active())
         ? pipeline->Ub2GuardedHandle(coarse,set_writes,push_data)
         : (coarse?pipeline->Ub2CoarseHandle():pipeline->Handle());
@@ -1361,8 +1365,6 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         if (predicate_blocks_vrs) reject|=1u<<9;
         if (square) reject|=1u<<10;
         if (FrameCapture::Active()) reject|=1u<<11;
-        if (pipeline->IsUb2VrsEffects() && (regs.depth_control.depth_write_enable ||
-            regs.depth_control.stencil_enable || (num_indices<=6 && num_instances<=1))) reject|=1u<<12;
         Ub2ObserveCostDraw(pipeline,vrs_eligible,coarse,is_indexed,false,
             bool(regs.depth_control.depth_write_enable),bool(regs.depth_control.stencil_enable),
             pred.predicated,bool(square),bool(regs.depth_control.depth_enable),

@@ -27,6 +27,7 @@ extern "C" int runtime_memory_static_validate(uint64_t, uint64_t, uint64_t);
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
+#include "video_core/renderer_vulkan/ub2_qcom_gpu_policy.h"
 #include "video_core/texture_cache/texture_cache.h"
 
 #include <vk_mem_alloc.h>
@@ -74,8 +75,17 @@ BufferCache::BufferCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& s
     const char* compat_opt = std::getenv("GOW3_ARENA_PAGE_MB");
     // Keep the tested A6xx and every 8 GiB profile byte-for-byte on the
     // existing upload policy. 16 KiB host pages need separate tracking work.
+    // Keep static sparse-memory promotion a separate Turnip A/B until
+    // residency/invalidation has been exercised on that driver.
+    const char* turnip_opt = std::getenv("GOW3_UB2_TURNIP");
+    const char* turnip_static = std::getenv("GOW3_UB2_TURNIP_STATIC");
+    const bool turnip_static_qualified = turnip_static && turnip_static[0] == '1' &&
+        Vulkan::Ub2QcomGpu::TurnipQualified(std::getenv("BB_AOT") != nullptr,
+            instance.GetDriverID() == vk::DriverId::eMesaTurnip && !(turnip_opt && turnip_opt[0] == '0'),
+            instance.SupportsSparseBuffers(), low_opt && low_opt[0] == '1',
+            compat_opt || (pipe_opt && pipe_opt[0] == '1'), instance.GetModelName());
     if (!dense_arenas && std::getenv("BB_AOT") &&
-        instance.GetDriverID() == vk::DriverId::eQualcommProprietary &&
+        (instance.GetDriverID() == vk::DriverId::eQualcommProprietary || turnip_static_qualified) &&
         !(static_opt && static_opt[0] == '0') &&
         !(pipe_opt && pipe_opt[0] == '1') && !(low_opt && low_opt[0] == '1') &&
         !compat_opt && sysconf(_SC_PAGESIZE) == 4096) {

@@ -192,7 +192,8 @@ def derive(game, config, state_path, env, regional_out=None, patches_dir=None, p
                 names, dmem, vblank, reason = [], None, None, 'insufficient-memory-budget'
     if android_port:
         # Renderer quality controls are independent of guest code patches.
-        updates['GOW3_UB2_EFFECT_VRS']='1' if ini.get('ub2_effect_vrs')=='1' else '0'
+        # Retired: ignore an enabled value in an older installation's INI.
+        updates['GOW3_UB2_EFFECT_VRS']='0'
         updates['GOW3_UB2_TEXTURE_LOD']='1' if ini.get('ub2_texture_lod')=='1' else '0'
     if regional:
         physical=env.get('GOW3_DEVICE_MEM_MB','')

@@ -238,25 +238,13 @@ GraphicsPipeline::GraphicsPipeline(
         const bool dual = allow_position && key.num_color_attachments == 2 && key.mrt_mask == 3 &&
                           Ub2Vrs::AllowsCoarse(type, allow_position) &&
                           opaque_color(0) && opaque_color(1);
-        static const bool effect_vrs=[] {
-            const char* opt=std::getenv("GOW3_UB2_EFFECT_VRS");
-            return opt&&opt[0]=='1';
-        }();
-        const bool rgba8=key.num_color_attachments==1 && key.mrt_mask==1 &&
-            key.color_buffers[0].data_format==AmdGpu::DataFormat::Format8_8_8_8 &&
-            (key.color_buffers[0].num_format==AmdGpu::NumberFormat::Unorm ||
-             key.color_buffers[0].num_format==AmdGpu::NumberFormat::Srgb);
-        // Optional coarse shading of actual blended geometry, not a change
-        // in particle count. Only verified color exports with no side effects.
-        const bool effects=effect_vrs && allow_position && scheduler.Ub2BindingMemoEnabled() &&
-            type==Ub2Vrs::FragmentClass::Color && IsUb2ColorExportsOnly(modules[stage]) &&
-            rgba8 && key.blend_controls[0].enable &&
-            !sdata.multisampling.alphaToCoverageEnable && !sdata.multisampling.alphaToOneEnable;
+        // Transparent/blended geometry always remains at native shading rate.
         // Exact advertised sample count; preserve attachment samples and coverage.
         const char* msaa_opt = std::getenv("GOW3_UB2_MSAA_VRS");
         const bool allow_msaa = !(msaa_opt && msaa_opt[0] == '0') &&
-            instance.GetDriverID() == vk::DriverId::eQualcommProprietary &&
-            scheduler.Ub2BindingMemoEnabled() && (single || dual) && !effects && !extended;
+            (instance.GetDriverID() == vk::DriverId::eQualcommProprietary ||
+             instance.GetDriverID() == vk::DriverId::eMesaTurnip) &&
+            scheduler.Ub2BindingMemoEnabled() && (single || dual) && !extended;
         const bool uniform_samples = key.depth_samples == key.num_samples &&
             std::ranges::all_of(key.color_samples, [&](u8 n) {
                 return n == 0 || n == key.num_samples;
@@ -269,13 +257,13 @@ GraphicsPipeline::GraphicsPipeline(
             sdata.multisampling.pSampleMask != nullptr);
         ub2_vrs_reject = 0;
         if (!ps) ub2_vrs_reject |= 1u << 1;
-        if (!(single || dual || extended || effects)) ub2_vrs_reject |= 1u << 2;
+        if (!(single || dual || extended)) ub2_vrs_reject |= 1u << 2;
         if (!rate_ok) ub2_vrs_reject |= 1u << 3;
         if (key.z_format == AmdGpu::DepthBuffer::ZFormat::Invalid) ub2_vrs_reject |= 1u << 4;
         if (key.prim_type != AmdGpu::PrimitiveType::TriangleList &&
             key.prim_type != AmdGpu::PrimitiveType::TriangleStrip) ub2_vrs_reject |= 1u << 5;
         if (key.logic_op != AmdGpu::ColorControl::LogicOp::Copy) ub2_vrs_reject |= 1u << 6;
-        if (key.blend_controls[0].enable && !effects) ub2_vrs_reject |= 1u << 7;
+        if (key.blend_controls[0].enable) ub2_vrs_reject |= 1u << 7;
         if (key.motion_vectors) ub2_vrs_reject |= 1u << 8;
         if (sdata.multisampling.sampleShadingEnable) ub2_vrs_reject |= 1u << 9;
         if (ps && ps->uses_dma) ub2_vrs_reject |= 1u << 10;
@@ -285,8 +273,7 @@ GraphicsPipeline::GraphicsPipeline(
             ub2_vrs_reject |= 1u << 12;
         if (!Ub2Vrs::AllowsCoarse(type, allow_position)) ub2_vrs_reject |= 1u << 13;
         ub2_vrs_shader_safe = ub2_vrs_reject == 0;
-        ub2_vrs_extended=ub2_vrs_shader_safe && (extended || effects);
-        ub2_vrs_effects=ub2_vrs_shader_safe && effects;
+        ub2_vrs_extended=ub2_vrs_shader_safe && extended;
         // Both variants bake their fragment rate. Draws select a handle,
         // avoiding a driver dynamic-state call for every eligible draw.
     }
@@ -359,8 +346,10 @@ GraphicsPipeline::GraphicsPipeline(
     const char* depth_opt = std::getenv("GOW3_UB2_DEPTH_ONLY");
     const char* low_memory = std::getenv("GOW3_ANDROID_8GB_MEMORY");
     const char* draw_pipe = std::getenv("GOW3_DRAW_PIPE");
-    const bool qcom_qualified = Ub2QcomGpu::Qualified(std::getenv("BB_AOT") != nullptr,
+    const char* turnip_opt = std::getenv("GOW3_UB2_TURNIP");
+    const bool portable_qualified = Ub2QcomGpu::PortableQualified(std::getenv("BB_AOT") != nullptr,
         instance.GetDriverID() == vk::DriverId::eQualcommProprietary,
+        instance.GetDriverID() == vk::DriverId::eMesaTurnip && !(turnip_opt && turnip_opt[0] == '0'),
         instance.SupportsSparseBuffers(), low_memory && low_memory[0] == '1',
         std::getenv("GOW3_ARENA_PAGE_MB") || (draw_pipe && draw_pipe[0] == '1'),
         instance.GetModelName());
@@ -374,7 +363,7 @@ GraphicsPipeline::GraphicsPipeline(
     // Do not trust transient shader metadata on warm-up. The SPIR-V classifier
     // runs on the loaded module too and rejects all depth/coverage exports.
     ub2_depth_only = ps && Ub2QcomGpu::DepthOnlyPipeline(
-        qcom_qualified && !(depth_opt && depth_opt[0] == '0'),
+        portable_qualified && !(depth_opt && depth_opt[0] == '0'),
         key.z_format != AmdGpu::DepthBuffer::ZFormat::Invalid,
         has_color, key.num_samples == key.depth_samples &&
             key.num_samples == ub2_host_samples &&
@@ -419,7 +408,7 @@ GraphicsPipeline::GraphicsPipeline(
     bool wave32_enabled=false;
 #ifdef __ANDROID__
     const char* wave_opt=std::getenv("GOW3_UB2_WAVE32");
-    wave32_enabled=qcom_qualified && !(wave_opt&&wave_opt[0]=='0');
+    wave32_enabled=portable_qualified && !(wave_opt&&wave_opt[0]=='0');
 #endif
     // Use wave32 only for supported graphics stages whose complete SPIR-V
     // proves it is independent of the guest's subgroup width.
@@ -695,7 +684,7 @@ GraphicsPipeline::GraphicsPipeline(
         SetObjectName(device, *square_pipeline, "Graphics Pipeline {} squaring pass", debug_str);
     }
 #ifdef __ANDROID__
-    if(qcom_qualified && scheduler.Ub2BindingMemoEnabled() && !needs_square_pass &&
+    if(portable_qualified && scheduler.Ub2BindingMemoEnabled() && !needs_square_pass &&
        !key.motion_vectors) {
         auto variant_stages=shader_stages;
         const auto vertex=std::ranges::find_if(variant_stages,[](const auto& stage){

@@ -36,13 +36,16 @@ Scheduler::Scheduler(const Instance& instance, bool threaded_recording)
     const char* memo = std::getenv("GOW3_UB2_BIND_MEMO");
     const char* low = std::getenv("GOW3_ANDROID_8GB_MEMORY");
     const char* pipe = std::getenv("GOW3_DRAW_PIPE");
+    const char* turnip_opt = std::getenv("GOW3_UB2_TURNIP");
+    const bool turnip = instance.GetDriverID() == vk::DriverId::eMesaTurnip &&
+        !(turnip_opt && turnip_opt[0] == '0');
     ub2_binding_memo = threaded_recording &&
-        Ub2QcomGpu::Qualified(std::getenv("BB_AOT") != nullptr,
-            instance.GetDriverID() == vk::DriverId::eQualcommProprietary,
+        Ub2QcomGpu::PortableQualified(std::getenv("BB_AOT") != nullptr,
+            instance.GetDriverID() == vk::DriverId::eQualcommProprietary, turnip,
             instance.SupportsSparseBuffers(), low && low[0] == '1',
             std::getenv("GOW3_ARENA_PAGE_MB") || (pipe && pipe[0] == '1'),
             instance.GetModelName()) && !(memo && memo[0] == '0');
-    std::printf("UB2_CPU_BIND_MEMO enabled=%d\n", int(ub2_binding_memo));
+    std::printf("UB2_CPU_BIND_MEMO enabled=%d turnip=%d\n", int(ub2_binding_memo), int(turnip));
 #endif
     // gow3: GOW3_VK_RECORD_THREAD=0 records on the calling thread.
     const char* env = std::getenv("GOW3_VK_RECORD_THREAD");
