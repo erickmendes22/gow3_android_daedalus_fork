@@ -4,6 +4,13 @@
 #include <cassert>
 using namespace Ub2DescriptorPayload;
 int main() {
+    static_assert(!ShouldKickCompact(24*1024-1, true, 0, true));
+    static_assert(ShouldKickCompact(24*1024, true, 0, true));
+    static_assert(ShouldKickCompact(32*1024-1, true, 0, true));
+    static_assert(!ShouldKickCompact(32*1024, true, 0, true));
+    static_assert(!ShouldKickCompact(24*1024, false, 0, true));
+    static_assert(!ShouldKickCompact(24*1024, true, 1, true));
+    static_assert(!ShouldKickCompact(24*1024, true, 0, false));
     static_assert(Matches(2,7,2,7,1,0,false));
     static_assert(!Matches(2,7,3,7,1,0,false));
     static_assert(!Matches(2,7,2,8,1,0,false));

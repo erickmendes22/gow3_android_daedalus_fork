@@ -27,7 +27,7 @@ android {
             manifestPlaceholders["appLabel"] = "God of War III — Daedalus Fork"
             if (bionicUboTest) {
                 applicationId = "com.gow3.android.bionic.ub2"
-                versionCode = 2010817
+                versionCode = 2010818
                 manifestPlaceholders["appLabel"] = "God of War III — Daedalus UB2 Test"
             }
         }

@@ -27,6 +27,7 @@
 #include "video_core/renderer_vulkan/vk_resource_pool.h"
 #include "video_core/renderer_vulkan/vk_semaphore.h"
 #include "video_core/renderer_vulkan/host_copy_wait.h"
+#include "video_core/renderer_vulkan/ub2_descriptor_payload.h"
 
 namespace tracy {
 class VkCtxScope;
@@ -625,6 +626,7 @@ public:
         }
         first = last = nullptr;
         used = 0;
+        has_compact_payload = false;
     }
 
     [[nodiscard]] bool Empty() const noexcept {
@@ -634,6 +636,9 @@ public:
     [[nodiscard]] size_t Size() const noexcept {
         return used;
     }
+
+    void MarkCompactPayload() noexcept { has_compact_payload = true; }
+    [[nodiscard]] bool HasCompactPayload() const noexcept { return has_compact_payload; }
 
 private:
     /// The recording thread last read these cache lines: the first write to each has to take
@@ -669,6 +674,7 @@ private:
     size_t used = 0;
     CommandBase* first{};
     CommandBase* last{};
+    bool has_compact_payload = false;
 };
 
 class Scheduler {
@@ -819,6 +825,9 @@ public:
         const bool pushed = CurrentChunk().Push(
             [owned, fn = std::forward<Func>(func)](vk::CommandBuffer cmd) { fn(cmd, owned); });
         ASSERT(pushed);
+        if constexpr (std::is_same_v<T, Ub2DescriptorPayload::Slot>) {
+            CurrentChunk().MarkCompactPayload();
+        }
     }
 
     /// Hands recorded commands to the recording thread. Called at points where no caller holds

@@ -559,6 +559,12 @@ void VideoOutDriver::Flip(const Request& req) {
                     static_cast<unsigned long long>(template_pushes),
                     static_cast<unsigned long long>(template_descriptors),
                     static_cast<unsigned long long>(template_bytes));
+            const auto compact_kicks = Gow3Stats::ub2_compact_kicks.exchange(0);
+            const auto compact_bytes = Gow3Stats::ub2_compact_kick_bytes.exchange(0);
+            if (template_pushes || compact_kicks)
+                std::printf("UB2_COMPACT_KICK early=%llu bytes=%llu\n",
+                    static_cast<unsigned long long>(compact_kicks),
+                    static_cast<unsigned long long>(compact_bytes));
             presenter->GetRasterizer().GetPipelineCache().ReportCompilerStats();
             Vulkan::WaitDiagnostics::Report();
             // Frame pacing: spread of the guest flip intervals (judder that the mean hides).

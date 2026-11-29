@@ -259,10 +259,24 @@ void Scheduler::KickRecording(bool force) {
         static const bool early_copy_kick = std::getenv("BB_AOT") &&
             (!std::getenv("GOW3_UB2_EARLY_COPY_KICK") ||
              std::getenv("GOW3_UB2_EARLY_COPY_KICK")[0] != '0');
-        if (!early_copy_kick || CurrentChunk().Size() < 16 * 1024 ||
-            queued_chunks.load(std::memory_order_acquire) != 0 ||
-            host_copies_done.Value() >= host_copies_issued) {
-            return;
+        static const bool compact_kick = [] {
+            const char* opt = std::getenv("GOW3_UB2_COMPACT_KICK");
+            return std::getenv("BB_AOT") && !(opt && opt[0] == '0');
+        }();
+        const auto bytes = CurrentChunk().Size();
+        if (bytes < 16 * 1024) return;
+        const auto queued = queued_chunks.load(std::memory_order_acquire);
+        if (queued != 0) return;
+        const bool copy_ready = early_copy_kick &&
+            host_copies_done.Value() < host_copies_issued;
+        const bool compact_ready = Ub2DescriptorPayload::ShouldKickCompact(
+            bytes, CurrentChunk().HasCompactPayload(), queued, compact_kick);
+        if (!copy_ready && !compact_ready) return;
+        // Count only extra handoffs introduced by this policy, not existing
+        // 16 KiB copy-completion kicks or mandatory flushes.
+        if (compact_ready && !copy_ready && Gow3Stats::enabled) {
+            Gow3Stats::ub2_compact_kicks.fetch_add(1, std::memory_order_relaxed);
+            Gow3Stats::ub2_compact_kick_bytes.fetch_add(bytes, std::memory_order_relaxed);
         }
 #else
         return;
