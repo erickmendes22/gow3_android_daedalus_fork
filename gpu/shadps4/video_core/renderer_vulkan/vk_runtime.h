@@ -97,9 +97,7 @@ public:
     bool IsBufferAccessed(const VideoCore::Buffer* handle, u64 offset, u64 size,
                           bool check_read_access = false);
 
-    // Selective flush is restricted to qualified native sparse graphics.
-    // Explicit transfer and synchronization callers keep the original path.
-    void FlushBarriers(bool selective_graphics = false);
+    void FlushBarriers();
 
     /// gow3: runs before this thread changes image state (layouts, pending image
     /// barriers): the rasterizer joins its texture binding helper there (BindHelper).
@@ -123,8 +121,6 @@ private:
     BarrierTracker barrier_tracker;
     VideoCore::Image::Barriers image_barriers;
     vk::MemoryBarrier2 memory_barrier{};
-    bool buffer_hazard_pending = false;
-    unsigned selective_read_epochs = 0;
     // gow3: ranges inserted into barrier_tracker since its last Clear(); re-inserting a
     // contained range is a no-op, and draws re-bind the same ranges constantly.
     struct AccessMemo {

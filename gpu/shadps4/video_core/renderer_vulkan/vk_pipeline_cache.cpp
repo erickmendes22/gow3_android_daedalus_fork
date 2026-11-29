@@ -513,9 +513,6 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
         .supports_shader_stencil_export = instance_.IsShaderStencilExportSupported(),
     };
 
-    const char* shader_opt = std::getenv("GOW3_UB2_HOT_SHADER_OPT");
-    ConfigureUb2ShaderPolicy(instance.GetDevice(), scheduler.Ub2GpuPassPolicy() &&
-        !(shader_opt && shader_opt[0] == '0'));
     const auto driver_data = LoadDriverCache();
     const auto driver_info = vk::PipelineCacheCreateInfo{
         .initialDataSize = driver_data.size(), .pInitialData = driver_data.empty() ? nullptr : driver_data.data()};
@@ -681,9 +678,8 @@ bool PipelineCache::QueueShader(Program& program, HwStage stage, SwStage l_stage
         DumpShader(spv, build->info.pgm_hash, build->info.hw_stage, build->permutation, "spv");
         auto patch = GetShaderPatch(build->info.pgm_hash, build->info.hw_stage,
                                     build->permutation, "spv");
-        const bool patched = patch && EmulatorSettings.IsPatchShaders();
-        build->module = CompileSPV(patched ? *patch : spv,
-                                    instance.GetDevice(), patched ? 0 : build->info.pgm_hash);
+        build->module = CompileSPV(patch && EmulatorSettings.IsPatchShaders() ? *patch : spv,
+                                    instance.GetDevice());
         build->binary = std::move(spv);
         build->ir.reset();
         compiler_pools.Recycle(std::move(build->pools));
@@ -1315,7 +1311,7 @@ vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::Runtim
         LOG_INFO(Loader, "Loaded patch for {} shader {:#x}", info.hw_stage, info.pgm_hash);
         module = CompileSPV(*patch, instance.GetDevice());
     } else {
-        module = CompileSPV(spv, instance.GetDevice(), info.pgm_hash);
+        module = CompileSPV(spv, instance.GetDevice());
     }
 
     RegisterShaderBinary(std::move(spv), info.pgm_hash, perm_idx);

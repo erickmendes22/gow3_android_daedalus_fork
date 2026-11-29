@@ -31,18 +31,6 @@ std::mutex Scheduler::submit_mutex;
 
 Scheduler::Scheduler(const Instance& instance, bool threaded_recording)
     : instance{instance}, work_semaphore{instance}, command_pool{instance, &work_semaphore} {
-#ifdef __ANDROID__
-    const char* opt = std::getenv("GOW3_UB2_GPU_PASS");
-    const char* low = std::getenv("GOW3_ANDROID_8GB_MEMORY");
-    const auto model = instance.GetModelName();
-    ub2_gpu_pass_policy = std::getenv("BB_AOT") && !(opt && opt[0] == '0') &&
-        !(low && low[0] == '1') && !std::getenv("GOW3_ARENA_PAGE_MB") &&
-        instance.GetDriverID() == vk::DriverId::eQualcommProprietary &&
-        instance.SupportsSparseBuffers() && instance.ApiVersion() >= VK_API_VERSION_1_3 &&
-        (model.find("Adreno (TM) 8") != std::string_view::npos ||
-         model.find("Adreno 8") != std::string_view::npos);
-    std::printf("UB2_GPU_PASS policy=%d\n", int(ub2_gpu_pass_policy));
-#endif
     // gow3: GOW3_VK_RECORD_THREAD=0 records on the calling thread.
     const char* env = std::getenv("GOW3_VK_RECORD_THREAD");
     if (threaded_recording && !(env && env[0] == '0')) {
@@ -74,13 +62,6 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
     if (is_rendering && render_state == new_state) {
         return;
     }
-    if (is_rendering && ub2_gpu_pass_policy &&
-        Ub2RenderPolicy::ContinueAfterClear(render_state, new_state)) {
-        render_state = new_state;
-        if (Gow3Stats::enabled)
-            Gow3Stats::ub2_gpu_pass_merges.fetch_add(1, std::memory_order_relaxed);
-        return;
-    }
     EndRendering();
     is_rendering = true;
     render_state = new_state;
@@ -98,24 +79,11 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
     }
 
     const auto& db = render_state.depth_stencil_attachment;
-    // STORE_OP_NONE is valid for strictly read-only attachments with no clear.
-    // Keep STORE for writable and mixed depth/stencil layouts.
-    const bool readonly = db.image_layout == vk::ImageLayout::eDepthStencilReadOnlyOptimal ||
-        (db.image_layout == vk::ImageLayout::eDepthReadOnlyOptimal && !db.has_stencil);
-    const bool skip_store = Ub2RenderPolicy::SkipDepthStore(ub2_gpu_pass_policy,
-        readonly, bool(db.image_view) && (db.has_depth || db.has_stencil),
-        db.depth_clear, db.stencil_clear);
-    if (ub2_gpu_pass_policy && Gow3Stats::enabled) {
-        Gow3Stats::ub2_gpu_pass_begins.fetch_add(1, std::memory_order_relaxed);
-        if (skip_store) Gow3Stats::ub2_gpu_readonly_stores.fetch_add(
-            unsigned(db.has_depth) + unsigned(db.has_stencil), std::memory_order_relaxed);
-    }
-    const auto ds_store = skip_store ? vk::AttachmentStoreOp::eNone : vk::AttachmentStoreOp::eStore;
     const vk::RenderingAttachmentInfo depth_attachment = {
         .imageView = db.image_view,
         .imageLayout = db.image_layout,
         .loadOp = db.depth_clear ? vk::AttachmentLoadOp::eClear : vk::AttachmentLoadOp::eLoad,
-        .storeOp = ds_store,
+        .storeOp = vk::AttachmentStoreOp::eStore,
         .clearValue =
             vk::ClearValue{.depthStencil = vk::ClearDepthStencilValue{.depth = std::bit_cast<float>(
                                                                           db.clear_value[0])}},
@@ -124,7 +92,7 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
         .imageView = db.image_view,
         .imageLayout = db.image_layout,
         .loadOp = db.stencil_clear ? vk::AttachmentLoadOp::eClear : vk::AttachmentLoadOp::eLoad,
-        .storeOp = ds_store,
+        .storeOp = vk::AttachmentStoreOp::eStore,
         .clearValue = vk::ClearValue{.depthStencil =
                                          vk::ClearDepthStencilValue{.stencil = db.clear_value[1]}},
     };
@@ -527,17 +495,7 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
                !(opt_out && opt_out[0] == '1');
     }();
     if (bounded_submit && signal_value > MaxAndroidInFlightSubmissions) {
-        const u64 oldest = signal_value - MaxAndroidInFlightSubmissions;
-        // Publish the remaining commands before an unavoidable GPU wait.
-        // Recorder work can overlap the wait, without changing the limit,
-        // submission order, or guest visibility of any memory.
-        if (ub2_gpu_pass_policy && recording_threaded && !work_semaphore.IsFree(oldest) &&
-            (!full_chunks.empty() || !CurrentChunk().Empty())) {
-            KickRecording(true);
-            if (Gow3Stats::enabled)
-                Gow3Stats::ub2_submit_overlap.fetch_add(1, std::memory_order_relaxed);
-        }
-        work_semaphore.Wait(oldest);
+        work_semaphore.Wait(signal_value - MaxAndroidInFlightSubmissions);
     }
 
 #if TRACY_GPU_ENABLED

@@ -1164,10 +1164,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     }
 
     if (needs_barrier) {
-        runtime.FlushBarriers(scheduler.Ub2GpuPassPolicy() &&
-                              !buffer_cache.UsesDenseArenas() && !draw_pipe &&
-                              !upscaler->Enabled() && !scene_targets->Reduced() &&
-                              !FrameCapture::Active());
+        runtime.FlushBarriers();
     }
 
     // gow3: screen-space (clip disabled) draws into the upscaler's output-size images.
@@ -2884,12 +2881,9 @@ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedSt
         Gow3Toggle::Disabled(Gow3Toggle::TextureSetMemo) || FrameCapture::Active()) {
         return false;
     }
-    // Direct input is constructed only after BindTextures has checked the
-    // same immutable metadata, including is_written and mip fallback.
-    if (!direct) {
-        for (const auto& image : stage.images) {
-            if (image.is_written || image.mip_fallback_mode != Shader::MipStorageFallbackMode::None)
-                return false;
+    for (const auto& image : stage.images) {
+        if (image.is_written || image.mip_fallback_mode != Shader::MipStorageFallbackMode::None) {
+            return false;
         }
     }
     const u64* hashes = direct ? nullptr : prepared->image_hashes;
@@ -2926,8 +2920,6 @@ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedSt
         return false;
     }
     // Every image still has the backing its view belongs to and needs no refresh.
-    const bool proxies_on = !direct && !Gow3Toggle::Disabled(Gow3Toggle::SampleSceneProxies);
-    const bool redirects = !direct && upscaler->Enabled();
     for (u32 i = 0; i < count; ++i) {
         const auto& entry = set.entries[i];
         if (!entry.id) {
@@ -2942,15 +2934,16 @@ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedSt
         const auto& image = texture_cache.GetImage(entry.id);
         // Proxy entries need a current proxy; native entries of a proxied image go through
         // BindTextures, which may sample the proxy instead.
+        const bool proxies_on = !Gow3Toggle::Disabled(Gow3Toggle::SampleSceneProxies);
         if (image.backing != entry.backing || image.binding.needs_rebind ||
             image.binding.is_target || image.binding.force_general || !texture_cache.IsUpToDate(entry.id) ||
-            (direct ? (entry.proxy || image.scene_proxy || image.info.props.is_depth ||
-                       image.depth_id || image.info.guest_address != direct->sharps[i].Address())
-                    : ((entry.proxy ? !proxies_on ||
-                                !scene_targets->ProxyCurrent(image, entry.range.base.level,
-                                                             entry.range.extent.levels)
-                          : image.scene_proxy && proxies_on) ||
-                       (redirects && upscaler->RedirectsSampled(entry.id))))) {
+            (direct && (entry.proxy || image.scene_proxy || image.info.props.is_depth ||
+                        image.depth_id || image.info.guest_address != direct->sharps[i].Address())) ||
+            (entry.proxy ? !proxies_on ||
+                               !scene_targets->ProxyCurrent(image, entry.range.base.level,
+                                                            entry.range.extent.levels)
+                         : image.scene_proxy && proxies_on) ||
+            (upscaler->Enabled() && upscaler->RedirectsSampled(entry.id))) {
             ++texture_set_why[2];
             ++texture_set_misses;
             if (direct) ++direct_texture_misses;
@@ -3300,24 +3293,12 @@ RenderState Rasterizer::BeginRenderingFull(const GraphicsPipeline* pipeline) {
                                     ? vk::ImageLayout::eDepthReadOnlyStencilAttachmentOptimal
                                 : has_stencil ? vk::ImageLayout::eDepthStencilReadOnlyOptimal
                                               : vk::ImageLayout::eDepthReadOnlyOptimal;
-        // Match the actual STORE_OP_NONE policy on read-only depth/stencil
-        // attachments. Do not advertise a write when neither aspect changes.
-        const bool readonly = new_layout == vk::ImageLayout::eDepthStencilReadOnlyOptimal ||
-            (new_layout == vk::ImageLayout::eDepthReadOnlyOptimal &&
-             !regs.depth_buffer.StencilValid());
-        const bool skip_store = !reduced && !upscaler->Enabled() &&
-            Ub2RenderPolicy::SkipDepthStore(scheduler.Ub2GpuPassPolicy(), readonly,
-                regs.depth_buffer.DepthValid() || regs.depth_buffer.StencilValid(),
-                is_depth_clear, is_stencil_clear);
-        vk::AccessFlags2 depth_access = vk::AccessFlagBits2::eDepthStencilAttachmentRead;
-        if (!skip_store)
-            depth_access |= vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
-        else if (Gow3Stats::enabled)
-            Gow3Stats::ub2_readonly_depth_accesses.fetch_add(1, std::memory_order_relaxed);
         if (!reduced) needs_barrier |= runtime.Transit(&image, new_layout,
                                          vk::PipelineStageFlagBits2::eEarlyFragmentTests |
                                              vk::PipelineStageFlagBits2::eLateFragmentTests,
-                                         depth_access, desc.view_info.range);
+                                         vk::AccessFlagBits2::eDepthStencilAttachmentWrite |
+                                             vk::AccessFlagBits2::eDepthStencilAttachmentRead,
+                                         desc.view_info.range);
 
         state.width = std::min<u32>(state.width, image.info.size.width);
         state.height = std::min<u32>(state.height, image.info.size.height);

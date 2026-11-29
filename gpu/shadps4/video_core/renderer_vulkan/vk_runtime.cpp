@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <boost/container/small_vector.hpp>
-#include <cstdlib>
 #include "gow3_toggles.h"
 #include "video_core/buffer_cache/buffer.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
@@ -792,19 +791,10 @@ bool Runtime::IsBufferAccessed(const VideoCore::Buffer* handle, u64 offset, u64 
         .range_start = offset,
         .range_end = offset + size - 1,
     };
-    // AccessBuffer is the only writer insertion path and also accumulates
-    // the write access mask. No tracked writer can exist with an empty mask.
-    const bool qualified = scheduler.Ub2GpuPassPolicy();
-    bool has_access = false;
-    if (!qualified || memory_barrier.srcAccessMask) {
-        has_access = barrier_tracker.FindRange(range, Access::Write);
-    } else if (Gow3Stats::enabled) {
-        Gow3Stats::ub2_no_writer_lookups.fetch_add(1, std::memory_order_relaxed);
-    }
+    bool has_access = barrier_tracker.FindRange(range, Access::Write);
     if (check_read_access && !has_access) {
-        has_access = barrier_tracker.FindRange(range, Access::Read);
+        has_access |= barrier_tracker.FindRange(range, Access::Read);
     }
-    buffer_hazard_pending |= has_access;
     return has_access;
 }
 
@@ -864,27 +854,11 @@ void Runtime::AccessBuffer(const VideoCore::Buffer* handle, u64 offset, u64 size
     memory_barrier.srcAccessMask |= src_access & WRITE_MASK;
 }
 
-void Runtime::FlushBarriers(bool selective_graphics) {
+void Runtime::FlushBarriers() {
     BeforeImageAccess();
     vk::DependencyInfo dep_info{};
-    // An image-only dependency need not wait on unrelated buffer reads.
-    // Keep all read ranges and stages until a real WAR hazard or full flush.
-    // Do not suppress a write dependency or an already detected conflict.
-    static const bool selective_enabled = [] {
-        const char* opt = std::getenv("GOW3_UB2_SELECTIVE_BARRIERS");
-        return !(opt && opt[0] == '0');
-    }();
-    const bool retain_reads = Ub2RenderPolicy::RetainBufferReads(
-        selective_enabled && selective_graphics && scheduler.Ub2GpuPassPolicy(),
-        bool(memory_barrier.srcStageMask), bool(memory_barrier.srcAccessMask),
-        buffer_hazard_pending, selective_read_epochs);
-    if (retain_reads) {
-        ++selective_read_epochs;
-        if (Gow3Stats::enabled)
-            Gow3Stats::ub2_readonly_global_barriers_avoided.fetch_add(1, std::memory_order_relaxed);
-    }
 
-    if (memory_barrier.srcStageMask && !retain_reads) {
+    if (memory_barrier.srcStageMask) {
         dep_info.pMemoryBarriers = &memory_barrier;
         dep_info.memoryBarrierCount = 1U;
     }
@@ -910,15 +884,12 @@ void Runtime::FlushBarriers(bool selective_graphics) {
         cmdbuf.pipelineBarrier2(info);
     });
 
+    memory_barrier.srcStageMask = vk::PipelineStageFlagBits2::eNone;
+    memory_barrier.srcAccessMask = vk::AccessFlagBits2::eNone;
+
     image_barriers.clear();
-    if (!retain_reads) {
-        memory_barrier.srcStageMask = vk::PipelineStageFlagBits2::eNone;
-        memory_barrier.srcAccessMask = vk::AccessFlagBits2::eNone;
-        barrier_tracker.Clear();
-        ++access_epoch;
-        buffer_hazard_pending = false;
-        selective_read_epochs = 0;
-    }
+    barrier_tracker.Clear();
+    ++access_epoch;
 }
 
 } // namespace Vulkan

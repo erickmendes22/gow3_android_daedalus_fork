@@ -19,8 +19,6 @@
 #include "common/elf_info.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
-#include "video_core/renderer_vulkan/ub2_shader_policy.h"
-#include <cstdio>
 
 namespace Vulkan {
 
@@ -468,42 +466,6 @@ GraphicsPipeline::GraphicsPipeline(
         .blendConstants = std::array{1.0f, 1.0f, 1.0f, 1.0f},
     };
 
-    // Select early tests only for a verified hot fragment module and an
-    // opaque, single-sample pipeline. No coverage-changing or side-effecting
-    // shader is eligible. Preserve the exact original module as fallback.
-    vk::UniqueShaderModule early_module;
-    vk::ShaderModule original_fragment{};
-    vk::PipelineShaderStageCreateInfo* early_stage = nullptr;
-    const auto* early_ps = infos[u32(Shader::SwStage::Fragment)];
-    if (early_ps && scheduler.Ub2GpuPassPolicy()) {
-        bool blended = needs_square_pass;
-        for (u32 i = 0; i < key.num_color_attachments; ++i)
-            blended |= bool(key.blend_controls[i].enable);
-        const bool writes_or_dma = early_ps->has_discard || early_ps->uses_dma ||
-            key.motion_vectors ||
-            std::ranges::any_of(early_ps->buffers, [](const auto& b) { return b.is_written; }) ||
-            std::ranges::any_of(early_ps->images, [](const auto& i) { return i.is_written || i.is_atomic; });
-        const char* opt = std::getenv("GOW3_UB2_EARLY_Z");
-        if (Ub2Shader::CanEarlyPipeline(!(opt && opt[0] == '0'),
-                key.z_format != AmdGpu::DepthBuffer::ZFormat::Invalid,
-                key.num_samples == 1 && key.depth_samples <= 1 &&
-                    sdata.multisampling.rasterizationSamples == vk::SampleCountFlagBits::e1,
-                bool(sdata.multisampling.sampleShadingEnable),
-                bool(sdata.multisampling.alphaToCoverageEnable),
-                bool(sdata.multisampling.alphaToOneEnable), blended, writes_or_dma)) {
-            for (auto& stage_info : shader_stages) {
-                if (stage_info.stage != vk::ShaderStageFlagBits::eFragment) continue;
-                early_module = CreateUb2EarlyModule(device, stage_info.module);
-                if (early_module) {
-                    original_fragment = stage_info.module;
-                    early_stage = &stage_info;
-                    stage_info.module = *early_module;
-                }
-                break;
-            }
-        }
-    }
-
     // Required by spec unless VK_EXT_extended_dynamic_state3 is supported.
     // In practice, we use dynamic state for all of it.
     constexpr vk::PipelineDepthStencilStateCreateInfo depth_stencil_info = {};
@@ -539,20 +501,6 @@ GraphicsPipeline::GraphicsPipeline(
     auto [pipeline_result, pipe] =
         CreateCachedGraphicsPipeline(device, pipeline_cache, pipeline_info, key,
                                      instance.GetPipelineBinaryGlobalKey(), binary_directory);
-    if (early_stage) {
-        // Pipeline creation has consumed the temporary module. Keep the VRS
-        // and any secondary pass on their established fragment variant.
-        early_stage->module = original_fragment;
-        if (pipeline_result != vk::Result::eSuccess || !pipe) {
-            auto original = CreateCachedGraphicsPipeline(device, pipeline_cache, pipeline_info, key,
-                instance.GetPipelineBinaryGlobalKey(), binary_directory);
-            pipeline_result = original.result;
-            pipe = std::move(original.value);
-        } else {
-            std::printf("UB2_EARLY_Z_PIPELINE hash=%016llx\n",
-                        static_cast<unsigned long long>(early_ps->pgm_hash));
-        }
-    }
     ASSERT_MSG(pipeline_result == vk::Result::eSuccess, "Failed to create graphics pipeline: {}",
                vk::to_string(pipeline_result));
     pipeline = std::move(pipe);

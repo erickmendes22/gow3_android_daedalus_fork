@@ -28,7 +28,6 @@
 #include "video_core/renderer_vulkan/vk_semaphore.h"
 #include "video_core/renderer_vulkan/host_copy_wait.h"
 #include "video_core/renderer_vulkan/ub2_descriptor_payload.h"
-#include "video_core/renderer_vulkan/ub2_render_policy.h"
 
 namespace tracy {
 class VkCtxScope;
@@ -831,39 +830,6 @@ public:
         }
     }
 
-    // Validate sources before reserving; fill the final chunk directly.
-    template <typename Fill, typename Func>
-    void RecordGeneratedCompactPayload(size_t count, Fill&& fill, Func&& func) {
-        using T = Ub2DescriptorPayload::Slot;
-        ASSERT(count <= Ub2DescriptorPayload::MaxBindings);
-        if (!recording_threaded || direct_mode ||
-            Gow3Toggle::Disabled(Gow3Toggle::ThreadedRecording)) {
-            if (recording_threaded && !direct_mode) {
-                SyncRecording();
-                direct_mode = true;
-            }
-            std::array<T, Ub2DescriptorPayload::MaxBindings> local;
-            std::span<T> dst{local.data(), count};
-            fill(dst);
-            func(current_cmdbuf, std::span<const T>{dst});
-            return;
-        }
-        static_assert(sizeof(std::decay_t<Func>) <= 512);
-        const size_t bytes = count * sizeof(T);
-        const size_t required = bytes + alignof(T) + 1024;
-        ASSERT(required <= RecordChunk::Capacity);
-        if (RecordChunk::Capacity - CurrentChunk().Size() < required) RetireChunk();
-        auto* dst = static_cast<T*>(CurrentChunk().Allocate(bytes, alignof(T)));
-        ASSERT(dst);
-        std::uninitialized_default_construct_n(dst, count);
-        fill(std::span<T>{dst, count});
-        const auto owned = std::span<const T>{dst, count};
-        const bool pushed = CurrentChunk().Push(
-            [owned, fn = std::forward<Func>(func)](vk::CommandBuffer cmd) { fn(cmd, owned); });
-        ASSERT(pushed);
-        CurrentChunk().MarkCompactPayload();
-    }
-
     /// Hands recorded commands to the recording thread. Called at points where no caller holds
     /// the raw command buffer (end of draws and dispatches); small batches are kept.
     void KickRecording(bool force = false);
@@ -906,11 +872,8 @@ public:
 
     /// Whether BeginRendering(state) would start a new render pass.
     [[nodiscard]] bool WillBeginRendering(const RenderState& state) const {
-        return !(is_rendering && (render_state == state ||
-            (ub2_gpu_pass_policy && Ub2RenderPolicy::ContinueAfterClear(render_state, state))));
+        return !(is_rendering && render_state == state);
     }
-
-    [[nodiscard]] bool Ub2GpuPassPolicy() const noexcept { return ub2_gpu_pass_policy; }
 
     /// CommandBuffer() calls that waited for a recording thread (GOW3_FRAME_STATS).
     static inline std::atomic<u64> direct_recordings{0};
@@ -1005,7 +968,6 @@ private:
     std::jthread priority_pending_ops_thread;
     RenderState render_state;
     bool is_rendering = false;
-    bool ub2_gpu_pass_policy = false;
     // gow3: threaded recording
     std::unique_ptr<RecordChunk> record_chunk;
     std::vector<std::unique_ptr<RecordChunk>> full_chunks;
