@@ -61,11 +61,13 @@ class FexNoExecRegression(unittest.TestCase):
         # Require both hooks inside the GPU-enabled, non-AOT guard and no
         # other executable statement in this branch. An unconditional hook,
         # reversed condition or missing FEX hook must fail this regression.
-        self.assertRegex(translated, r'^\s*if\s*\(gpu_enabled\s*&&\s*!getenv\("BB_AOT"\)\)\s*\{\s*install_cheats_fex\(app0, segments, ns, size\);\s*install_auto_qte_fex\(segments, ns, size\);\s*\}\s*
-
-if __name__ == "__main__":
-    unittest.main()
-)
+        expected = [
+            'if (gpu_enabled && !getenv("BB_AOT")) {',
+            'install_cheats_fex(app0, segments, ns, size);',
+            'install_auto_qte_fex(segments, ns, size);',
+            '}',
+        ]
+        self.assertEqual(translated.split(), " ".join(expected).split())
 
 if __name__ == "__main__":
     unittest.main()
