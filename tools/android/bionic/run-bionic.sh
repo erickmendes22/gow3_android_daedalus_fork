@@ -165,8 +165,12 @@ unset GOW3_ANDROID_FSR_FIXED_OUTPUT GOW3_RENDER_RES GOW3_PATCH_INPUT_RES
 export GOW3_UPSCALER=none
 export GOW3_FSR1=0
 export GOW3_RCAS=0
-launch_env=$("$python" "$base/scripts/launch_env.py" --game "$game" --config "$GOW3_CONFIG" --state "$out/graphics_state.json" --shell)
+launch_env=$("$python" "$base/scripts/launch_env.py" --game "$game" --config "$GOW3_CONFIG" \
+    --state "$out/graphics_state.json" --regional-out "$out" \
+    --patches-dir "${GOW3_PATCHES_DIR:-$base/patches}" \
+    --patches-config "${GOW3_PATCHES_CONFIG:-$base/patches.json}" --shell)
 eval "$launch_env"
+cp "$out/patch_status.json" "$base/logs/patch_status.json"
 if [ "${GOW3_ANDROID_8GB_MEMORY:-0}" = 1 ]; then
     export GOW3_DENSE_ARENA_PAGE_MB=16 GOW3_ARENA_LIMIT_MB=768 GOW3_ARENA_RECLAIM_AGE_S=12
     echo "GPU memory policy: 8gb-low-memory (physical=${GOW3_DEVICE_MEM_MB:-unknown} MiB, stream=128 MiB, staging-retain=${GOW3_STAGING_KEEP_MB:-32} MiB per host ring)"
@@ -210,12 +214,11 @@ export GOW3_VBLANK_HZ=${GOW3_VBLANK_HZ:-0}; [ "${GOW3_VBLANK_HZ:-0}" -ge 1 ] 2>/
 echo "Texture integrity: title=${GOW3_GAME_TITLE:-unknown} version=${GOW3_GAME_VERSION:-unknown} patch=${GOW3_PATCH_STATUS:-unknown} shadows=${GOW3_SHADOWS_REQUESTED:-unknown}(${GOW3_SHADOWS_STATUS:-unknown}) readback_linear=${GOW3_READBACK_LINEAR:-1}(${GOW3_READBACK_LINEAR_SOURCE:-unknown}) deferred=${GOW3_DEFERRED_READBACK:-unknown} stale=${GOW3_STALE_READBACK:-unknown} dmem=${GOW3_DMEM_MB}MiB vblank=${GOW3_VBLANK_HZ}Hz turnip=${turnip}"
 profile_file="$out/texture-profile.json"
 profile_supported=false
-[ "${GOW3_PATCH_STATUS:-}" = validated ] && profile_supported=true
+case "${GOW3_PATCH_STATUS:-}" in validated|partial-signature-discovery) profile_supported=true ;; esac
 printf '%s\n' "{\"title_id\":\"${GOW3_GAME_TITLE:-unknown}\",\"app_version\":\"${GOW3_GAME_VERSION:-unknown}\",\"eboot_sha256\":\"${GOW3_EBOOT_SHA256:-unavailable}\",\"supported\":${profile_supported},\"reason\":\"${GOW3_PATCH_STATUS:-unknown}\"}" > "$profile_file"
 "$python" "$base/scripts/texture_diagnostics.py" --out "$out/texture_integrity.json" --profile "$profile_file" --turnip "${turnip}" --dmem "${GOW3_DMEM_MB}" --vblank "${GOW3_VBLANK_HZ}" --vulkan-status "${vulkan_status}"
-"$python" "$base/scripts/patches.py" --out "$out" --extra "${GOW3_PATCHES:-}" \
-    --game-dir "$game" --patches-dir "${GOW3_PATCHES_DIR:-$base/patches}" \
-    --patches-config "${GOW3_PATCHES_CONFIG:-$base/patches.json}"
+# launch_env has already resolved and generated the patch table for this exact
+# eboot. Do not re-add defaults or compile an unvalidated second patch selection.
 
 # The patch compiler has already verified every direct size operand. Hand the
 # resulting raster size to the AHardwareBuffer presenter and let SurfaceControl

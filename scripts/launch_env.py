@@ -21,7 +21,7 @@ def disable_shadows_requested(ini):
     return ini.get('effect_dynamic_shadows', '1') == '0'
 
 
-def derive(game, config, state_path, env):
+def derive(game, config, state_path, env, regional_out=None, patches_dir=None, patches_config=None):
     """Plan one launch.
 
     game:       the game folder (eboot.bin)
@@ -104,13 +104,21 @@ def derive(game, config, state_path, env):
     updates['GOW3_READBACK_LINEAR_SOURCE'] = (
         'override' if 'GOW3_READBACK_LINEAR' in env else 'android-safe-default')
     identity_check = patch_profile_status(game)
-    from patches import CUSA01715_0102_ANDROID_SHA, REFERENCE_SHA256
+    from patches import (CUSA01715_0102_ANDROID_SHA, REFERENCE_SHA256,
+                         game_profile_for, generate_regional_patches)
+    regional = android_port and regional_out is not None
+    regional_profile = game_profile_for(game) if regional else None
+    discover = bool(regional_profile and identity_check['eboot_sha256'])
+    if regional and discover:
+        identity_check = dict(identity_check, supported=True, reason='signature-discovery',
+            eboot_matches=identity_check['eboot_sha256'] in (REFERENCE_SHA256,CUSA01715_0102_ANDROID_SHA),
+            patch_sites_match=None)
     # No preset-to-resolution remapping. GSR2 spatial samples the real
     # resolved guest VideoOut one-to-one at the user-selected resolution.
     # This preserves original game's resolution and the existing 8K validation.
     resolution = graphics['render_resolution']
     if android_port and resolution in graphics_options.DIRECT_RESOLUTIONS:
-        if (identity_check['title_id'] in ('CUSA01623', 'CUSA01715') and
+        if discover or (identity_check['title_id'] in ('CUSA01623', 'CUSA01715') and
             identity_check['reason'] == 'validated' and
             (identity_check['app_version'], identity_check['eboot_sha256']) in (
                 ('01.00', REFERENCE_SHA256), ('01.02', CUSA01715_0102_ANDROID_SHA))):
@@ -125,13 +133,13 @@ def derive(game, config, state_path, env):
     updates['GOW3_SHADOWS_REQUESTED'] = 'off' if shadow_requested else 'on'
     updates['GOW3_SHADOWS_STATUS'] = 'pending' if shadow_requested else 'enabled'
     identity = identity_check
-    profile = game_profile(identity['title_id'])
+    profile = regional_profile if regional else game_profile(identity['title_id'])
     reason = identity['reason'] or 'unknown'
     if identity['reason'] != 'validated':
         # An unknown Android build must never inherit desktop patch names through an env override.
         if profile is None or identity['eboot_matches'] is False:
             updates['GOW3_PATCH_STATUS'] = identity['reason']
-    if profile and identity['reason'] == 'validated':
+    if profile and identity['reason'] in ('validated','signature-discovery'):
         try:
             names = selected_patches(profile[1], profile[2], env.get('GOW3_PATCHES', ''),
                                      env.get('GOW3_PATCHES_ONLY') == '1',
@@ -139,14 +147,14 @@ def derive(game, config, state_path, env):
         except ValueError:
             # Two resolution patches (or another exclusivity violation) cannot both apply.
             names, reason = [], 'patch-conflict'
-        if reason == 'validated':
+        if reason in ('validated','signature-discovery'):
             # gow3.ini decides the resolution and frame rate patches (in-game menu, launcher).
             names = graphics_options.patch_names(names, graphics)
             # Restrict the shadow-job branch patch to the verified executables.
             shadow_patch = 'Disable Dynamic Shadows'
             names = [name for name in names if name != shadow_patch]
-            if shadow_requested and identity['eboot_sha256'] in (
-                    REFERENCE_SHA256, CUSA01715_0102_ANDROID_SHA):
+            if shadow_requested and (discover or identity['eboot_sha256'] in (
+                    REFERENCE_SHA256, CUSA01715_0102_ANDROID_SHA)):
                 names.append(shadow_patch)
             updates['GOW3_SHADOWS_STATUS'] = ('disabled-patch-selected'
                 if shadow_patch in names else
@@ -179,9 +187,30 @@ def derive(game, config, state_path, env):
             # The retail pool plus the patches' extra DMEM must fit the device (design: gate
             # values by device/runtime capability and fail with a clear log, not an OOM kill).
             device_mem = env.get('GOW3_DEVICE_MEM_MB')
-            if dmem and device_mem and str(device_mem).isdigit() and dmem > int(device_mem):
+            if not regional and dmem and device_mem and str(device_mem).isdigit() and dmem > int(device_mem):
                 names, dmem, vblank, reason = [], None, None, 'insufficient-memory-budget'
-    if reason != 'validated' and updates.pop('GOW3_PATCH_INPUT_RES', None):
+    if regional:
+        physical=env.get('GOW3_DEVICE_MEM_MB','')
+        report=generate_regional_patches(game,regional_out,names,
+            updates.get('GOW3_PATCH_INPUT_RES',''),graphics['expand_video_arena']!='0',
+            int(physical) if str(physical).isdigit() else None,patches_dir,patches_config)
+        names=report['applied']
+        dmem,vblank=report['dmem_mb'],report['vblank_hz']
+        if discover and reason!='patch-conflict':
+            reason=('partial-signature-discovery' if report['skipped'] and names else
+                    'unresolved-signatures' if report['skipped'] else 'validated')
+        identity=dict(identity,patch_sites_match=bool(discover and not report['skipped']),reason=reason)
+        if report['android_native_resolution']:
+            updates['GOW3_PATCH_INPUT_RES']=report['android_native_resolution']['render']
+            updates['GOW3_RESOLUTION_STATUS']='verified-direct-game-patch'
+        else:
+            updates.pop('GOW3_PATCH_INPUT_RES',None)
+            updates['GOW3_RESOLUTION_STATUS']=('native-game-patch' if
+                any(n.startswith('Resolution Patch') for n in names) else
+                'unresolved-native-fallback' if resolution!='native' else 'native')
+        updates['GOW3_SHADOWS_STATUS']=('disabled-patch-validated' if 'Disable Dynamic Shadows' in names
+            else 'unresolved-signature' if shadow_requested else 'enabled')
+    if not regional and reason != 'validated' and updates.pop('GOW3_PATCH_INPUT_RES', None):
         updates['GOW3_RESOLUTION_STATUS'] = 'unsupported-eboot-native-fallback'
     updates.update({'GOW3_GAME_TITLE': identity['title_id'] or 'unknown',
                     'GOW3_GAME_VERSION': identity['app_version'] or 'unknown',
@@ -203,14 +232,17 @@ def main(argv):
     p.add_argument('--state', required=True, type=Path)
     p.add_argument('--shell', action='store_true',
                    help='print export KEY=VALUE lines (for run.sh) instead of JSON')
+    p.add_argument('--regional-out',type=Path,help='resolve and write patches for this prepared Android image')
+    p.add_argument('--patches-dir',type=Path)
+    p.add_argument('--patches-config',type=Path)
     a = p.parse_args(argv)
-    plan = derive(a.game, a.config, a.state, dict(os.environ))
+    plan = derive(a.game, a.config, a.state, dict(os.environ),a.regional_out,a.patches_dir,a.patches_config)
     if not a.shell:
         import json
         print(json.dumps(plan))
         return 0
     exports = dict(plan['updates'])
-    if plan['patch_names'] or plan['updates'].get('GOW3_PATCH_STATUS') == 'validated':
+    if a.regional_out is not None or plan['patch_names'] or plan['updates'].get('GOW3_PATCH_STATUS') == 'validated':
         exports['GOW3_PATCHES'] = ';'.join(plan['patch_names'])
         exports['GOW3_PATCHES_ONLY'] = '1'
     if plan['dmem']:

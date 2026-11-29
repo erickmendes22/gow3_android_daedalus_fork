@@ -6,6 +6,7 @@ image places eboot vaddr 0 at image offset 0. Only literal writes are supported
 The built-in file's lines carry signatures (Pattern/At) that find each site in any build.
 """
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -51,7 +52,7 @@ def parse_pattern(text):
     return [None if b=='??' else int(b,16) for b in text.split()]
 
 
-def find_pattern(image, pattern, limit=2):
+def find_pattern(image, pattern, limit=2, ranges=None):
     """Image offsets where pattern matches, at most limit of them."""
     runs,start=[],None
     for i,b in enumerate(pattern+[None]):
@@ -60,29 +61,39 @@ def find_pattern(image, pattern, limit=2):
     if not runs: raise ValueError('pattern without fixed bytes')
     a,b=max(runs,key=lambda r:r[1]-r[0])
     anchor=bytes(pattern[a:b])
-    found,at=[],image.find(anchor)
-    while at>=0 and len(found)<limit:
-        s=at-a
-        if s>=0 and s+len(pattern)<=len(image) and all(p is None or image[s+i]==p for i,p in enumerate(pattern)):
-            found.append(s)
-        at=image.find(anchor,at+1)
+    found=[]
+    for lo,hi in (ranges if ranges is not None else [(0,len(image))]):
+        hi=min(hi,len(image))
+        at=image.find(anchor,lo+a,hi)
+        while at>=0:
+            s=at-a
+            if (lo<=s and s+len(pattern)<=hi and s not in found and
+                    all(p is None or image[s+i]==p for i,p in enumerate(pattern))):
+                found.append(s)
+                if len(found)>=limit: return found
+            at=image.find(anchor,at+1,hi)
     return found
 
 
-def locate(image, element, prefix=''):
+def locate(image, element, prefix='', ranges=None):
     """实际映像必须唯一匹配特征码；无映像的参考编译才允许 Address。"""
     pattern=element.get(prefix+'Pattern')
     if not pattern:
         if image is not None:
             raise ValueError('missing signature')
         return int(element.get('Address'),0)-EBOOT_BASE
-    found=find_pattern(image,parse_pattern(pattern))
+    found=find_pattern(image,parse_pattern(pattern),ranges=ranges)
+    # An alternate signature must be explicitly authored, not guessed by
+    # dropping arbitrary bytes. Never use it to choose between ambiguous hits.
+    alternate=element.get(prefix+'AltPattern')
+    if not found and alternate:
+        found=find_pattern(image,parse_pattern(alternate),ranges=ranges)
     if len(found)!=1:
         raise LookupError('signature not found' if not found else 'signature found more than once')
     return found[0]+int(element.get(prefix+'At','0'),0)
 
 
-def resolve_targets(image, meta, sites):
+def resolve_targets(image, meta, sites, ranges=None):
     """Image offsets of a patch's named Targets: a site (Pattern/At), or the address a rip-relative
     or rel32 operand points to (Ref: the operand's offset in its Pattern; Tail: the instruction's
     bytes after the operand)."""
@@ -95,7 +106,7 @@ def resolve_targets(image, meta, sites):
                 raise ValueError('invalid target line reference')
             targets[name]=sites[index]
             continue
-        at=locate(image,target)
+        at=locate(image,target,ranges=ranges)
         if target.get('Ref'):
             if at < 0 or at + 4 > len(image):
                 raise ValueError('reference operand outside the image')
@@ -131,7 +142,7 @@ def encode(line):
 
 
 def compile_patches(xml, names, app_version, segments, image=None, skipped=None,
-                    expand_video_arena=True):
+                    expand_video_arena=True, signature_segments=None):
     """Writes of the named patches. With the game's image, each site is found by its signature
     (any build); without it, at the reference build's Address. A Line with a Target writes at that
     Target instead: data the code points to, such as a .bss variable (no bytes of its own to find).
@@ -149,9 +160,9 @@ def compile_patches(xml, names, app_version, segments, image=None, skipped=None,
             lines=list(found[name].iter('Line'))
             if not lines:
                 raise ValueError('empty patch')
-            sites=[(None if line.get('Target') else locate(image,line)) if image is not None else int(line.get('Address'),0)-EBOOT_BASE
+            sites=[(None if line.get('Target') else locate(image,line,ranges=signature_segments)) if image is not None else int(line.get('Address'),0)-EBOOT_BASE
                    for line in lines]
-            targets=(resolve_targets(image,found[name],sites) if image is not None else
+            targets=(resolve_targets(image,found[name],sites,signature_segments) if image is not None else
                      {t.get('Name'):int(t.get('Address'),0)-EBOOT_BASE for t in found[name].iter('Target')})
             if any(not any(start <= target < end for start,end in segments)
                    for target in targets.values()):
@@ -160,11 +171,25 @@ def compile_patches(xml, names, app_version, segments, image=None, skipped=None,
             ours=[]
             for line,offset in zip(lines,sites):
                 data=fill(line.get('Value'),offset,targets) if '{' in line.get('Value','') else encode(line)
+                if image is not None and line.get('KeepRel8')=='true':
+                    # Preserve the actual target of the original conditional
+                    # branch, even when the regional compiler moved it.
+                    at=int(line.get('At','0'),0)
+                    pattern=parse_pattern(line.get('Pattern'))
+                    original=image[offset:offset+2]
+                    if (len(data)!=2 or data[0]!=0xeb or len(original)!=2 or
+                            pattern[at] not in range(0x70,0x80) or original[0]!=pattern[at]):
+                        raise ValueError('invalid short branch transformation')
+                    target=offset+2+int.from_bytes(original[1:2],'little',signed=True)
+                    if not any(a<=offset and offset+2<=b and a<=target<b
+                               for a,b in (signature_segments if signature_segments is not None else segments)):
+                        raise ValueError('short branch target outside its segment')
+                    data=bytes((0xeb,original[1]))
                 if not 0 < len(data) <= 4096 or not any(start<=offset and offset+len(data)<=end for start,end in segments):
                     raise ValueError(f'address {offset+EBOOT_BASE:#x} or write length is outside the eboot')
                 if expand_video_arena or line.get('VideoArena') != 'true':
                     ours.append((offset,data))
-        except (LookupError, ValueError, TypeError, struct.error, OverflowError) as error:
+        except (LookupError, ValueError, TypeError, IndexError, struct.error, OverflowError) as error:
             if skipped is None: raise ValueError(f'{name}: {error}')
             skipped[name]=str(error)
             continue
@@ -177,7 +202,7 @@ PATCHES_DIR=Path(__file__).resolve().parent.parent/'patches'
 # Built-in patch file per game: its title IDs, the AppVer its metadata is tagged with and the
 # title that also recognizes a release under an ID not listed. The signatures find the sites in
 # any region or version whose code matches, so the eboot.bin build is not checked.
-GAMES=[({'CUSA01623','CUSA01715','CUSA01720'},PATCHES_DIR/'God_of_War_III_Remastered.xml','01.02',
+GAMES=[({'CUSA01623','CUSA01715','CUSA01720','CUSA01725'},PATCHES_DIR/'God_of_War_III_Remastered.xml','01.02',
         'God of War III')]
 # The build the built-in Address values and third-party patch files are written for.
 REFERENCE_SHA256='d85c8135d330c3b601bf5dc3f1dd86bd6119fb8a9fce372bed2c9785f9a79299'
@@ -382,7 +407,8 @@ ANDROID_DIRECT_SITES = {
 }
 
 
-def android_native_resolution_writes(xml, image, segments, sha, render_res, patch_names):
+def android_native_resolution_writes(xml, image, segments, sha, render_res, patch_names,
+                                     allow_regional=False, signature_segments=None):
     """Return exact-byte-verified startup-resize overrides for this ELF.
 
     Applies only to the verified 01.00 and 01.02 executables, and never silently treats
@@ -393,7 +419,7 @@ def android_native_resolution_writes(xml, image, segments, sha, render_res, patc
     if not render_res:
         return {}, None
     sites = ANDROID_DIRECT_SITES.get(sha)
-    if sites is None:
+    if sites is None and not allow_regional:
         raise ValueError('Direct resolution requires a verified 01.00 or 01.02 eboot.bin')
     if 'Resolution Patch - 720p' not in patch_names:
         raise ValueError('Direct resolution requires verified 720p patch template')
@@ -405,13 +431,16 @@ def android_native_resolution_writes(xml, image, segments, sha, render_res, patc
                               (640, 360), (426, 240)):
         raise ValueError(f'unsupported verified direct resolution: {render_res}')
     template = compile_patches(xml, ['Resolution Patch - 720p'], '01.02',
-                               segments, image)
+                               segments, image, signature_segments=signature_segments)
     if len(template) != 11:
         raise ValueError('incomplete 720p template: expected eight geometry operands, two half-resolution operands and DMEM')
+    if len({offset for offset,_ in template}) != 11:
+        raise ValueError('resolution template has duplicate operands')
     overrides = {}
+    discovered = tuple(offset + EBOOT_BASE for offset,_ in template[:8])
     for i, (offset, patched) in enumerate(template[:8]):
         address = offset + EBOOT_BASE
-        expected_address = sites[i]
+        expected_address = sites[i] if sites is not None else discovered[i]
         if address != expected_address:
             raise ValueError(f'Resolution operand {i}: got {address:#x}, expected {expected_address:#x}')
         field = CUSA01715_0102_FIELDS[i]
@@ -426,7 +455,7 @@ def android_native_resolution_writes(xml, image, segments, sha, render_res, patc
     # incompatible with patched 720p and lower-size scene surfaces.
     for i, (offset, patched) in enumerate(template[8:10]):
         address = offset + EBOOT_BASE
-        expected_address = (0x007f2a3c, 0x007f2a40)[i]
+        expected_address = (0x007f2a3c, 0x007f2a40)[i] if sites is not None else address
         if address != expected_address:
             raise ValueError(f'Half-resolution operand {i}: got {address:#x}, expected {expected_address:#x}')
         original = (960 if i == 0 else 540).to_bytes(4, 'little')
@@ -438,7 +467,9 @@ def android_native_resolution_writes(xml, image, segments, sha, render_res, patc
         overrides[offset] = ((width if i == 0 else height) // 2).to_bytes(4, 'little')
     return overrides, {'render': f'{width}x{height}', 'output': f'{width}x{height}',
                        'verified_eboot_sha256': sha,
-                       'verified_sites': [hex(site) for site in sites]}
+                       'verified_sites': [hex(site) for site in discovered],
+                       'half_resolution_sites': [hex(offset+EBOOT_BASE) for offset,_ in template[8:10]],
+                       'discovery': 'local-signatures' if sites is None else 'reference-and-signatures'}
 
 
 def write_patches(out, writes):
@@ -446,7 +477,150 @@ def write_patches(out, writes):
     # relocated slots.
     blob=struct.pack('<8sQQ',b'G3PATCH2',EBOOT_BASE,len(writes))
     for offset,data in writes: blob+=struct.pack('<QQ',offset,len(data))+data
-    (out/'patches.bin').write_bytes(blob)
+    tmp=out/'patches.bin.tmp'
+    tmp.write_bytes(blob)
+    tmp.replace(out/'patches.bin')
+
+
+def eboot_file_segments(elf):
+    """Only file-backed PT_LOAD ranges may provide a signature, never BSS/gaps."""
+    phoff,=struct.unpack_from('<Q',elf,0x20)
+    entsize,count=struct.unpack_from('<HH',elf,0x36)
+    ranges=[]
+    for i in range(count):
+        kind,_,offset,vaddr,_,filesz,memsz,_=struct.unpack_from('<IIQQQQQQ',elf,phoff+i*entsize)
+        if kind==1 and filesz:
+            if filesz>memsz or offset+filesz>len(elf):
+                raise ValueError('invalid file-backed patch segment')
+            ranges.append((vaddr,vaddr+filesz))
+    return ranges
+
+
+def generate_regional_patches(game, out, names, native_input='', expand_arena=True,
+                              device_mem=None, patches_dir=None, patches_config=None):
+    """Resolve the actual installed eboot, then atomically publish a complete patch plan.
+
+    The built-in catalogue describes *operations*, not regional addresses.
+    Unknown hashes use the same strict signatures, relative targets and
+    original operand checks. Never copy an absolute address to a new revision.
+    """
+    identity=patch_profile_status(game)
+    profile=game_profile_for(game)
+    names=list(dict.fromkeys(names))
+    sha=identity['eboot_sha256']
+    applied,skipped,evidence,writes,external=[],{}, {}, [], []
+    native_info=None
+    used={}
+    def accept(ours):
+        pending={}
+        for offset,data in ours:
+            for i,value in enumerate(data):
+                addr=offset+i
+                if ((addr in used and used[addr]!=value) or
+                        (addr in pending and pending[addr]!=value)):
+                    raise ValueError(f'conflicting patch write at {addr+EBOOT_BASE:#x}')
+                pending[addr]=value
+        used.update(pending)
+        writes.extend(ours)
+    def describe(ours):
+        return [{'address':hex(offset+EBOOT_BASE),'size':len(data),
+                 'original':image[offset:offset+len(data)].hex() if
+                    any(a<=offset and offset+len(data)<=b for a,b in file_ranges) else None,
+                 'value':data.hex()} for offset,data in ours]
+    dmem,vblank=DMEM_RETAIL_MB,60
+    if profile and sha:
+        ids,xml,tag,_=profile
+        elf=(out/'eboot.elf').read_bytes()
+        segments,image=eboot_segments(elf),eboot_image(elf)
+        file_ranges=eboot_file_segments(elf)
+        def resolve(name):
+            nonlocal native_info
+            requirements=patch_requirements(xml,[name],tag,expand_video_arena=expand_arena)
+            if device_mem and requirements[0] and requirements[0]>device_mem:
+                raise ValueError('insufficient-memory-budget')
+            ours=compile_patches(xml,[name],tag,segments,image,
+                                 expand_video_arena=expand_arena,signature_segments=file_ranges)
+            if not ours:
+                raise ValueError('no enabled writes')
+            direct=None
+            if name=='Resolution Patch - 720p' and native_input:
+                overrides,direct=android_native_resolution_writes(
+                    xml,image,segments,sha,native_input,[name],
+                    allow_regional=True,signature_segments=file_ranges)
+                if not set(overrides).issubset({offset for offset,_ in ours}):
+                    raise ValueError('incomplete direct-resolution overrides')
+                ours=[(offset,overrides.get(offset,data)) for offset,data in ours]
+            if name=='Resolution Patch - 8K' and (not expand_arena or len(ours)!=16 or
+                    len({offset for offset,_ in ours})!=16):
+                raise ValueError('8K requires all 16 unique original signatures and expanded arena')
+            accept(ours)
+            applied.append(name)
+            evidence[name]=describe(ours)
+            if direct is not None: native_info=direct
+        for name in names:
+            try:
+                resolve(name)
+            except (ValueError,LookupError,TypeError,struct.error,OverflowError) as error:
+                skipped[name]=str(error)
+        # A failed resolution cannot leave its arena/geometry half-patched.
+        # Restore the independently verified native texture-arena fix, if requested.
+        if (expand_arena and any(n.startswith(EXCLUSIVE_PREFIX) for n in skipped)
+                and not any(n.startswith(EXCLUSIVE_PREFIX) for n in applied)
+                and 'Bug Fix - Texture Corruption Fix' not in names):
+            try:
+                resolve('Bug Fix - Texture Corruption Fix')
+            except (ValueError,LookupError,TypeError,struct.error,OverflowError) as error:
+                skipped['Bug Fix - Texture Corruption Fix']=str(error)
+        required_dmem,required_vblank=patch_requirements(xml,applied,tag,expand_video_arena=expand_arena)
+        dmem=required_dmem or DMEM_RETAIL_MB
+        vblank=required_vblank or 60
+        if patches_dir:
+            # Preserve address-only third-party patches on their known reference
+            # only. On every other revision accept signed patterns, never offsets.
+            ext_version=tag if sha==REFERENCE_SHA256 else identity['app_version']
+            chosen=external_selection(external_patches(patches_dir,ext_version,xml,
+                ids if sha==REFERENCE_SHA256 else {identity['title_id']}),patches_config)
+            for key,path,meta in chosen:
+                try:
+                    ext_dmem,ext_vblank=patch_requirements(path,[meta.get('Name')],meta.get('AppVer'),
+                        expand_video_arena=expand_arena)
+                    if device_mem and ext_dmem and ext_dmem>device_mem:
+                        raise ValueError('insufficient-memory-budget')
+                    if sha==REFERENCE_SHA256:
+                        with contextlib.redirect_stdout(sys.stderr):
+                            ours=compile_external([(key,path,meta)],segments)
+                        if not ours: raise ValueError('invalid external reference patch')
+                    else:
+                        ours=compile_patches(path,[meta.get('Name')],meta.get('AppVer'),
+                            segments,image,signature_segments=file_ranges)
+                        if not ours: raise ValueError('no external signature writes')
+                    accept(ours)
+                    dmem=max(dmem,ext_dmem or 0)
+                    vblank=max(vblank,ext_vblank or 0)
+                    external.append(key)
+                    evidence[key]=describe(ours)
+                except (ValueError,LookupError,TypeError,struct.error,OverflowError) as error:
+                    skipped[key]=str(error)
+    else:
+        skipped.update({name:'unsupported or unreadable game' for name in names})
+    out.mkdir(parents=True,exist_ok=True)
+    # No executable file is changed: this is the loader/AOT input table only.
+    write_patches(out,writes)
+    report={'title_id':identity['title_id'],'app_version':identity['app_version'],
+            'sha256':sha,'method':'local-signature-discovery','requested':names,
+            'applied':applied,'external_applied':external,'skipped':skipped,
+            'resolved_sites':evidence,'android_native_resolution':native_info,
+            'expand_video_arena':expand_arena,'dmem_mb':dmem,'vblank_hz':vblank,
+            'patches_sha256':hashlib.sha256((out/'patches.bin').read_bytes()).hexdigest()}
+    tmp=out/'patch_status.tmp'
+    tmp.write_text(json.dumps(report,sort_keys=True)+'\n')
+    tmp.replace(out/'patch_status.json')
+    for name,reason in skipped.items():
+        print(f'Patches: {name} skipped ({reason})',file=sys.stderr,flush=True)
+    print(f"Patches: local {identity['title_id']} {identity['app_version']}; "
+          f"{len(writes)} writes, {len(applied)} built-in, {len(skipped)} skipped",
+          file=sys.stderr,flush=True)
+    return report
 
 
 def main():

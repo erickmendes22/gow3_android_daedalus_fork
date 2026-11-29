@@ -164,7 +164,7 @@
     </Metadata>
     <Metadata Title="God of War III Remastered" Name="Skip Intro" Note="Skips the initial logos. Thanks to illusion0001 aka illusionyy for the PS3 patch which made this very easy." Author="cuesta4" PatchVer="1.0" AppVer="01.02" AppElf="eboot.bin" isEnabled="false">
         <PatchList>
-            <Line Type="bytes" Address="0x00584950" Value="eb34" Pattern="48 89 e5 e8 ?? ?? ?? ?? 80 3d ?? ?? ?? ?? 00 75 34" At="15"/>
+            <Line Type="bytes" Address="0x00584950" Value="eb34" Pattern="48 89 e5 e8 ?? ?? ?? ?? 80 3d ?? ?? ?? ?? 00 75 34" AltPattern="48 89 e5 e8 ?? ?? ?? ?? 80 3d ?? ?? ?? ?? 00 75 ??" KeepRel8="true" At="15"/>
             <Line Type="bytes" Address="0x004c8440" Value="c705{rel:flag:4}01000000b801000000c3" Pattern="48 8d 05 ?? ?? ?? ?? 8b 00 c3 66 0f 1f 44 00 00 c6 05 ?? ?? ?? ?? 01" At="0"/>
             <Line Type="bytes" Address="0x0041b36a" Value="e8{rel:cave:0}" Pattern="e8 ?? ?? ?? ?? 85 c0 75 05 e8 ?? ?? ?? ?? 41 ff 45 00" At="9"/>
             <Line Type="bytes" Address="0x00612170" Value="c705{rel:flag:4}01000000e9{rel:callee:0}" Pattern="90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 48 89 37" At="0"/>
@@ -200,7 +200,7 @@
         Note="Turns off the dynamic shadow jobs on verified executables. Experimental."
         Author="erickmendes22" PatchVer="1.0" AppVer="01.02" AppElf="eboot.bin" isEnabled="false">
         <PatchList>
-            <Line Type="bytes" Address="0x005b739b" Value="eb32" Pattern="83 bb 80 01 00 00 00 74 32 4c 8d 7d a8" At="7"/>
+            <Line Type="bytes" Address="0x005b739b" Value="eb32" Pattern="83 bb 80 01 00 00 00 74 32 4c 8d 7d a8" AltPattern="83 bb 80 01 00 00 00 74 ?? 4c 8d 7d a8" KeepRel8="true" At="7"/>
         </PatchList>
     </Metadata>
 <Metadata Title="God of War III Remastered" Name="Disable SSAO" Note="Optional effect patch; original-byte and executable-profile checks are required at launch." Author="erickmendes22" PatchVer="1.0" AppVer="01.02" AppElf="eboot.bin" isEnabled="false" Validation="signature-gated">
