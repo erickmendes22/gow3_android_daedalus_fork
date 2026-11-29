@@ -19,7 +19,7 @@ def validate_payload(payload, expected_hash):
             if name.startswith('/') or '..' in Path(name).parts or member.issym() or member.islnk():
                 raise ValueError(f'Unsafe runtime member: {name}')
             if name.startswith('rootfs/') or Path(name).name.lower() in {
-                    'eboot.bin','eboot.elf','boot-linked.bin','content.bin','patches.bin','lossless.dll'}:
+                    'eboot.bin','eboot.elf','boot-linked.bin','boot-native.bin','compiler-input.bin','libgow3aot.so','content.bin','patches.bin','lossless.dll'}:
                 raise ValueError(f'Unexpected game/glibc content: {name}')
             # The old Vulkan-layer LSFG remains prohibited. The pinned MIT
             # Bloodframe engine is in-process, not a layer; its third-party
@@ -116,6 +116,15 @@ def main():
             identity = json.load(runtime.extractfile('runtime-manifest.json'))
             if identity['application_id'] != app_id or identity['version'] != version:
                 raise ValueError('APK and runtime identity mismatch')
+            if a.mali_test:
+                compiler = runtime.getmember('gow3port/arm64/aot/bin/libbbrecomp.so')
+                if not compiler.mode & 0o111 or runtime.extractfile(compiler).read(4) != b'\x7fELF':
+                    raise ValueError('Invalid AOT compiler')
+                for name in ('backend/libgow3cpu.so', 'backend/libbbcpu.so', 'bundle/helpers-aarch64.o', 'bundle/libbbcpu-stub.so', 'bundle/libclang_rt.builtins-aarch64-android.a', 'bundle/libm.so'):
+                    if not runtime.getmember('gow3port/arm64/aot/'+name).isfile():
+                        raise ValueError('Incomplete AOT runtime: '+name)
+                runtime.getmember('gow3port/scripts/aot_local.py')
+                apk.getinfo('lib/arm64-v8a/libbbrecomp.so')
     print('Validated separate ARM64 Bionic APK: identity, payload hash, driver pin and game-free contents')
 
 if __name__=='__main__':main()

@@ -45,12 +45,16 @@ def derive(game, config, state_path, env, regional_out=None, patches_dir=None, p
     # Upgrade previous duplicated pixel-size entries before preparing the launch
     # state, so both launchers and the persisted ini agree on one canonical name.
     old_ini = graphics_options.read_ini(config)
+    compile_only = env.get('GOW3_AOT_COMPILE_ONLY') == '1'
     previous = old_ini.get('render_resolution')
-    if previous is not None:
+    if not compile_only and previous is not None:
         canonical = graphics_options.canonical_resolution(previous)
         if canonical != previous:
             graphics_options.write_keys(config, {'render_resolution': canonical})
-    graphics, reverted = graphics_options.prepare(config, state_path)
+    if compile_only:
+        graphics, reverted = graphics_options.startup_options(old_ini), False
+    else:
+        graphics, reverted = graphics_options.prepare(config, state_path)
     android_port = env.get('GOW3_ANDROID_PORT') == '1'
     mali_panvk_safe = (
         android_port and
@@ -62,7 +66,7 @@ def derive(game, config, state_path, env, regional_out=None, patches_dir=None, p
     # in-flight frame, forcing the CPU submission thread to wait for the GPU
     # once each frame. Use two only when that key is absent; explicit 1/2/0
     # choices remain untouched. The in-game setting still controls latency.
-    if android_port and 'frames_queued' not in ini:
+    if android_port and not compile_only and 'frames_queued' not in ini:
         graphics_options.write_keys(config, {'frames_queued': '2'})
         ini = graphics_options.read_ini(config)
     # Bionic opt-in Snapdragon GSR2: unlike the broken old FSR3 Android route,
@@ -75,7 +79,7 @@ def derive(game, config, state_path, env, regional_out=None, patches_dir=None, p
     # Spatial-only filter is independent of game resolution. Keep the user's
     # original 240p...8K patch selection; never force the old 720p output.
     gsr2_requested = android_port and ini.get('upscaler') == 'gsr2'
-    if android_port and ini.get('upscaler') not in ('off', 'gsr2'):
+    if android_port and not compile_only and ini.get('upscaler') not in ('off', 'gsr2'):
         graphics_options.write_keys(config, {'upscaler': 'off', 'preset': '0',
                                              'fsr1': '0', 'rcas': '0'})
         ini = graphics_options.read_ini(config)

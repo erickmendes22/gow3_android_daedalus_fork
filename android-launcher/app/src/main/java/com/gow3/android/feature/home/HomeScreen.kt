@@ -46,6 +46,7 @@ import java.io.File
 @Composable
 internal fun HomeScreen(
     onStartGame: () -> Unit,
+    onCompileAot: () -> Unit,
     onChooseGameFolder: () -> Unit,
     onChooseUpdateFolder: () -> Unit,
     onInstallBasePkg: () -> Unit,
@@ -58,6 +59,9 @@ internal fun HomeScreen(
     val context = LocalContext.current
     val isBionic = context.packageName == "com.gow3.android.bionic" ||
         context.packageName == "com.gow3.android.bionic.malitest"
+    val supportsAot = context.packageName == "com.gow3.android.bionic.malitest"
+    val prefs = remember(context) { context.getSharedPreferences("gow3", Context.MODE_PRIVATE) }
+    var aotEnabled by remember(prefs) { mutableStateOf(prefs.getBoolean("cpu_aot", false)) }
     var iniValues by remember { mutableStateOf(loadIni(context)) }
     var gameDir by remember(pkgGeneration) { mutableStateOf(currentGameDir(context)) }
     var updateDir by remember(pkgGeneration) { mutableStateOf(currentUpdateDir(context)) }
@@ -68,6 +72,7 @@ internal fun HomeScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 gameDir = currentGameDir(context)
                 updateDir = currentUpdateDir(context)
+                aotEnabled = prefs.getBoolean("cpu_aot", false)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -97,6 +102,13 @@ internal fun HomeScreen(
             color = LauncherColors.textMuted, fontSize = 12.sp, maxLines = 1)
         HomeSection {
             LaunchButton(onStartGame)
+            if (supportsAot) {
+                HomeAction(stringResource(R.string.home_cpu_summary, stringResource(if (aotEnabled) R.string.home_cpu_aot else R.string.home_cpu_standard))) {
+                    aotEnabled = !aotEnabled
+                    prefs.edit().putBoolean("cpu_aot", aotEnabled).apply()
+                }
+                HomeAction(stringResource(R.string.home_compile_aot), enabled = !pkgInstallBusy, onClick = onCompileAot)
+            }
             HomeAction(stringResource(R.string.home_select_game), onClick = onChooseGameFolder)
             HomeAction(stringResource(R.string.home_select_update), onClick = onChooseUpdateFolder)
             HomeAction(stringResource(R.string.home_install_pkg), enabled = !pkgInstallBusy, onClick = onInstallBasePkg)

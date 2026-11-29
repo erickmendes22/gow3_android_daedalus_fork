@@ -199,7 +199,12 @@ class R10Priorities(unittest.TestCase):
         self.assertLess(impl.index("memcpy(dst,backing_base"),impl.index("read_unlock();"))
         self.assertIn("memset(dst,0,n)",impl)
         self.assertNotIn("(void *)address",impl)
-        self.assertIn("[this, &gpu_tick]",(V/"vk_resource_pool.cpp").read_text())
+        pool=(V/"vk_resource_pool.cpp").read_text()
+        self.assertIn("Ub2ResourceReuse::FindOrRefresh",pool)
+        self.assertIn("return work_semaphore->KnownGpuTick();",pool)
+        self.assertIn("ticks[*found] = work_semaphore->CurrentTick();",pool)
+        reuse=(V/"ub2_resource_reuse.h").read_text()
+        self.assertLess(reuse.index("Find(ticks,hint,completed)"),reuse.index("Find(ticks,hint,refresh())"))
     def test_resolved_image_copy_on_protected_sparse_pages(self):
         import shutil
         import subprocess
