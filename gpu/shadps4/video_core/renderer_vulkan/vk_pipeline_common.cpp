@@ -231,21 +231,41 @@ bool Pipeline::TryBindUb2PushTemplate(const DescriptorWrites& writes, const Shad
         for (size_t i = 0; i < dst.size(); ++i)
             std::memcpy(dst[i].data, sources[i], sizeof(dst[i]));
     };
-    const auto record = [layout, update, stage_flags, push_data, write_constants](vk::CommandBuffer cmd,
+    const auto descriptors_only = [layout,update](vk::CommandBuffer cmd,
                 std::span<const Ub2DescriptorPayload::Slot> data) {
-            if (write_constants)
-                cmd.pushConstants(layout, stage_flags, 0u, sizeof(push_data), &push_data);
-            VULKAN_HPP_DEFAULT_DISPATCHER.vkCmdPushDescriptorSetWithTemplateKHR(
-                static_cast<VkCommandBuffer>(cmd), static_cast<VkDescriptorUpdateTemplate>(update),
-                static_cast<VkPipelineLayout>(layout), 0, data.data());
+        VULKAN_HPP_DEFAULT_DISPATCHER.vkCmdPushDescriptorSetWithTemplateKHR(
+            static_cast<VkCommandBuffer>(cmd), static_cast<VkDescriptorUpdateTemplate>(update),
+            static_cast<VkPipelineLayout>(layout), 0, data.data());
+    };
+    const auto submit_payload = [&](const auto& record) {
+        if (direct_payload && scheduler.Ub2BindingMemoEnabled()) {
+            scheduler.RecordGeneratedCompactPayload(payload_count, fill, record);
+        } else {
+            std::array<Ub2DescriptorPayload::Slot, Ub2DescriptorPayload::MaxBindings> packed;
+            fill(std::span<Ub2DescriptorPayload::Slot>{packed.data(), payload_count});
+            scheduler.RecordBindingPayload(
+                std::span<const Ub2DescriptorPayload::Slot>{packed.data(), payload_count}, record);
+        }
+    };
+    // Keep the old path available for A/B without altering the device clocks.
+    static const bool compact_recorder=[] {
+        const char* opt=std::getenv("GOW3_UB2_COMPACT_RECORDER");
+        return !opt || opt[0]!='0';
+    }();
+    if(write_constants || !compact_recorder) {
+        // Capture by value: recorder can execute after BindResources returns.
+        // If constants must change, preserve the original command order.
+        const auto with_constants=[layout,stage_flags,push_data,write_constants,descriptors_only](vk::CommandBuffer cmd,
+                std::span<const Ub2DescriptorPayload::Slot> data) {
+            if(write_constants)
+                cmd.pushConstants(layout,stage_flags,0u,sizeof(push_data),&push_data);
+            descriptors_only(cmd,data);
         };
-    if (direct_payload && scheduler.Ub2BindingMemoEnabled()) {
-        scheduler.RecordGeneratedCompactPayload(payload_count, fill, record);
+        submit_payload(with_constants);
     } else {
-        std::array<Ub2DescriptorPayload::Slot, Ub2DescriptorPayload::MaxBindings> packed;
-        fill(std::span<Ub2DescriptorPayload::Slot>{packed.data(), payload_count});
-        scheduler.RecordBindingPayload(
-            std::span<const Ub2DescriptorPayload::Slot>{packed.data(), payload_count}, record);
+        // Constants are already identical in this command-buffer epoch.
+        // No PushData copy into the deferred descriptor-only closure.
+        submit_payload(descriptors_only);
     }
     if (Gow3Stats::enabled) {
         Gow3Stats::ub2_template_pushes.fetch_add(1, std::memory_order_relaxed);

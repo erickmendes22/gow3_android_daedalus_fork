@@ -1100,6 +1100,7 @@ public final class GameActivity extends Activity {
         hadError=false;
         new File(BASE,"ime.request").delete(); new File(BASE,"ime.request.result").delete();
         try {
+            final long launchTime=System.currentTimeMillis();
             Process launched=bionicRuntime() ? process("/system/bin/sh",BASE+"/run-bionic.sh",
                     compileOnly ? "aot-compile" : "game")
                 : process(ROOT+"/usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1",
@@ -1121,6 +1122,22 @@ public final class GameActivity extends Activity {
                     }
                     int code=launched.waitFor();
                     if (game==launched) {
+                        // This status was previously shown only in the UI, not in the exported ZIP.
+                        // One line on process exit, no additional instrumentation during gameplay.
+                        final String exitRecord="UB2_GAME_EXIT code="+code+
+                            " started_ms="+launchTime+" ended_ms="+System.currentTimeMillis()+
+                            " mode="+(compileOnly?"aot-compile":"game");
+                        out.println(exitRecord);
+                        out.flush();
+                        if (code!=0) {
+                            // Preserve the last unexpected nonzero exit across a game restart.
+                            // A deliberate stop clears game before destroying the child.
+                            try (PrintWriter previous=new PrintWriter(new File(BASE,"logs/last-game-exit.log"))) {
+                                previous.println(exitRecord);
+                            } catch (java.io.IOException ignored) {
+                                // The primary android-game.log already contains the exit status.
+                            }
+                        }
                         game=null;
                         // run-gow3.sh exits 4 when Vulkan/Turnip cannot initialize: the driver
                         // failure must not be reported as validated texture integrity.

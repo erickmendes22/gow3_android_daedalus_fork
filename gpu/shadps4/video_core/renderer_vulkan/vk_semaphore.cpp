@@ -4,7 +4,6 @@
 #include <limits>
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_semaphore.h"
-#include "video_core/renderer_vulkan/ub2_resource_reuse.h"
 
 #include "common/assert.h"
 
@@ -35,10 +34,19 @@ void Semaphore::Refresh() {
     if (KnownGpuTick() >= CurrentTick() - 1) {
         return;
     }
-    const auto [counter_result, counter] = instance.GetDevice().getSemaphoreCounterValue(*semaphore);
-    ASSERT_MSG(counter_result == vk::Result::eSuccess,
-               "Failed to get master semaphore value: {}", vk::to_string(counter_result));
-    Ub2ResourceReuse::PublishCompletedTick(gpu_tick, counter);
+    u64 this_tick{};
+    u64 counter{};
+    do {
+        this_tick = gpu_tick.load(std::memory_order_acquire);
+        auto [counter_result, cntr] = instance.GetDevice().getSemaphoreCounterValue(*semaphore);
+        ASSERT_MSG(counter_result == vk::Result::eSuccess,
+                   "Failed to get master semaphore value: {}", vk::to_string(counter_result));
+        counter = cntr;
+        if (counter < this_tick) {
+            return;
+        }
+    } while (!gpu_tick.compare_exchange_weak(this_tick, counter, std::memory_order_release,
+                                             std::memory_order_relaxed));
 }
 
 void Semaphore::Wait(u64 tick) {
