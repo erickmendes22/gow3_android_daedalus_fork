@@ -419,7 +419,11 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     // gow3: scaled upscaler presets: the output-size display buffer drawn by the port.
     TemporalUpscaler::Display display{};
     bool upscaled = rasterizer->GetUpscaler().DisplayOverride(cpu_address, display);
-    if (std::getenv("GOW3_GSR2_AUTO_PROBE")) {
+    static const bool auto_probe = [] {
+        const char* value = std::getenv("GOW3_GSR2_AUTO_PROBE");
+        return value && value[0] == '1';
+    }();
+    if (auto_probe) {
         static unsigned requests = 0;
         // GoW III's 3-buffer rotation aliases one address at period 1200.
         // Always inspect three consecutive flip slots at each heartbeat.
