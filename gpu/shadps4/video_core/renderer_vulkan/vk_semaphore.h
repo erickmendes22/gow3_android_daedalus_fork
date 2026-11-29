@@ -90,6 +90,7 @@ protected:
     std::atomic<u64> gpu_tick{0};     ///< Current known GPU tick.
     std::atomic<u64> current_tick{1}; ///< Current logical tick.
     bool trace_enabled = false;
+    bool report_stall = false;
     std::mutex trace_mutex;
     std::array<SubmitRecord, 16> trace_records{};
     bool direct_timeline_wait = false; ///< Mali: a successful timeline wait proves tick completion.

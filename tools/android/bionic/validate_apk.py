@@ -117,6 +117,8 @@ def main():
             if identity['application_id'] != app_id or identity['version'] != version:
                 raise ValueError('APK and runtime identity mismatch')
             if a.mali_test:
+                if "versionCode='2010829'" not in badging:
+                    raise ValueError('Unexpected Mali build versionCode')
                 compiler = runtime.getmember('gow3port/arm64/aot/bin/libbbrecomp.so')
                 if not compiler.mode & 0o111 or runtime.extractfile(compiler).read(4) != b'\x7fELF':
                     raise ValueError('Invalid AOT compiler')

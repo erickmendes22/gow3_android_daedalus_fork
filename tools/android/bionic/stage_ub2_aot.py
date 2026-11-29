@@ -56,9 +56,12 @@ def main():
             b'Generic compiler and backend only; no game code is distributed.\n', 0o644)
     payload = ASSETS/'runtime.payload'
     assert sha(payload.read_bytes()) == (ASSETS/'runtime.sha256').read_text().strip()
-    new_probe = probe.read_bytes()
-    assert elf(new_probe)
+    # The current APK already contains the freshly linked and stripped Mali probe.
+    # Validate that binary, not a different renderer's probe.
+    assert elf(probe.read_bytes())
     with tarfile.open(payload, 'r:gz') as old, tempfile.TemporaryDirectory() as tmp:
+        new_probe = old.extractfile(ARM+'bin/gow3-probe').read()
+        assert elf(new_probe)
         gpu = old.extractfile(ARM+'lib/libgow3gpu.so').read()
         with zipfile.ZipFile(baseline) as src, tarfile.open(fileobj=io.BytesIO(src.read('assets/runtime.payload')), mode='r:gz') as orig:
             old_gpu = orig.extractfile(ARM+'lib/libgow3gpu.so').read()

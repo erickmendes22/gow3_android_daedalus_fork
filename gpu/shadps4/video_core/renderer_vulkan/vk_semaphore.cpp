@@ -26,10 +26,12 @@ Semaphore::Semaphore(const Instance& instance_) : instance{instance_} {
     // no extra vkGetSemaphoreCounterValue ioctl is needed.
     const char* trace = std::getenv("GOW3_MALI_SUBMIT_HISTORY");
     trace_enabled = trace && trace[0] == '1' &&
-                    instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5;
+                    instance.GetVendorID() == 0x13B5;
+    const char* stall = std::getenv("GOW3_MALI_GPU_TICK_PROFILE");
+    report_stall = stall && stall[0] == '1' && instance.GetVendorID() == 0x13B5;
     const char* opt = std::getenv("GOW3_MALI_DIRECT_TIMELINE_WAIT");
     direct_timeline_wait = std::getenv("GOW3_ANDROID_PORT") != nullptr &&
-                           instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5 &&
+                           instance.GetVendorID() == 0x13B5 &&
                            (!opt || opt[0] != '0');
 #endif
     const vk::StructureChain semaphore_chain = {
@@ -153,9 +155,6 @@ void Semaphore::Wait(u64 tick, std::source_location caller) {
 
     // Long-stall evidence is emitted before an indefinite wait can hide it.
     // A timeout is not success: never publish a tick or skip a dependency.
-    const char* trace = std::getenv("GOW3_MALI_GPU_TICK_PROFILE");
-    const bool report_stall = trace && trace[0] == '1' &&
-        instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5;
     auto result = instance.GetDevice().waitSemaphores(&wait_info,
         report_stall ? u64{500000000} : WAIT_TIMEOUT);
     u32 timeout_count = 0;

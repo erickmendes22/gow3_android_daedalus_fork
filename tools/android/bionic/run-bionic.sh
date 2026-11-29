@@ -134,6 +134,17 @@ launch_env=$("$python" "$base/scripts/launch_env.py" --game "$game" --config "$G
     --patches-config "${GOW3_PATCHES_CONFIG:-$base/patches.json}" --shell)
 eval "$launch_env"
 cp "$out/patch_status.json" "$base/logs/patch_status.json"
+# The explicit compiler action uses the same selected patches and driver profile,
+# but exits before GPU presentation or texture-integrity reporting.
+if [ "$mode" = aot-compile ]; then
+    compiler="$runtime/aot/bin/libbbrecomp.so"
+    [ -x "$compiler" ] || { echo 'AOT: Android compiler unavailable' >&2; exit 5; }
+    "$python" "$base/scripts/aot_local.py" --android --game "$game" \
+        --boot "$out/boot-linked.bin" --patches "$out/patches.bin" \
+        --out "$files/gow3-aot" --compiler "$compiler" --bundle "$runtime/aot/bundle" || exit 5
+    echo 'AOT: local ARM64 code ready (TSO off)'
+    exit 0
+fi
 # Do not force the desktop 1080p GSR2 output when the verified game patch uses
 # another native target: the temporal targets must match the actual guest frame.
 if [ "${GOW3_UPSCALER:-none}" = gsr2 ]; then
@@ -516,14 +527,13 @@ printf '%s\n' "{\"title_id\":\"${GOW3_GAME_TITLE:-unknown}\",\"app_version\":\"$
 cd "$base"
 echo "Bionic: driver=$turnip chip=$chip; starting God of War III"
 set -- "$out/boot-linked.bin" --patches "$out/patches.bin"
-if [ "$mode" = aot-compile ] || [ "${GOW3_CPU_AOT:-0}" = 1 ]; then
+if [ "${GOW3_CPU_AOT:-0}" = 1 ]; then
     compiler="$runtime/aot/bin/libbbrecomp.so"
     [ -x "$compiler" ] || { echo 'AOT: Android compiler unavailable' >&2; exit 5; }
     aot=$(exec "$python" "$base/scripts/aot_local.py" --android --game "$game" \
         --boot "$out/boot-linked.bin" --patches "$out/patches.bin" \
         --out "$files/gow3-aot" --compiler "$compiler" --bundle "$runtime/aot/bundle") || exit 5
     echo 'AOT: local ARM64 code ready (TSO off)'
-    if [ "$mode" = aot-compile ]; then exit 0; fi
     export LD_LIBRARY_PATH="$runtime/aot/backend:$LD_LIBRARY_PATH"
     export BB_AOT="$aot/libgow3aot.so" BB_AOT_MISS_LOG="$base/logs/aot-misses.log"
     set -- "$aot/boot-native.bin"
