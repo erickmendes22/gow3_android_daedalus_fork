@@ -1,4 +1,4 @@
-name: GoW3 Mali R28 - unified Mali and Beta 3 submission and readback
+name: GoW3 Mali R29 - readback prefetch, resource reuse and exact shaders
 
 on:
   push:
@@ -67,6 +67,15 @@ jobs:
           grep -q 'descriptor_set' gpu/shadps4/video_core/renderer_vulkan/vk_shader_hle.cpp
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Igpu/shadps4 -Igpu/third_party/sirit/externals/SPIRV-Headers/include tests/test_mali_gpu_early_z.cpp -o /tmp/gow3-mali-early-z
           /tmp/gow3-mali-early-z
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -Igpu/shadps4 tests/test_ub2_resource_reuse.cpp -o /tmp/gow3-resource-reuse
+          /tmp/gow3-resource-reuse
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Igpu/shadps4 tests/test_ub2_shader_exact.cpp -o /tmp/gow3-shader-exact
+          /tmp/gow3-shader-exact /tmp/gow3-exact-original.spv /tmp/gow3-exact-rewritten.spv
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Igpu/shadps4 tests/test_ub2_matrix_exact.cpp -o /tmp/gow3-matrix-exact
+          /tmp/gow3-matrix-exact /tmp/gow3-matrix-original.spv /tmp/gow3-matrix-rewritten.spv
+          sudo apt-get update -qq
+          sudo apt-get install -y spirv-tools
+          for f in /tmp/gow3-{exact,matrix}-{original,rewritten}.spv; do spirv-val --target-env vulkan1.3 "$f"; done
           test -x tools/android/bionic/run-bionic.sh
           regression_failures=0
           python3 -m unittest discover -s tests -p 'test_mali_gc_batch_download.py' -v || regression_failures=$((regression_failures + 1))
@@ -248,7 +257,7 @@ jobs:
           (cd out/release && sha256sum -c God-of-War-III-Mali-Diagnostic-v2.1.8-arm64.apk.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: GoW3-Mali-R28
+          name: GoW3-Mali-R29
           path: |
             out/release/God-of-War-III-Mali-Diagnostic-v2.1.8-arm64.apk
             out/release/God-of-War-III-Mali-Diagnostic-v2.1.8-arm64.apk.sha256

@@ -344,6 +344,7 @@ case "${GOW3_VULKAN_DRIVER:-}" in
       # Opaque, side-effect-free fragment programs can reject occluded pixels
       # before expensive shading on Mali. Reuses the existing shader cache.
       # 0 restores unchanged SPIR-V modules without touching cache data.
+      export GOW3_MALI_SHADER_EXACT=${GOW3_MALI_SHADER_EXACT:-1}
       export GOW3_MALI_GPU_EARLY_Z=${GOW3_MALI_GPU_EARLY_Z:-1}
       # PanVK lacks push descriptors on some variants. The copy shader can
       # now use GPU-tick-safe descriptor sets instead of ~1024 transfer regions.
