@@ -1121,8 +1121,15 @@ public final class GameActivity extends Activity {
                             current.println(exitRecord);
                         } catch (java.io.IOException ignored) {}
                         if (code!=0) {
-                            // Preserve the last unexpected nonzero exit across a game restart.
+                            // Preserve the complete failed session, not just its exit code.
                             // A deliberate stop clears game before destroying the child.
+                            // Exporting logs after restart must still contain the fault stack.
+                            try {
+                                java.nio.file.Files.copy(
+                                    new File(BASE,"logs/android-game.log").toPath(),
+                                    new File(BASE,"logs/last-game-crash.log").toPath(),
+                                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                            } catch (java.io.IOException ignored) {}
                             try (PrintWriter previous=new PrintWriter(new File(BASE,"logs/last-game-exit.log"))) {
                                 previous.println(exitRecord);
                             } catch (java.io.IOException ignored) {

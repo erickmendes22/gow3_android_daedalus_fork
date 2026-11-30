@@ -43,68 +43,106 @@ jobs:
           python3 -m unittest discover -s tests -p test_ub2_performance_ui.py
           javac -d /tmp/gow3-progress android-launcher/app/src/main/java/ro/cobrabm/fexdroid/Arm64Progress.java tests/Arm64ProgressTest.java
           java -cp /tmp/gow3-progress Arm64ProgressTest
-      - name: Validate isolated CPU check and distinct linker errors
+      - name: Verify 042 host-check and crash log retention
         run: |
           python3 -m unittest discover -s tests -p test_gow3_042.py
-          cc -std=c11 -Wall -Wextra -Werror -Isrc tests/test_ub2_aot_host.c -o /tmp/gow3-host-mask
-          /tmp/gow3-host-mask
-          bash -n tools/android/bionic/run-bionic.sh tools/android/bionic/release_mali/run-bionic.sh
-          python3 -m py_compile tools/android/bionic/stage_release_042.py
-      - name: Recover the exact 2010841 unified release
+          python3 -m unittest discover -s tests -p test_gow3_043.py
+          python3 -m py_compile tools/android/bionic/stage_release_043.py
+      - name: Recover the exact 2010842 unified release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p out/release-inputs/base
-          gh run download 46474291170 --repo "$GITHUB_REPOSITORY" --name gow3-3.0.0-bionic-release-unsigned --dir out/release-inputs/base
+          gh run download 46518886299 --repo "$GITHUB_REPOSITORY" --name gow3-3.0.0-bionic-release-unsigned --dir out/release-inputs/base
           (cd out/release-inputs/base && sha256sum -c SHA256SUMS)
-          test "$(cat out/release-inputs/base/source-commit.txt)" = a91e6e96e2d24697f29c7df9947a59ca743aaa39
-          test "$(cat out/release-inputs/base/mali-source-commit.txt)" = 1929588a60e3e377d40014c77c84c160a0f40cfe
-      - name: Checkout exact Mali native source preserved from 041
+          test "$(cat out/release-inputs/base/source-commit.txt)" = c9a2814db5a0fcd7033615af6232ebd0bffd0bb0
+      - name: Checkout exact independent Mali renderer source
         uses: actions/checkout@v4
         with:
-          ref: 1929588a60e3e377d40014c77c84c160a0f40cfe
+          ref: e9e0248819f9d4f0cf9d762044a8b8c6964e48d8
           path: mali-src
-          submodules: false
-      - name: Recheck exact Mali write safety and resource lifetime policy
+          submodules: recursive
+      - name: Gate native build on ARM64 store, exact readback and copy benchmarks
         run: |
           set -euo pipefail
           cd mali-src
-          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Igpu/shadps4 tests/test_mali_exact_texture.cpp -o /tmp/gow3-exact-texture
-          /tmp/gow3-exact-texture
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Igpu/shadps4 tests/test_mali_disjoint_store.cpp -o /tmp/gow3-disjoint
+          /tmp/gow3-disjoint
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Igpu/shadps4 tests/test_readback_queue.cpp -o /tmp/gow3-readbacks
           /tmp/gow3-readbacks
-          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -Igpu/shadps4 tests/test_mali_backing_memo.cpp -o /tmp/gow3-backing
-          /tmp/gow3-backing
-          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -Igpu/shadps4 tests/test_mali_backing_random.cpp -o /tmp/gow3-random
-          /tmp/gow3-random
-          grep -F 'scheduler.DeferOperation(std::move(reclaim));' gpu/shadps4/video_core/texture_cache/texture_cache.cpp
-          test "$(git rev-parse HEAD)" = 1929588a60e3e377d40014c77c84c160a0f40cfe
-      - name: Compile independent ARM64 host check with baseline ISA
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Igpu/shadps4 tests/test_mali_beta3_copy_policy.cpp -o /tmp/gow3-copy
+          /tmp/gow3-copy
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Igpu/shadps4 tests/test_mali_exact_texture.cpp -o /tmp/gow3-exact-texture
+          /tmp/gow3-exact-texture
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -Igpu/shadps4 tests/test_mali_backing_memo.cpp -o /tmp/gow3-backing-memo
+          /tmp/gow3-backing-memo
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -Igpu/shadps4 tests/test_mali_backing_random.cpp -o /tmp/gow3-backing-random
+          /tmp/gow3-backing-random
+          python3 -m unittest discover -s tests -p test_mali_043_stability.py
+          python3 -m unittest discover -s tests -p test_mali_043_perf.py
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Igpu/shadps4 tests/test_mali_043_perf.cpp -o /tmp/gow3-inline-upload
+          /tmp/gow3-inline-upload
+          bash -n tools/android/build_framegen.sh
+          python3 -m py_compile tools/android/bionic/patch_bloodframe_panvk_transport.py
+          bash -n tools/android/bionic/build_runtime.sh
+          test "$(git rev-parse HEAD)" = e9e0248819f9d4f0cf9d762044a8b8c6964e48d8
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-file: mali-src/ci/environment.yml
+          cache-environment: true
+          init-shell: bash
+      - name: Build pinned Mali native dependencies
+        shell: bash -el {0}
+        env:
+          GOW3_JOBS: '4'
         run: |
           set -euo pipefail
-          mkdir -p out/042
-          ndk="$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          "$ndk/aarch64-linux-android30-clang" -std=c11 -O2 -Wall -Wextra -Werror -march=armv8-a -fPIE -pie -Isrc tools/android/bionic/aot_host_check.c -o out/042/gow3-aot-host-check
-          "$ndk/llvm-strip" --strip-unneeded out/042/gow3-aot-host-check
-          "$ndk/llvm-readelf" -dW out/042/gow3-aot-host-check
-      - name: Stage 041 native binaries with corrected launch policies
+          cd mali-src
+          bash ci/setup-deps.sh "$CONDA_PREFIX"
+          export GOW3_NDK="$ANDROID_HOME/ndk/29.0.14206865"
+          bash tools/android/bionic/build_deps.sh
+      - name: Compile corrected Mali renderer, native probe and Bloodframe
+        shell: bash -el {0}
+        env:
+          GOW3_JOBS: '4'
+          GOW3_MALI_TEST_APK: '1'
+          GOW3_MALI_ONLY_BUILD: '1'
+          GOW3_MALI_BLOODFRAME_SPIRV_ONLY: '1'
         run: |
           set -euo pipefail
-          python3 tools/android/bionic/stage_release_042.py stage out/release-inputs/base/God-of-War-III-3.0.0-Bionic-2010841-unsigned.apk out/042/gow3-aot-host-check
-      - name: Assemble release 2010842 (same upgrade package)
+          base="$PWD/out/release-inputs/base/God-of-War-III-3.0.0-Bionic-2010842-unsigned.apk"
+          python3 tools/android/bionic/stage_release_043.py extract-cpu "$base" mali-src/out/bionic/lib
+          cd mali-src
+          export GOW3_NDK="$ANDROID_HOME/ndk/29.0.14206865"
+          export GOW3_BIONIC_HEADERS="$CONDA_PREFIX"
+          bash tools/android/bionic/build_gpu.sh
+          bash tools/android/bionic/build_runtime.sh --probe-only
+          bash tools/android/build_framegen.sh
+          test -s out/bionic/lib/libbloodframe.so
+          grep -F GOW3_PANVK_TRANSFER_ONLY .local-deps/android/src/bloodframe/framegen/src/core/device.cpp
+          llvm="$GOW3_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$llvm/llvm-strip" --strip-unneeded out/bionic/lib/libgow3gpu.so out/bionic/bin/gow3-probe out/bionic/lib/libbloodframe.so
+          "$llvm/llvm-nm" -D out/bionic/lib/libgow3gpu.so | grep -F runtime_memory_store_backing_exact
+          "$llvm/llvm-nm" -D out/bionic/bin/gow3-probe | grep -F runtime_memory_store_backing_exact
+          "$llvm/llvm-nm" -D out/bionic/bin/gow3-probe | grep -F runtime_memory_store_backing_vector
+      - name: Stage only optimized Mali native files; preserve exact Snapdragon
+        run: |
+          set -euo pipefail
+          python3 tools/android/bionic/stage_release_043.py stage out/release-inputs/base/God-of-War-III-3.0.0-Bionic-2010842-unsigned.apk mali-src/out/bionic
+      - name: Assemble release 3.0.0 Bionic (same upgrade package)
         run: |
           set -euo pipefail
           bash android-launcher/gradlew -p android-launcher :app:assembleRelease -Pgow3Bionic=true -Pgow3BionicUboTest=true --no-daemon --max-workers=2
           mkdir -p out/ub2-delivery
           bt="$ANDROID_HOME/build-tools/36.0.0"
-          apk=out/ub2-delivery/God-of-War-III-3.0.0-Bionic-2010842-unsigned.apk
+          apk=out/ub2-delivery/God-of-War-III-3.0.0-Bionic-2010843-unsigned.apk
           "$bt/zipalign" -P 16 -f 4 android-launcher/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk "$apk"
           "$bt/zipalign" -P 16 -c 4 "$apk"
           python3 tools/android/bionic/validate_apk.py "$apk" --aapt "$bt/aapt" --dual-release
-          python3 tools/android/bionic/stage_release_042.py verify out/release-inputs/base/God-of-War-III-3.0.0-Bionic-2010841-unsigned.apk out/042/gow3-aot-host-check "$apk"
+          python3 tools/android/bionic/stage_release_043.py verify out/release-inputs/base/God-of-War-III-3.0.0-Bionic-2010842-unsigned.apk mali-src/out/bionic "$apk"
           "$bt/aapt" dump badging "$apk" > out/ub2-delivery/badging.txt
-          grep "name='com.gow3.android.bionic.ub2' versionCode='2010842'" out/ub2-delivery/badging.txt
+          grep "name='com.gow3.android.bionic.ub2' versionCode='2010843'" out/ub2-delivery/badging.txt
           cp "$bt/lib/apksigner.jar" out/ub2-delivery/apksigner.jar
           git rev-parse HEAD > out/ub2-delivery/source-commit.txt
           git -C mali-src rev-parse HEAD > out/ub2-delivery/mali-source-commit.txt
