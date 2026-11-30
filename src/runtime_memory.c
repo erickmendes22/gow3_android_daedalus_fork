@@ -767,10 +767,12 @@ void runtime_memory_read_backing_sparse(uintptr_t address, void *data, uint64_t 
     const uint64_t generation=__atomic_load_n(&table_generation,__ATOMIC_RELAXED);
     const int use_memo=size<=4096 && !(runtime_disabled_optimizations&1);
     while (size) {
-        size_t i=use_memo?runtime_backing_lookup(&memo,generation,address,vma_count):vma_count;
+        const int probe=use_memo && runtime_backing_should_probe(&memo);
+        size_t i=probe?runtime_backing_lookup(&memo,generation,address,vma_count):vma_count;
+        if (probe) runtime_backing_record(&memo,i<vma_count);
         if (i==vma_count) {
             i=vma_index(address);
-            if (use_memo && i<vma_count && vmas[i].start<=address)
+            if (probe && i<vma_count && vmas[i].start<=address)
                 runtime_backing_remember(&memo,generation,address,vmas[i].start,vmas[i].end,i);
         }
         uint64_t n=size;

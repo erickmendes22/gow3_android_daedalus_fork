@@ -3,7 +3,20 @@
 #include <stdint.h>
 #include <stddef.h>
 typedef struct { uint64_t generation; uintptr_t start, end; size_t index; } RuntimeBackingEntry;
-typedef struct { RuntimeBackingEntry entries[64]; } RuntimeBackingMemo;
+typedef struct { RuntimeBackingEntry entries[64]; unsigned probes, hits, cooldown; } RuntimeBackingMemo;
+/* Cold streams should not pay for repeated unproductive memo probes. */
+static inline int runtime_backing_should_probe(RuntimeBackingMemo *memo) {
+    if (!memo->cooldown) return 1;
+    --memo->cooldown;
+    return 0;
+}
+static inline void runtime_backing_record(RuntimeBackingMemo *memo, int hit) {
+    memo->hits+=(unsigned)(hit!=0);
+    if (++memo->probes==256) {
+        if (memo->hits<64) memo->cooldown=1024;
+        memo->probes=memo->hits=0;
+    }
+}
 static inline unsigned runtime_backing_slot(uintptr_t address) {
     const uintptr_t page=address>>12;
     return (unsigned)((page^(page>>6)^(page>>12))&63u);

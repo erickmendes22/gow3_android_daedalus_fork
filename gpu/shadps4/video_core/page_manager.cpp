@@ -61,7 +61,10 @@ namespace {
 struct AotTextRange { uintptr_t begin, end; };
 std::array<AotTextRange, 64> aot_text_ranges{};
 size_t aot_text_count = 0;
+bool exact_stores_enabled = false;
 void FindAotTextRanges() {
+    const char* mode=std::getenv("GOW3_MALI_DISJOINT_STORE");
+    exact_stores_enabled=(!mode || mode[0]!='0') && sysconf(_SC_PAGESIZE)==4096;
     aot_text_count = 0;
     dl_iterate_phdr([](dl_phdr_info* info, size_t, void*) {
         const char* name = info->dlpi_name;
@@ -124,17 +127,12 @@ struct PageManager::Impl {
         if (Common::IsWriteError(context)) {
             Gow3Stats::Timer timer{Gow3Stats::t_write_faults};
 #if defined(__ANDROID__) && defined(__aarch64__)
-            static const bool exact_stores = [] {
-                const char* mode = std::getenv("GOW3_MALI_DISJOINT_STORE");
-                return std::getenv("BB_AOT") && (!mode || mode[0] != '0') &&
-                    sysconf(_SC_PAGESIZE) == 4096;
-            }();
             if (rasterizer->GetTextureCache().UsesMaliStaleReadbacks() &&
                 rasterizer->GetTextureCache().HasPendingReadbacks()) {
                 namespace Stats=Common::MaliStoreStats;
                 using G=Stats::Gate;
                 Stats::Hit(G::Attempt);
-                if (!exact_stores) Stats::Hit(G::Disabled);
+                if (!exact_stores_enabled) Stats::Hit(G::Disabled);
                 else if (is_gpu_thread) Stats::Hit(G::GpuThread);
                 else {
                     auto& mc = static_cast<ucontext_t*>(context)->uc_mcontext;
