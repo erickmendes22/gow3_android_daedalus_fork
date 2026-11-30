@@ -1,4 +1,4 @@
-name: GoW3 Mali R29 - complete ARM64 AOT and renderer integration
+name: GoW3 Mali R30 - native ARM64 and renderer optimization
 
 on:
   push:
@@ -269,7 +269,7 @@ jobs:
           (cd out/release && sha256sum -c God-of-War-III-Mali-Diagnostic-v2.1.8-arm64.apk.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: GoW3-Mali-R29-Complete
+          name: GoW3-Mali-R30-ARM64
           path: |
             out/release/God-of-War-III-Mali-Diagnostic-v2.1.8-arm64.apk
             out/release/God-of-War-III-Mali-Diagnostic-v2.1.8-arm64.apk.sha256
