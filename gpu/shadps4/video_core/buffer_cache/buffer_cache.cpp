@@ -541,7 +541,7 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBufferRanges(
             copies.emplace_back(bytes, address, length);
             bytes += length;
         }, [&] {
-            if (non_sparse_arenas && instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5)
+            if (non_sparse_arenas && instance.GetVendorID() == 0x13B5)
                 CoalesceAdjacentCopies(copies);
             staging = UploadCopies(arena, copies, bytes);
         });
@@ -843,7 +843,7 @@ bool BufferCache::SynchronizeMemory(const Buffer* arena, VAddr device_addr, u32 
             total_size_bytes += size;
         },
         [&] {
-            if (non_sparse_arenas && instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5)
+            if (non_sparse_arenas && instance.GetVendorID() == 0x13B5)
                 CoalesceAdjacentCopies(copies);
             src_buffer = UploadCopies(arena, copies, total_size_bytes);
         });

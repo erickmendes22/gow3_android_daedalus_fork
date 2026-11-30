@@ -209,21 +209,29 @@ bool TextureCache::TryDisjointTinyStore(VAddr address, u64 size, u64 value, u64 
     // the existing stale-readback policy: no read access is newly permitted.
     if (!UsesMaliStaleReadbacks() || !HasPendingReadbacks()) return false;
     std::unique_lock readback_lock{readback_mutex};
-    if (!pending_readbacks.IsDisjointTinyStore(address, size)) return false;
+    static u64 rejected[4]{};
+    const auto reject = [&](unsigned reason) {
+        const auto count = ++rejected[reason];
+        if (count <= 4 || (count & 1023u) == 0)
+            std::printf("GOW3_MALI_DISJOINT_REJECT reason=%u bytes=%llu count=%llu\n",
+                        reason, (unsigned long long)size, (unsigned long long)count);
+        return false;
+    };
+    if (!pending_readbacks.IsDisjointTinyStore(address, size)) return reject(0);
     // Buffer ownership is page-granular. Never bypass a real GPU dirty page,
     // nor overwrite any registered image (even if it is not pending).
-    if (buffer_cache.IsRegionGpuModified(address & ~u64{4095}, 4096)) return false;
+    if (buffer_cache.IsRegionGpuModified(address & ~u64{4095}, 4096)) return reject(1);
     {
         std::scoped_lock image_lock{mutex};
         bool image_overlap = false;
         ForEachImageInRegion(address, size, [&](ImageId, Image&) { image_overlap = true; });
-        if (image_overlap) return false;
+        if (image_overlap) return reject(2);
     }
     // Use the existing CPU invalidation path without resolving page-only
     // texture readbacks. No other GPU command can acquire ownership here.
     buffer_cache.InvalidateMemory(address, size, true);
     if (!(size == 16 ? runtime_memory_store_backing_vector(address, value, high)
-                    : runtime_memory_store_backing_scalar(address, size, value))) return false;
+                    : runtime_memory_store_backing_scalar(address, size, value))) return reject(3);
     static u64 bypassed = 0;
     const auto count = ++bypassed;
     if (count <= 8 || (count & 1023u) == 0)

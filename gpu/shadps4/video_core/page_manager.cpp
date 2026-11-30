@@ -74,6 +74,7 @@ void FindAotTextRanges() {
         }
         return 1;
     }, nullptr);
+    std::printf("GOW3_MALI_AOT_TEXT ranges=%zu\n", aot_text_count);
 }
 bool IsAotText(uintptr_t pc) {
     for (size_t i = 0; i < aot_text_count; ++i) {
