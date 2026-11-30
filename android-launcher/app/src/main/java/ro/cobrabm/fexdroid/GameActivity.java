@@ -79,7 +79,7 @@ public final class GameActivity extends Activity {
     private LinearLayout drawerItems;
     private TextView status;
     private View resume;
-    private LinearLayout gameSettingsItem, cheatsItem, graphicsItem, controllerItem, swapFaceItem;
+    private LinearLayout gameSettingsItem, cheatsItem, graphicsItem, controllerItem, controllerStyleItem, swapFaceItem;
     private TouchControllerOverlay controllerOverlay;
     private PerfHudOverlay perfHud;
     private LinearLayout perfHudItem, frameGenItem, displayModeItem;
@@ -342,6 +342,7 @@ public final class GameActivity extends Activity {
             controllerOverlay.release();
             closeDrawer();
         });
+        controllerStyleItem=menuItem("ic_gamepad","Controller style","",this::chooseControllerStyle);
         swapFaceItem=menuItem("ic_gamepad","Swap Square/Triangle","",() -> {
             boolean enabled=!getSharedPreferences("gow3",MODE_PRIVATE).getBoolean("swap_square_triangle",false);
             getSharedPreferences("gow3",MODE_PRIVATE).edit().putBoolean("swap_square_triangle",enabled).apply();
@@ -371,6 +372,20 @@ public final class GameActivity extends Activity {
         drawer.addView(about,new LinearLayout.LayoutParams(-1,-2));
         screen.addView(drawer,frame(dp(320),-1,Gravity.LEFT));
         setContentView(screen);
+    }
+
+    private void chooseControllerStyle() {
+        String[] choices={UiText.get(this,"Actions"),UiText.get(this,"Classic")};
+        int selected=ControllerStyle.CLASSIC.equals(ControllerStyle.read(this))?1:0;
+        new AlertDialog.Builder(this).setTitle(UiText.get(this,"Controller style"))
+            .setSingleChoiceItems(choices,selected,(dialog,which) -> {
+                String style=which==1?ControllerStyle.CLASSIC:ControllerStyle.ACTIONS;
+                if (controllerOverlay.setStyle(style)) {
+                    refreshDrawer();
+                    dialog.dismiss();
+                } else android.widget.Toast.makeText(this,
+                    UiText.get(this,"The settings could not be saved."),android.widget.Toast.LENGTH_SHORT).show();
+            }).setNegativeButton(UiText.get(this,"Cancel"),null).show();
     }
 
     private void confirmExit(boolean toLauncher) {
@@ -498,6 +513,7 @@ public final class GameActivity extends Activity {
         setDetail(graphicsItem,displayResolution+" · "+("0".equals(limit) ? "no FPS limit"
             : (limit==null || !limit.matches("30|60|120|240") ? "30" : limit)+" FPS limit"));
         setDetail(controllerItem,controllerEnabled() ? "On" : "Off");
+        setDetail(controllerStyleItem,ControllerStyle.CLASSIC.equals(ControllerStyle.read(this))?"Classic":"Actions");
         if (bionicRuntime()) {
             HudConfig cfg = HudConfig.load(new File(BASE,"gow3.ini"));
             String align = cfg.anchor == 0 ? "Left" : cfg.anchor == 4 ? "Center" : "Right";

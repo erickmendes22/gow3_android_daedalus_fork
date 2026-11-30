@@ -23,23 +23,9 @@ import java.util.Set;
 
 /** Translucent PlayStation-style controls with a persistent, draggable layout. */
 final class TouchControllerOverlay extends View {
-    private static final String[] NAMES={
-        "l2","l1","touchpad","options","r1","r2",
-        "up","left","right","down","triangle","circle","cross","square",
-        "leftstick","rage","weapons","rightstick"
-    };
-    // GoW III mobile layout based on the inFAMOUS Android action-pad design.
-    // Guard the first 125 virtual pixels for landscape status bars/cutouts.
-    // D-pad switches weapons/magic; right stick handles evasion; L3+R3 stays
-    // visible for Rage. Legacy generic layouts are kept under their old keys.
-    // Approved XML/preview coordinates, 1280x576. Positions span the immersive
-    // window; each individual control retains a uniform scale and stays round.
-    private static final float[][] DEFAULT={
-        {288,106},{134,106},{548,83},{640,83},{1008,150},{1164,150},
-        {364,211},{308,267},{420,267},{364,323},
-        {1198,350},{1057,492},{1198,492},{1071,316},
-        {179,449},{640,488},{364,267},{1008,408}
-    };
+    private static final String[] NAMES=ControllerGeometry.NAMES;
+    private boolean classic;
+    private float[][] defaults() { return classic?ControllerGeometry.CLASSIC:ControllerGeometry.ACTION; }
     private final PadBridge pad;
     private final File saveDialogFlag;
     private boolean saveDialogMode;
@@ -72,9 +58,9 @@ final class TouchControllerOverlay extends View {
         if(hudBounds[0]==left && hudBounds[1]==top && hudBounds[2]==right && hudBounds[3]==bottom) return;
         hudBounds[0]=left;hudBounds[1]=top;hudBounds[2]=right;hudBounds[3]=bottom;invalidate();
     }
-    private float shoulderShift() {
+    private float shoulderShift(boolean left) {
         float[][] buttons=new float[2][];int i=0;
-        for(String name:new String[]{"r1","r2"}) {
+        for(String name:left?new String[]{"l1","l2"}:new String[]{"r1","r2"}) {
             PointF p=centers.get(name);float x=p.x*getWidth()/1280f,y=p.y*getHeight()/576f;
             float radius=44*size(name)*scale();
             buttons[i++]=new float[]{x-radius,y-radius,x+radius,y+radius};
@@ -86,12 +72,12 @@ final class TouchControllerOverlay extends View {
     private void geometryChanged() { if(geometryListener!=null) geometryListener.run(); }
     private final Map<String,Bitmap> actionIcons=new LinkedHashMap<>();
     private float pinchStartDistance,pinchStartSize;
-    private String key(String axis,String name) { return "gow3_mobile_v218_"+axis+"_"+name; }
+    private String key(String axis,String name) { return ControllerGeometry.key(classic,axis,name); }
     private float size(String name) {
         Float value=sizes.get(name);
         return value==null ? 1f : value;
     }
-    private boolean hidden(String name) { return false; }
+    private boolean hidden(String name) { return ControllerGeometry.hidden(classic,name); }
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Map<String,PointF> centers=new LinkedHashMap<>();
     private final SparseArray<String> controls=new SparseArray<>();
@@ -107,13 +93,8 @@ final class TouchControllerOverlay extends View {
         super(context); this.pad=pad; this.mouseEnabled=mouseEnabled;
         saveDialogFlag=new File(context.getFilesDir(),"gow3port/save-dialog.active");
         preferences=context.getSharedPreferences("gow3",Context.MODE_PRIVATE);
-        for (int i=0;i<NAMES.length;i++) {
-            String name=NAMES[i];
-            centers.put(name,new PointF(preferences.getFloat(key("x",name),DEFAULT[i][0]),
-                                        preferences.getFloat(key("y",name),DEFAULT[i][1])));
-            sizes.put(name,Math.max(.6f,Math.min(1.6f,
-                preferences.getFloat(key("size",name),1f))));
-        }
+        classic=ControllerStyle.CLASSIC.equals(ControllerStyle.read(context));
+        loadLayout();
         for (String name:new String[]{"l1","l2","r1","r2","square","triangle","circle","cross","rage","dodge"}) {
             try (InputStream in=context.getAssets().open("gow3-controls/"+name+".png")) {
                 Bitmap icon=BitmapFactory.decodeStream(in);
@@ -123,14 +104,35 @@ final class TouchControllerOverlay extends View {
         }
         setContentDescription(UiText.get(context,"On-screen controller"));
     }
+    private void loadLayout() {
+        float[][] positions=defaults();
+        for (int i=0;i<NAMES.length;i++) {
+            String name=NAMES[i];
+            centers.put(name,new PointF(preferences.getFloat(key("x",name),positions[i][0]),
+                                        preferences.getFloat(key("y",name),positions[i][1])));
+            sizes.put(name,Math.max(.6f,Math.min(1.6f,
+                preferences.getFloat(key("size",name),1f))));
+        }
+    }
+    boolean setStyle(String style) {
+        if (!ControllerStyle.set(getContext(),style)) return false;
+        boolean next=ControllerStyle.CLASSIC.equals(style);
+        if (next==classic) return true;
+        // Clear every virtual input and old gesture before changing geometry.
+        release(); weaponsOpen=false; editing=false; editPointer=-1; dragged=null;
+        pinchStartDistance=0f; onEditDone=null;
+        classic=next; loadLayout(); geometryChanged(); invalidate();
+        return true;
+    }
     private PointF layoutCenter(String name) {
         PointF p=centers.get(name);
         float y=p.y*getHeight()/(576f*scale());
-        if(name.equals("r1") || name.equals("r2")) y+=shoulderShift()/scale();
+        if(name.equals("r1") || name.equals("r2")) y+=shoulderShift(false)/scale();
+        if(name.equals("l1") || name.equals("l2")) y+=shoulderShift(true)/scale();
         return new PointF(p.x*getWidth()/(1280f*scale()),y);
     }
     private PointF center(String name) {
-        if (!editing && "rightstick".equals(name) && dodgeOrigin!=null) return dodgeOrigin;
+        if (!classic && !editing && "rightstick".equals(name) && dodgeOrigin!=null) return dodgeOrigin;
         return layoutCenter(name); // left joystick is fixed, never follows touch-down
     }
     private float scale() { return Math.max(1e-3f,Math.min(getWidth()/1280f,getHeight()/576f)); }
@@ -157,21 +159,22 @@ final class TouchControllerOverlay extends View {
     private String hit(float x,float y) {
         final boolean save=saveDialogActive();
         PointF dpad=dpadCenter();
-        if (!editing && (weaponsOpen || save) && distance(x,y,dpad)<112 && distance(center("up").x,center("up").y,dpad)<115 &&
+        if (!editing && (classic || weaponsOpen || save) && distance(x,y,dpad)<112 && distance(center("up").x,center("up").y,dpad)<115 &&
             distance(center("left").x,center("left").y,dpad)<115 &&
             distance(center("right").x,center("right").y,dpad)<115 &&
             distance(center("down").x,center("down").y,dpad)<115) return "dpad";
         String winner=null; float best=Float.MAX_VALUE;
         for (String name:NAMES) {
-            if (save && !dialogControlAllowed(name)) continue;
-            if (!editing && !save && !weaponsOpen &&
-                (name.equals("up") || name.equals("left") || name.equals("right") || name.equals("down"))) continue;
+            if (hidden(name) || (save && !dialogControlAllowed(name))) continue;
+            if (ControllerGeometry.direction(name) &&
+                !ControllerGeometry.directionVisible(classic,editing,save,weaponsOpen)) continue;
             PointF p=layoutCenter(name);
             float dx=Math.abs(x-p.x),dy=Math.abs(y-p.y);
             float scale=size(name);
-            boolean inside=name.equals("rightstick")
+            boolean inside=!classic && name.equals("rightstick")
                 ? dx*dx/(60*60*scale*scale)+dy*dy/(44*44*scale*scale)<1
-                : distance(x,y,p)<(name.equals("leftstick") ? 72 : 44)*scale;
+                : classic && rectangle(name) ? dx < 52*scale && dy < 25*scale
+                : distance(x,y,p)<(stick(name) ? 72 : 44)*scale;
             if (inside && distance(x,y,p)<best) { best=distance(x,y,p); winner=name; }
         }
         if (winner!=null || editing || save) return winner;
@@ -228,7 +231,7 @@ final class TouchControllerOverlay extends View {
     void resetLayout() {
         SharedPreferences.Editor editor=preferences.edit();
         for (int i=0;i<NAMES.length;i++) {
-            String name=NAMES[i]; centers.get(name).set(DEFAULT[i][0],DEFAULT[i][1]);
+            String name=NAMES[i]; centers.get(name).set(defaults()[i][0],defaults()[i][1]);
             sizes.put(name,1f);
             editor.remove(key("x",name)).remove(key("y",name)).remove(key("size",name));
         }
@@ -284,7 +287,7 @@ final class TouchControllerOverlay extends View {
             controls.put(id,name==null ? "mouse" : name);
             positions.put(id,new PointF(x,y));
             if ("weapons".equals(name)) { weaponsOpen=!weaponsOpen; geometryChanged(); }
-            if ("rightstick".equals(name)) dodgeOrigin=new PointF(x,y);
+            if (!classic && "rightstick".equals(name)) dodgeOrigin=new PointF(x,y);
         } else if (action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_POINTER_UP) {
             String released=controls.get(id);
             controls.remove(id); positions.remove(id);
@@ -303,6 +306,7 @@ final class TouchControllerOverlay extends View {
 
     private void circle(Canvas c,String name,float r,String label,int accent) {
         PointF p=center(name);
+        c.save();c.scale(size(name),size(name),p.x,p.y);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(name.equals(dragged) ? 0xffe8dfc9 : pressed.contains(name) ? 0xaae8dfc9 : 0x4230394c);
         c.drawCircle(p.x,p.y,r,paint);
@@ -311,9 +315,11 @@ final class TouchControllerOverlay extends View {
         paint.setStyle(Paint.Style.FILL); paint.setTypeface(Typeface.DEFAULT_BOLD);
         paint.setTextSize(label.length()>2 ? 19 : 33); paint.setTextAlign(Paint.Align.CENTER);
         c.drawText(label,p.x,p.y-(paint.ascent()+paint.descent())/2,paint);
+        c.restore();
     }
     private void rectangle(Canvas c,String name,float width,String label) {
         PointF p=center(name);
+        c.save();c.scale(size(name),size(name),p.x,p.y);
         // The touchpad button presses "touchpad_right" (right-side click, opens the pause menu),
         // not "touchpad", so highlight it from that signal too.
         boolean lit=pressed.contains(name) ||
@@ -326,6 +332,7 @@ final class TouchControllerOverlay extends View {
         paint.setStyle(Paint.Style.FILL); paint.setTypeface(Typeface.DEFAULT_BOLD);
         paint.setTextSize(19); paint.setTextAlign(Paint.Align.CENTER);
         c.drawText(label,p.x,p.y-(paint.ascent()+paint.descent())/2,paint);
+        c.restore();
     }
     /**
      * inFAMOUS-style action buttons customized for GoW III. The drawing
@@ -431,8 +438,8 @@ final class TouchControllerOverlay extends View {
         if(getVisibility()!=VISIBLE || getWidth()<=0 || getHeight()<=0) return new float[0][];
         java.util.ArrayList<float[]> result=new java.util.ArrayList<>();float factor=scale();
         for(String name:NAMES) {
-            if(!editing && !saveDialogMode && !weaponsOpen && (name.equals("up") || name.equals("left") ||
-                name.equals("right") || name.equals("down"))) continue;
+            if(hidden(name) || (ControllerGeometry.direction(name) &&
+                !ControllerGeometry.directionVisible(classic,editing,saveDialogMode,weaponsOpen))) continue;
             if(saveDialogMode && !dialogControlAllowed(name)) continue;
             PointF at=layoutCenter(name);
             float radius=(stick(name)?66:44)*size(name);
@@ -446,7 +453,23 @@ final class TouchControllerOverlay extends View {
         super.onDraw(c);
         c.save();c.translate(offsetX(),offsetY());c.scale(scale(),scale());
         final boolean modal=saveDialogActive();
-        // No enormous legacy buttons and no long action captions.
+        if (classic) {
+            final int neutral=0xcce8dfc9;
+            if (!modal || editing) {
+                circle(c,"l2",35,"L2",neutral); circle(c,"l1",35,"L1",neutral);
+                circle(c,"r1",35,"R1",neutral); circle(c,"r2",35,"R2",neutral);
+                rectangle(c,"options",104,"OPTIONS");
+                rectangle(c,"touchpad",104,"TOUCH");
+                circle(c,"triangle",33,"△",0xcc78d5b1);
+                circle(c,"square",33,"□",0xccf198cf);
+                drawStick(c,"leftstick"); drawStick(c,"rightstick");
+                circle(c,"l3",31,"L3",neutral); circle(c,"r3",31,"R3",neutral);
+            }
+            circle(c,"up",25,"▲",neutral);circle(c,"left",25,"◀",neutral);
+            circle(c,"right",25,"▶",neutral);circle(c,"down",25,"▼",neutral);
+            circle(c,"circle",33,"○",0xccf27777);circle(c,"cross",33,"×",0xcc8fc1ff);
+        } else {
+        // Preserve the approved action style, including its contextual D-pad.
         if (!modal || editing) {
             gowAction(c,"l2","L2",34);
             gowAction(c,"l1","L1",34);
@@ -470,6 +493,7 @@ final class TouchControllerOverlay extends View {
         if (!modal || editing) {
             drawStick(c,"leftstick");drawDodge(c);
             gowAction(c,"rage","L3 + R3",37);gowAction(c,"weapons","",29);
+        }
         }
         if (editing) {
             paint.setStyle(Paint.Style.FILL);paint.setColor(0xdd15171d);

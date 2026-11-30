@@ -39,6 +39,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.gow3.android.feature.home.GpuDriverCard
 import com.gow3.android.feature.about.LanguageSetting
 import com.gow3.android.R
+import ro.cobrabm.fexdroid.ControllerStyle
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.draw.clip
 import com.gow3.android.data.Gow3Ini
 import androidx.compose.ui.res.stringResource
 import com.gow3.android.ui.components.LauncherColors
@@ -60,6 +66,7 @@ internal fun GeneralSettingsScreen(saves: SaveManager, logs: LogManager,
     var mobileController by remember(context) {
         mutableStateOf(gameplayPrefs.getBoolean("controller_overlay", false))
     }
+    var controllerStyle by remember(context) { mutableStateOf(ControllerStyle.read(context)) }
     var controllerLabels by remember(context) {
         mutableStateOf(gameplayPrefs.getBoolean("overlay_button_labels", true))
     }
@@ -75,6 +82,9 @@ internal fun GeneralSettingsScreen(saves: SaveManager, logs: LogManager,
             if (event == Lifecycle.Event.ON_RESUME) {
                 refresh()
                 ini = Gow3Ini.read(iniFile)
+                mobileController = gameplayPrefs.getBoolean("controller_overlay", false)
+                controllerStyle = ControllerStyle.read(context)
+                controllerLabels = gameplayPrefs.getBoolean("overlay_button_labels", true)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -127,10 +137,33 @@ internal fun GeneralSettingsScreen(saves: SaveManager, logs: LogManager,
                 mobileController = checked
             else showResult(context.getString(R.string.settings_save_failed))
         }
+        Column(Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp)).background(LauncherColors.surface)
+            .border(BorderStroke(1.dp,LauncherColors.gold.copy(alpha=.5f)),RoundedCornerShape(12.dp))
+            .padding(14.dp), verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.controller_style_title),color=LauncherColors.textPrimary,
+                fontWeight=FontWeight.SemiBold,fontSize=14.sp)
+            Text(stringResource(R.string.controller_style_desc),color=LauncherColors.textMuted,fontSize=12.sp)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                listOf(ControllerStyle.ACTIONS to R.string.controller_style_actions,
+                    ControllerStyle.CLASSIC to R.string.controller_style_classic).forEach { (value,label) ->
+                    val active=controllerStyle==value
+                    Text(stringResource(label),color=LauncherColors.textPrimary,fontWeight=FontWeight.SemiBold,
+                        textAlign=TextAlign.Center,modifier=Modifier.weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if(active) LauncherColors.crimson else LauncherColors.navSurface)
+                            .border(BorderStroke(1.dp,LauncherColors.gold.copy(alpha=if(active) .9f else .3f)),RoundedCornerShape(8.dp))
+                            .clickable {
+                                if(ControllerStyle.set(context,value)) controllerStyle=value
+                                else showResult(context.getString(R.string.settings_save_failed))
+                            }.padding(vertical=12.dp))
+                }
+            }
+        }
         GameplayPreferenceSwitch(
             stringResource(R.string.settings_controller_labels_title),
             stringResource(R.string.settings_controller_labels_desc), controllerLabels,
-            enabled = mobileController
+            enabled = mobileController && controllerStyle == ControllerStyle.ACTIONS
         ) { checked ->
             if (gameplayPrefs.edit().putBoolean("overlay_button_labels", checked).commit())
                 controllerLabels = checked
