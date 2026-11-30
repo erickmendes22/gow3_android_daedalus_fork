@@ -83,6 +83,7 @@ public final class RuntimeInstaller {
                 throw new IllegalStateException("Mali runtime must be ARM64 native-only");
             if (identity.contains("\"cpu_backend\": \"arm64-aot-only\"")) {
                 requireExecutable(root,"gow3port/arm64/aot/bin/libbbrecomp.so");
+                requireExecutable(root,"gow3port/arm64/bin/gow3-aot-host-check");
                 if (!path(root,"gow3port/arm64/lib/libbbcpu.so").isFile() ||
                     !path(root,"gow3port/scripts/aot_local.py").isFile())
                     throw new IllegalStateException("Incomplete ARM64 AOT runtime");

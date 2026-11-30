@@ -121,15 +121,19 @@ trap '
     if [ -n "${update_view:-}" ]; then "$python" "$base/scripts/game_update.py" remove "$update_view" 2>/dev/null || true; fi
 ' EXIT
 echo "Mods: load_mods=$mods_on game_view=$game"
+# CPU-only verification must not load Vulkan, media, or the game runtime.
+# A loader failure is not evidence of an unsupported ARM64 CPU.
+host_status=0
+"$runtime/bin/gow3-aot-host-check" --aot-host-check || host_status=$?
+case "$host_status" in
+    0) ;;
+    6) echo 'AOT: CPU does not meet the ARMv8.2 profile.' >&2; exit 6 ;;
+    *) echo "AOT: independent ARM64 host check could not run (exit=$host_status); see linker/error above." >&2; exit 5 ;;
+esac
 vulkan_status=ok
 if [ "$mode" != aot-compile ]; then
-    "$probe" --vulkan-only || { echo 'Bionic Vulkan driver initialization failed' >&2; exit 4; }
+    "$probe" --vulkan-only || { result=$?; echo "Bionic renderer/driver initialization failed (exit=$result); CPU check already passed." >&2; exit 4; }
 fi
-# Native-only: validate host ISA and the selected executable/modules on every start.
-"$probe" --aot-host-check || {
-    echo 'AOT: CPU does not meet the ARMv8.2 profile.' >&2
-    exit 6
-}
 "$python" "$base/scripts/aot_local.py" --prepare "$runtime/bin/gow3-prepare" \
     --game "$game" --out "$out"
 # Graphics options, patch selection and the direct memory (DMEM)/VBlank the selected patches need.

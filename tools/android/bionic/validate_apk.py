@@ -108,7 +108,7 @@ def main():
         apk.getinfo('lib/arm64-v8a/libgow3present.so')
         validate_payload(apk.read('assets/runtime.payload'),apk.read('assets/runtime.sha256').decode(),native_only=a.ubo_test or a.dual_release)
         if a.dual_release:
-            if "versionCode='2010841'" not in badging or 'Daedalus UB2 Test' in badging:
+            if "versionCode='2010842'" not in badging or 'Daedalus UB2 Test' in badging:
                 raise ValueError('Release version or app label mismatch')
             apk.getinfo('lib/arm64-v8a/libgow3present_mali.so')
             validate_payload(apk.read('assets/runtime.mali.payload'),apk.read('assets/runtime.mali.sha256').decode(),native_only=True,application_id='com.gow3.android.bionic.malitest')

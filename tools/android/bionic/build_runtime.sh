@@ -18,6 +18,7 @@ if [[ ${1:-} != --link-only && ${1:-} != --probe-only ]]; then
 fi
 mkdir -p "$out/bin" "$out/lib" "$out/runtime-objects" "$out/atrac9"
 cc=("$llvm/bin/aarch64-linux-android$api-clang")
+"${cc[@]}" -std=c11 -O2 -Wall -Wextra -Werror -march=armv8-a -fPIE -pie -Isrc tools/android/bionic/aot_host_check.c -o "$out/bin/gow3-aot-host-check"
 for source in third_party/LibAtrac9/C/src/*.c; do
     "${cc[@]}" -std=c99 -O2 -g -w -fPIC -c "$source" -o "$out/atrac9/$(basename "${source%.c}").o"
 done

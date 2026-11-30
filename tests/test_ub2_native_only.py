@@ -18,8 +18,8 @@ class NativeOnly(unittest.TestCase):
         # This Mali update keeps the previous unified release CPU and ARM64 compiler.
         # Check that the actual dual payload verifier is mandatory, rather than
         # requiring a redundant FEX-free rebuild of unchanged binaries.
-        self.assertIn('stage_mali_upgrade.py stage',w)
-        self.assertIn('stage_mali_upgrade.py verify',w)
+        self.assertIn('stage_release_042.py stage',w)
+        self.assertIn('stage_release_042.py verify',w)
         self.assertIn('--dual-release',w)
         dual=(ROOT/'tools/android/bionic/stage_dual_release.py').read_text()
         self.assertIn('native_only=True',dual)

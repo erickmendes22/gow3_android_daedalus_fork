@@ -94,11 +94,19 @@ trap '
     if [ -n "${update_view:-}" ]; then "$python" "$base/scripts/game_update.py" remove "$update_view" 2>/dev/null || true; fi
 ' EXIT
 echo "Mods: load_mods=$mods_on game_view=$game"
+# CPU-only verification must not load Vulkan, media, or the game runtime.
+# A loader failure is not evidence of an unsupported ARM64 CPU.
+host_status=0
+"$runtime/bin/gow3-aot-host-check" --aot-host-check || host_status=$?
+case "$host_status" in
+    0) ;;
+    6) echo 'AOT: CPU does not meet the ARMv8.2 profile.' >&2; exit 6 ;;
+    *) echo "AOT: independent ARM64 host check could not run (exit=$host_status); see linker/error above." >&2; exit 5 ;;
+esac
 vulkan_status=ok
 if [ "$mode" != aot-compile ]; then
-    "$probe" --vulkan-only || { echo 'Bionic Vulkan driver initialization failed' >&2; exit 4; }
+    "$probe" --vulkan-only || { result=$?; echo "Bionic renderer/driver initialization failed (exit=$result); CPU check already passed." >&2; exit 4; }
 fi
-"$probe" --aot-host-check || exit 6
 "$python" "$base/scripts/aot_local.py" --prepare "$runtime/bin/gow3-prepare" --game "$game" --out "$out" || exit 5
 # Graphics options, patch selection and the direct memory (DMEM)/VBlank the selected patches need.
 # GOW3_DEVICE_MEM_MB lets launch_env.py gate the patches by the device's RAM (insufficient-memory-budget).
@@ -355,11 +363,13 @@ case "${GOW3_VULKAN_DRIVER:-}" in
       # actually completed; always preserve the layout/format reuse guard.
       # =0 restores the 32-tick lifetime without early retirement.
       export GOW3_MALI_BC_ALIAS_RETIRE=${GOW3_MALI_BC_ALIAS_RETIRE:-2}
-      # The G720 log has clean BC3->RGBA128 aliases whose GPU completion
-      # tick is already retired. Release those images at the verified tick
-      # rather than deferring clean BC handles to an unrelated future tick.
-      # =0 preserves the previous deferred-release policy for rollback.
-      export GOW3_MALI_EAGER_COMPLETED_RETIRE=${GOW3_MALI_EAGER_COMPLETED_RETIRE:-2}
+      # 2010842: FindImage's access tick is not a record of all later Vulkan
+      # image/view uses (including refresh, copy and deferred recording).
+      # Keep logical alias eviction and exact pools, but never return a live
+      # handle to a pool based solely on an earlier lookup tick. The native
+      # DeleteImage fallback defers physical release to the scheduler timeline.
+      # No new GPU wait; this is the conservative resource lifetime policy.
+      export GOW3_MALI_EAGER_COMPLETED_RETIRE=0
       # G720 logs isolate repeated 88-232 ms vkAllocateMemory stalls when VMA
       # requests 128/256 MiB. Prefer 32 MiB for ordinary heap blocks, retaining
       # VMA budget/dedicated-allocation checks; set =0 for the original policy.

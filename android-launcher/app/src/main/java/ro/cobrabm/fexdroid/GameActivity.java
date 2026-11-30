@@ -1097,6 +1097,14 @@ public final class GameActivity extends Activity {
             Thread log=new Thread(() -> {
                 try (BufferedReader r=new BufferedReader(new InputStreamReader(launched.getInputStream()));
                      PrintWriter out=new PrintWriter(new File(BASE,"logs/android-game.log"))) {
+                    final String startRecord="UB2_GAME_START started_ms="+launchTime+" mode=game";
+                    out.println(startRecord); out.flush();
+                    // last-game-exit.log is historical. A session record identifies
+                    // the currently exported log even if the user restarts or the
+                    // Android process is killed before the exit callback.
+                    try (PrintWriter current=new PrintWriter(new File(BASE,"logs/current-game-session.log"))) {
+                        current.println(startRecord);
+                    } catch (java.io.IOException ignored) {}
                     String line; while ((line=r.readLine())!=null) {
                         out.println(line); out.flush();
                     }
@@ -1109,6 +1117,9 @@ public final class GameActivity extends Activity {
                             " mode=game";
                         out.println(exitRecord);
                         out.flush();
+                        try (PrintWriter current=new PrintWriter(new File(BASE,"logs/current-game-session.log"))) {
+                            current.println(exitRecord);
+                        } catch (java.io.IOException ignored) {}
                         if (code!=0) {
                             // Preserve the last unexpected nonzero exit across a game restart.
                             // A deliberate stop clears game before destroying the child.
