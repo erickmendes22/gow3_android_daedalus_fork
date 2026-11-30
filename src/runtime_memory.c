@@ -325,9 +325,14 @@ static int split_at(uintptr_t a) {
     if (i==vma_count || vmas[i].start>=a) return 0;
     Vma right=vmas[i];
     right.start=a;
-    if (right.kind==KIND_DIRECT) right.phys+=a-vmas[i].start;
+    // Flexible mappings also occupy offsets in the shared backing file.
+    // A split must preserve their physical offset, otherwise later backing
+    // reads/writes and flex_free target unrelated guest pages.
+    if (right.kind!=KIND_RESERVED) right.phys+=a-vmas[i].start;
+    // Do not truncate the left region if allocating the new VMA fails.
+    if (vma_insert(i+1,right)) return -1;
     vmas[i].end=a;
-    return vma_insert(i+1,right);
+    return 0;
 }
 /* Range [start,end) split on its edges; returns the first index inside it. */
 static size_t carve(uintptr_t start, uintptr_t end, int *error) {

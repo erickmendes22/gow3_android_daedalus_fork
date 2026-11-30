@@ -287,8 +287,8 @@ Presenter::~Presenter() {
                              frame.mali_cpu_readback_allocation);
         }
 #endif
-        vmaDestroyImage(instance.GetAllocator(), frame.image, frame.allocation);
         device.destroyImageView(frame.image_view);
+        vmaDestroyImage(instance.GetAllocator(), frame.image, frame.allocation);
         device.destroyFence(frame.present_done);
     }
 }
@@ -323,6 +323,10 @@ void Presenter::MaliCpuPresentWorker(std::stop_token stop_token) {
                            mali_cpu_inflight[job.frame->id] != 0,
                        "Mali CPU present completion without an owned frame");
             --mali_cpu_inflight[job.frame->id];
+            // The worker must finish touching the Frame BEFORE publishing it
+            // back to the GPU owner. Claim/recreate can now never overlap this
+            // job's completion bookkeeping.
+            ReturnMaliCpuFrame(job.frame);
         }
         mali_cpu_jobs_cv.notify_all();
     }
@@ -340,6 +344,9 @@ void Presenter::CompleteMaliCpuPresentation(const MaliCpuPresentJob& job) {
         const auto done = instance.GetDevice().waitForFences(frame->present_done, true, ~0ull);
         if (mali_perf_sample)
             MaliPerfStats::Record(MaliPerfStats::Stage::FenceWait, mali_fence_start);
+        if (done != vk::Result::eSuccess)
+            present_scheduler.GetWorkSemaphore()->DumpSubmissionHistory(
+                present_scheduler.GetWorkSemaphore()->KnownGpuTick() + 1);
         ASSERT_MSG(done == vk::Result::eSuccess,
                    "MALI_CPU_PRESENT readback fence failed: {}", vk::to_string(done));
         const auto mali_invalidate_start = mali_perf_sample ? MaliPerfStats::Clock::now()
@@ -480,16 +487,20 @@ void Presenter::CompleteMaliCpuPresentation(const MaliCpuPresentJob& job) {
                 frame->mali_trace_source_uid, frame->width, frame->height, sent);
         }
 
-    // Both fresh and CPU redraw frames were exclusively removed from the
-    // free queue. Publish only after the fence and Android copy complete.
+    if (!mali_cpu_async && !job.is_reusing_frame && job.is_game_frame)
+        DebugState.IncFlipFrameNum();
+}
+
+void Presenter::ReturnMaliCpuFrame(Frame* frame) {
+    // Both fresh and redraw frames were claimed exclusively. At this point
+    // both the GPU fence and AHB copy have completed, and the worker no
+    // longer reads this Frame.
     {
         std::scoped_lock lock{free_mutex};
         last_submit_frame.store(frame, std::memory_order_release);
         free_queue.push(frame);
     }
     free_cv.notify_one();
-    if (!mali_cpu_async && !job.is_reusing_frame && job.is_game_frame)
-        DebugState.IncFlipFrameNum();
 }
 #endif
 
@@ -1230,6 +1241,22 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
         bool return_frame = !is_reusing_frame;
 #ifdef __ANDROID__
         return_frame |= swapchain.UsesCpuPresentation();
+        // Early drop (minimize or failed acquire) did not submit present_done.
+        // Its already-signaled fence does not prove the producer finished.
+        // Only this exceptional path needs the exact producer timeline wait.
+        if (swapchain.UsesCpuPresentation() && frame->ready_semaphore && frame->ready_tick) {
+            const vk::SemaphoreWaitInfo producer_wait{
+                .semaphoreCount = 1,
+                .pSemaphores = &frame->ready_semaphore,
+                .pValues = &frame->ready_tick,
+            };
+            const auto result = instance.GetDevice().waitSemaphores(
+                &producer_wait, std::numeric_limits<u64>::max());
+            if (result != vk::Result::eSuccess)
+                draw_scheduler.GetWorkSemaphore()->DumpSubmissionHistory(frame->ready_tick);
+            ASSERT_MSG(result == vk::Result::eSuccess,
+                       "Mali dropped frame producer failed: {}", vk::to_string(result));
+        }
 #endif
         if (return_frame) {
             std::scoped_lock fl{free_mutex};
@@ -1511,6 +1538,7 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
             if (!is_reusing_frame && is_game_frame) DebugState.IncFlipFrameNum();
         } else {
             CompleteMaliCpuPresentation(job);
+            ReturnMaliCpuFrame(frame);
         }
         return;
     }
@@ -2160,8 +2188,11 @@ Frame* Presenter::GetRenderFrame(bool from_guest_flip) {
 
     // Wait for the presentation to be finished so all frame resources are free
     while (wait() != vk::Result::eSuccess) {
-        ASSERT_MSG(result != vk::Result::eErrorDeviceLost,
-                   "Device lost during waiting for a frame");
+        if (result != vk::Result::eTimeout) {
+            present_scheduler.GetWorkSemaphore()->DumpSubmissionHistory(
+                present_scheduler.GetWorkSemaphore()->KnownGpuTick() + 1);
+            ASSERT_MSG(false, "Presentation fence wait failed: {}", vk::to_string(result));
+        }
         // Retry if the waiting times out
         if (result == vk::Result::eTimeout) {
             if (nonblock) {

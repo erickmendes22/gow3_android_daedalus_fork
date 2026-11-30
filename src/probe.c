@@ -229,9 +229,13 @@ static uint64_t patch_tcb_loads(const Segment *segments, uint64_t count) {
 }
 #endif
 #ifndef _WIN32
+static void write_hex(char *out, uint64_t v);
 static void fault(int sig, siginfo_t *info, void *context) {
     /* GPU page tracking (write-protected guest pages) is resolved first. */
-    if (gpu_enabled && sig == SIGSEGV && gow3gpu_handle_fault(context, info->si_addr)) return;
+    // GPU page tracking is limited to the PS4 40-bit virtual address space.
+    // Do not hand unrelated Android/driver faults to the guest page tracker.
+    if (gpu_enabled && sig == SIGSEGV && (uintptr_t)info->si_addr < (UINT64_C(1)<<40) &&
+        gow3gpu_handle_fault(context, info->si_addr)) return;
     /* Faults the guest CPU itself raises (JIT bookkeeping) are handled and resumed. */
     if (guest_cpu_handle_fault(sig, info, context)) return;
     /* A speculative guest memory read (runtime_memory.c) failed: resume its recovery point. */
@@ -244,6 +248,20 @@ static void fault(int sig, siginfo_t *info, void *context) {
         pthread_sigmask(SIG_UNBLOCK, &unblock, NULL);
         siglongjmp(*recover, 1);
     }
+#if defined(__ANDROID__) && defined(__aarch64__)
+    // Write minimal crash evidence before guest register decoding, dladdr or
+    // unwinding (any of which can fail in a corrupted process). No allocation
+    // or library lock; the log reader retains the original terminal session.
+    const ucontext_t *native_context=(const ucontext_t *)context;
+    char raw_fault[]="GOW3_FATAL_NATIVE sig=0000000000000000 tid=0000000000000000 pc=0000000000000000 lr=0000000000000000 sp=0000000000000000 addr=0000000000000000\n";
+    write_hex(raw_fault+22,(uint64_t)sig);
+    write_hex(raw_fault+43,(uint64_t)gettid());
+    write_hex(raw_fault+63,native_context->uc_mcontext.pc);
+    write_hex(raw_fault+83,native_context->uc_mcontext.regs[30]);
+    write_hex(raw_fault+103,native_context->uc_mcontext.sp);
+    write_hex(raw_fault+125,(uintptr_t)info->si_addr);
+    { ssize_t written_=write(2,raw_fault,sizeof(raw_fault)-1); (void)written_; }
+#endif
     /* The process is terminating: dladdr/snprintf are acceptable here. */
     GuestRegs regs;
     const int in_guest = guest_cpu_signal_regs(context, &regs);

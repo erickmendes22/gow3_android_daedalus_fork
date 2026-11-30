@@ -145,6 +145,7 @@ private:
         u32 generated{};
     };
     void CompleteMaliCpuPresentation(const MaliCpuPresentJob& job);
+    void ReturnMaliCpuFrame(Frame* frame);
     void MaliCpuPresentWorker(std::stop_token stop_token);
     void PollLsfgState();
     void ApplyLsfgState(const Gow3LsfgState::State& next);

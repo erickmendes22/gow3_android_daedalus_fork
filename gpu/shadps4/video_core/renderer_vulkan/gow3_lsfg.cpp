@@ -485,8 +485,13 @@ bool Lsfg::EnsureContext(u32 width, u32 height) {
         return true;
     }
     const auto start = std::chrono::steady_clock::now();
-    // The game device may still read the old buffers.
-    static_cast<void>(instance.GetDevice().waitIdle());
+    // Both logical devices must finish the old context before replacement.
+    // The game's vkDeviceWaitIdle alone cannot prove external compute retired.
+    if (context && context->frame && api->wait(context->id, WaitNs) != 0) {
+        std::puts("Bloodframe: previous external context did not retire");
+        return false;
+    }
+    if (instance.GetDevice().waitIdle() != vk::Result::eSuccess) return false;
     auto next = std::make_unique<Context>();
     next->width = width;
     next->height = height;
@@ -598,7 +603,10 @@ int Lsfg::ProcessFrame(Scheduler& scheduler, vk::Image image, u32 width, u32 hei
             Disable("a shown frame did not finish in 2 s");
             return -1;
         }
-        static_cast<void>(device.resetFences(copy_done));
+        if (device.resetFences(copy_done) != vk::Result::eSuccess) {
+            Disable("input copy fence reset failed");
+            return -1;
+        }
     }
     // 1. Copy the real frame into the input buffer of this parity, in a submission of its own.
     SharedImage& input = ctx.input[ctx.frame & 1];
@@ -651,6 +659,39 @@ int Lsfg::ProcessFrame(Scheduler& scheduler, vk::Image image, u32 width, u32 hei
         };
         cmdbuf.blitImage(image, vk::ImageLayout::eTransferSrcOptimal, input.image,
                          vk::ImageLayout::eTransferDstOptimal, blit, vk::Filter::eNearest);
+        // The pinned Bloodframe preprocessing acquires BOTH input images,
+        // including the opposite parity on its very first invocation. Seed
+        // and release that image too; otherwise it has undefined contents
+        // and no matching producer ownership release.
+        if (ctx.frame == 0 && instance.GetVendorID() == 0x13B5) {
+            auto& other = ctx.input[1];
+            const vk::ImageMemoryBarrier acquire_other{
+                .srcAccessMask = vk::AccessFlagBits::eNone,
+                .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
+                .oldLayout = vk::ImageLayout::eUndefined,
+                .newLayout = vk::ImageLayout::eTransferDstOptimal,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL,
+                .dstQueueFamilyIndex = graphics_family,
+                .image = other.image, .subresourceRange = color_range,
+            };
+            cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands,
+                vk::PipelineStageFlagBits::eTransfer, {}, {}, {}, acquire_other);
+            cmdbuf.blitImage(image, vk::ImageLayout::eTransferSrcOptimal, other.image,
+                vk::ImageLayout::eTransferDstOptimal, blit, vk::Filter::eNearest);
+            const vk::ImageMemoryBarrier release_other{
+                .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+                .dstAccessMask = vk::AccessFlagBits::eNone,
+                .oldLayout = vk::ImageLayout::eTransferDstOptimal,
+                .newLayout = vk::ImageLayout::eGeneral,
+                .srcQueueFamilyIndex = graphics_family,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL,
+                .image = other.image, .subresourceRange = color_range,
+            };
+            cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
+                vk::PipelineStageFlagBits::eAllCommands, {}, {}, {}, release_other);
+            other.used = true;
+            std::puts("GOW3_MALI_BLOODFRAME_INPUTS_SEEDED");
+        }
         const std::array post_barriers{
             vk::ImageMemoryBarrier{
                 .srcAccessMask = vk::AccessFlagBits::eTransferWrite,

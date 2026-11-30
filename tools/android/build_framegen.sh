@@ -50,6 +50,7 @@ git -C "$src" -c advice.detachedHead=false checkout -q "$BLOODFRAME_COMMIT"
 python3 tools/android/bionic/patch_bloodframe_host_sync.py "$src/android/bb_lsfg.cpp"
 if [[ ${GOW3_MALI_BLOODFRAME_SPIRV_ONLY:-0} == 1 ]]; then
     python3 tools/android/bionic/patch_bloodframe_spirv_only.py "$src"
+    python3 tools/android/bionic/patch_bloodframe_panvk_transport.py "$src/framegen/src/core/device.cpp"
 fi
 # 上游 build-android.sh 硬编码 linux-x86_64 工具链目录：按宿主替换（macOS=darwin-x86_64）。
 if [[ "$(uname -s)" == Darwin ]]; then
