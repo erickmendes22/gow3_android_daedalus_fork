@@ -23,6 +23,10 @@ if [[ ${1:-} != --link-only ]]; then
     bash tools/android/bionic/build_gpu.sh
 fi
 mkdir -p "$out/bin" "$out/lib" "$out/runtime-objects" "$out/atrac9"
+# libc++ belongs to the NDK runtime, not to the optional FEX build.
+# Stage it for both native-only and legacy backends, including link-only.
+cp "$llvm/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$out/lib/"
+test -s "$out/lib/libc++_shared.so"
 cc=("$llvm/bin/aarch64-linux-android$api-clang")
 for source in third_party/LibAtrac9/C/src/*.c; do
     "${cc[@]}" -std=c99 -O2 -g -w -fPIC -c "$source" -o "$out/atrac9/$(basename "${source%.c}").o"

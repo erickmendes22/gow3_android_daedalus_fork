@@ -37,6 +37,15 @@ class MaliR29Integration(unittest.TestCase):
         self.assertIn("constants, sizeof(Shader::PushData)", record)
         self.assertNotIn("stage_flags, push_data,", record)
 
+    def test_cpp_runtime_is_staged_independently_of_cpu_backend(self):
+        script = (ROOT / "tools/android/bionic/build_runtime.sh").read_text()
+        stage = 'cp "$llvm/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$out/lib/"'
+        self.assertEqual(script.count(stage), 1)
+        self.assertLess(script.index('fi\nmkdir -p "$out/bin"'), script.index(stage))
+        self.assertLess(script.index(stage), script.index('cc=('))
+        self.assertLess(script.index(stage), script.index('verify_bionic.py'))
+        self.assertIn('test -s "$out/lib/libc++_shared.so"', script)
+
     def test_native_backend_is_packaged_and_local_only(self):
         script = (ROOT / "tools/android/bionic/run-bionic.sh").read_text()
         self.assertIn('if [ "$mode" != aot-compile ]; then', script)
