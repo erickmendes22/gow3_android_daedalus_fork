@@ -118,10 +118,10 @@ internal fun HomeScreen(
             val vsync = iniValues["vsync"] != "0"
             HomeAction(stringResource(R.string.home_fps_summary_fmt,
                 if (fps == "0") stringResource(R.string.home_fps_unlimited) else "$fps FPS",
-                stringResource(if (vsync) R.string.home_vsync_on else R.string.home_vsync_off))) {
+                stringResource(if (vsync) R.string.home_vsync_on else R.string.home_vsync_off)), enabled = !aotBusy) {
                 popup = HomePopupKind.FPS
             }
-            HomeAction(stringResource(R.string.home_resolution_summary_fmt, iniValues["render_resolution"] ?: "720p")) {
+            HomeAction(stringResource(R.string.home_resolution_summary_fmt, iniValues["render_resolution"] ?: "720p"), enabled = !aotBusy) {
                 popup = HomePopupKind.VIDEO
             }
         }

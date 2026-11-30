@@ -37,7 +37,7 @@ class MaliR29Integration(unittest.TestCase):
         self.assertIn("constants, sizeof(Shader::PushData)", record)
         self.assertNotIn("stage_flags, push_data,", record)
 
-    def test_dual_backend_is_packaged_and_local_only(self):
+    def test_native_backend_is_packaged_and_local_only(self):
         script = (ROOT / "tools/android/bionic/run-bionic.sh").read_text()
         self.assertIn('if [ "$mode" != aot-compile ]; then', script)
         self.assertIn("--require-cache", script)

@@ -1068,6 +1068,7 @@ private:
     std::vector<size_t> last_graphics_write_ends, graphics_write_ends;
     std::vector<vk::WriteDescriptorSet> graphics_changed_writes;
     u64 graphics_partial_skips = 0;
+    u64 mali_template_calls = 0, mali_template_writes = 0, mali_template_creates = 0;
     bool last_graphics_unique_writes = false;
     std::vector<u8> last_graphics_push_key;
     u64 graphics_descriptor_skips = 0, graphics_push_skips = 0, graphics_state_calls = 0;

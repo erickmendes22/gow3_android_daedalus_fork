@@ -73,7 +73,7 @@ jobs:
           /tmp/gow3-disjoint-store
           python3 -m unittest discover -s tests -p 'test_ub2_aot_local.py' -v
           javac -d /tmp/gow3-arm64-progress android-launcher/app/src/main/java/ro/cobrabm/fexdroid/Arm64Progress.java tests/Arm64ProgressTest.java
-          java -cp /tmp/gow3-arm64-progress ro.cobrabm.fexdroid.Arm64ProgressTest
+          java -cp /tmp/gow3-arm64-progress Arm64ProgressTest
           python3 -m unittest discover -s tests -p 'test_mali_r29_integration.py' -v
           python3 -m unittest discover -s tests -p 'test_mali_draw_record_fusion.py' -v
           bash -n tools/android/bionic/build_apk.sh

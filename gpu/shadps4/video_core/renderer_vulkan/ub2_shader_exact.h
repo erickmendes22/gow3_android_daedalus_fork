@@ -79,6 +79,19 @@ inline bool Pure(Word op) {
 inline bool Use(Word op,Word size,Word i) {
     if(op==127) return size==4 && i==3;
     if(op==169) return size==6 && i>=3 && i<=5;
+    // Operand kinds, not arbitrary word substitution: literals in composite
+    // indexes, shuffle selectors and memory operands must remain untouched.
+    if(op==62) return size>=3 && (i==1 || i==2); // OpStore
+    if(op==61) return size>=4 && i==3; // OpLoad
+    if(op==65 || op==66) return size>=5 && i>=3; // AccessChain
+    if(op==80) return size>=4 && i>=3; // CompositeConstruct
+    if(op==81) return size>=5 && i==3; // CompositeExtract
+    if(op==82) return size>=6 && (i==3 || i==4); // CompositeInsert
+    if(op==79) return size>=6 && (i==3 || i==4); // VectorShuffle
+    if(op==245) return size>=5 && i>=3 && ((i-3)%2==0); // Phi values
+    if(op==250) return size>=4 && i==1; // BranchConditional
+    if(op==254) return size==2 && i==1; // ReturnValue
+    if(op==57) return size>=4 && i>=4; // FunctionCall arguments
     return Pure(op) && size==5 && (i==3 || i==4);
 }
 inline std::vector<Word> Eliminate(std::span<const Word> code,unsigned& removed) {

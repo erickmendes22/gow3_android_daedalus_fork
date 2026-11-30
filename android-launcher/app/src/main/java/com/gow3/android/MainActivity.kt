@@ -61,6 +61,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (packageName == "com.gow3.android.bionic.malitest") {
+            getSharedPreferences("gow3", MODE_PRIVATE).edit().remove("cpu_aot").apply()
+        }
         val bionic = packageName == "com.gow3.android.bionic" ||
             packageName == "com.gow3.android.bionic.malitest"
         if (bionic && !Gow3Ini.applyMaliPerformanceDefaults(

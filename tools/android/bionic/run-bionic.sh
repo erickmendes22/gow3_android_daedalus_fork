@@ -145,6 +145,11 @@ aot=$(exec "$python" "$base/scripts/aot_local.py" --android --game "$game" \
 echo 'AOT: local ARM64 code ready'
 if [ "$mode" = aot-compile ]; then exit 0; fi
 export BB_AOT="$aot/libgow3aot.so" BB_AOT_MISS_LOG="$base/logs/aot-misses.log"
+# All selected Mali drivers use identical proof-based optimizations.
+export GOW3_MALI_SHADER_EXACT=${GOW3_MALI_SHADER_EXACT:-1}
+export GOW3_MALI_MATRIX_EXACT=${GOW3_MALI_MATRIX_EXACT:-1}
+export GOW3_MALI_PUSH_TEMPLATES=${GOW3_MALI_PUSH_TEMPLATES:-1}
+export GOW3_MALI_DISJOINT_STORE=${GOW3_MALI_DISJOINT_STORE:-1}
 # Do not force the desktop 1080p GSR2 output when the verified game patch uses
 # another native target: the temporal targets must match the actual guest frame.
 if [ "${GOW3_UPSCALER:-none}" = gsr2 ]; then

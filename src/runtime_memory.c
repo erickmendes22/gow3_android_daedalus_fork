@@ -799,6 +799,33 @@ int runtime_memory_write_backing(uintptr_t address, const void *data, uint64_t s
     read_unlock();
     return ok;
 }
+#if defined(__ANDROID__) && defined(__aarch64__)
+/* Complete one decoded naturally-aligned ARM64 scalar guest store through
+ * the backing alias. Verify the original guest write permission and the
+ * entire range under the mapping lock before touching any bytes. */
+int runtime_memory_store_backing_scalar(uintptr_t address, uint64_t size, uint64_t value) {
+    if ((size!=1 && size!=2 && size!=4 && size!=8) ||
+        (address & (size-1)) || address>UINTPTR_MAX-size) return 0;
+    read_lock();
+    const size_t i=vma_index(address);
+    if (!backing_base || i==vma_count || vmas[i].start>address ||
+        vmas[i].end-address<size || vmas[i].kind==KIND_RESERVED ||
+        !(vmas[i].prot & 2)) {
+        read_unlock();
+        return 0;
+    }
+    unsigned char *dst=backing_base+vmas[i].phys+(address-vmas[i].start);
+    if ((uintptr_t)dst & (size-1)) { read_unlock(); return 0; }
+    switch(size) {
+        case 1: __atomic_store_n((uint8_t *)dst,(uint8_t)value,__ATOMIC_RELAXED); break;
+        case 2: __atomic_store_n((uint16_t *)dst,(uint16_t)value,__ATOMIC_RELAXED); break;
+        case 4: __atomic_store_n((uint32_t *)dst,(uint32_t)value,__ATOMIC_RELAXED); break;
+        case 8: __atomic_store_n((uint64_t *)dst,value,__ATOMIC_RELAXED); break;
+    }
+    read_unlock();
+    return 1;
+}
+#endif
 /* Per-thread cache of recently found regions for the GPU's per-draw queries:
  * entries hold for as long as the table generation they were read at. */
 typedef struct { uint64_t generation; uintptr_t start, end; int kind; } CachedRegion;

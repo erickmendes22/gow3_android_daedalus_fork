@@ -14,6 +14,8 @@
 #if defined(__ANDROID__) && defined(__aarch64__)
 #include <sys/ucontext.h>
 #include <cstring>
+#include <array>
+#include <link.h>
 #endif
 #include "core/emulator_settings.h"
 #include "core/memory.h"
@@ -50,6 +52,38 @@ namespace VideoCore {
 
 constexpr size_t PM_PAGE_SIZE = 4_KB;
 constexpr size_t PM_PAGE_BITS = 12;
+#if defined(__ANDROID__) && defined(__aarch64__)
+namespace {
+// Restrict signal emulation to readable executable segments of the locally
+// compiled guest library. Never emulate a host allocator, driver or callback.
+struct AotTextRange { uintptr_t begin, end; };
+std::array<AotTextRange, 16> aot_text_ranges{};
+size_t aot_text_count = 0;
+void FindAotTextRanges() {
+    aot_text_count = 0;
+    dl_iterate_phdr([](dl_phdr_info* info, size_t, void*) {
+        const char* name = info->dlpi_name;
+        if (!name) return 0;
+        const char* base = std::strrchr(name, '/');
+        if (std::strcmp(base ? base + 1 : name, "libgow3aot.so") != 0) return 0;
+        for (unsigned i = 0; i < info->dlpi_phnum && aot_text_count < aot_text_ranges.size(); ++i) {
+            const auto& p = info->dlpi_phdr[i];
+            if (p.p_type != PT_LOAD || (p.p_flags & (PF_R | PF_X)) != (PF_R | PF_X)) continue;
+            const auto begin = uintptr_t(info->dlpi_addr + p.p_vaddr);
+            aot_text_ranges[aot_text_count++] = {begin, begin + p.p_memsz};
+        }
+        return 1;
+    }, nullptr);
+}
+bool IsAotText(uintptr_t pc) {
+    for (size_t i = 0; i < aot_text_count; ++i) {
+        const auto r = aot_text_ranges[i];
+        if (pc >= r.begin && pc < r.end && r.end - pc >= 4) return true;
+    }
+    return false;
+}
+}
+#endif
 
 struct PageManager::Impl {
     using PageState = VideoCore::PageState;
@@ -89,6 +123,7 @@ struct PageManager::Impl {
             }();
             if (exact_stores && !is_gpu_thread && rasterizer->GetTextureCache().HasPendingReadbacks()) {
                 auto& mc = static_cast<ucontext_t*>(context)->uc_mcontext;
+                if (!IsAotText(mc.pc)) return rasterizer->OnWriteFault(addr, is_gpu_thread);
                 u32 instruction{};
                 std::memcpy(&instruction, reinterpret_cast<const void*>(mc.pc), sizeof(instruction));
                 const auto store = Common::Arm64DisjointStore::Decode(instruction, mc.regs, mc.sp, addr);
@@ -414,6 +449,9 @@ struct SignalImpl : public PageManager::Impl {
 };
 
 PageManager::PageManager(Vulkan::Rasterizer* rasterizer_) {
+#if defined(__ANDROID__) && defined(__aarch64__)
+    if (std::getenv("BB_AOT")) FindAotTextRanges();
+#endif
 #ifdef __linux__
     if (std::getenv("GOW3_UFFD") && std::getenv("GOW3_UFFD")[0] == '1') {
         try {

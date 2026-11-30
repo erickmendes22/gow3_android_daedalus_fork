@@ -26,6 +26,10 @@
 #include <vulkan/vulkan_format_traits.hpp>
 #include "video_core/texture_cache/tile_manager.h"
 
+#if defined(__ANDROID__) && defined(__aarch64__)
+extern "C" int runtime_memory_store_backing_scalar(uintptr_t address, uint64_t size, uint64_t value);
+#endif
+
 namespace VideoCore {
 
 static constexpr u64 PageShift = 12;
@@ -193,6 +197,7 @@ void TextureCache::RetireReadbacks(bool refresh) {
 }
 
 bool TextureCache::TryDisjointTinyStore(VAddr address, u64 size, u64 value) {
+#if defined(__ANDROID__) && defined(__aarch64__)
     // Called on the command owner after the draw pipe is drained. Stay on
     // the existing stale-readback policy: no read access is newly permitted.
     if (!UsesMaliStaleReadbacks() || !HasPendingReadbacks()) return false;
@@ -210,13 +215,17 @@ bool TextureCache::TryDisjointTinyStore(VAddr address, u64 size, u64 value) {
     // Use the existing CPU invalidation path without resolving page-only
     // texture readbacks. No other GPU command can acquire ownership here.
     buffer_cache.InvalidateMemory(address, size, true);
-    if (!memory->TryWriteBacking(std::bit_cast<void*>(address), &value, size)) return false;
+    if (!runtime_memory_store_backing_scalar(address, size, value)) return false;
     static u64 bypassed = 0;
     const auto count = ++bypassed;
     if (count <= 8 || (count & 1023u) == 0)
         std::printf("GOW3_MALI_DISJOINT_STORE address=%llx bytes=%llu count=%llu\n",
                     (unsigned long long)address, (unsigned long long)size, (unsigned long long)count);
     return true;
+#else
+    (void)address; (void)size; (void)value;
+    return false;
+#endif
 }
 
 bool TextureCache::ResolveReadbacks(VAddr address, u64 size, bool assume_locks,

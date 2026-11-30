@@ -918,6 +918,7 @@ bool Scheduler::TryMaliPushTemplate(vk::CommandBuffer cmdbuf, vk::PipelineLayout
         auto [result, update] = instance.GetDevice().createDescriptorUpdateTemplateUnique(ci);
         if (result != vk::Result::eSuccess || !update) return false;
         found->update = std::move(update);
+        ++mali_template_creates;
     }
     std::array<Slot, MaxWrites> payload;
     for (size_t i = 0; i < writes.size(); ++i)
@@ -925,6 +926,8 @@ bool Scheduler::TryMaliPushTemplate(vk::CommandBuffer cmdbuf, vk::PipelineLayout
     dispatch.vkCmdPushDescriptorSetWithTemplateKHR(static_cast<VkCommandBuffer>(cmdbuf),
         static_cast<VkDescriptorUpdateTemplate>(*found->update),
         static_cast<VkPipelineLayout>(layout), 0, payload.data());
+    ++mali_template_calls;
+    mali_template_writes += writes.size();
     return true;
 #else
     (void)cmdbuf; (void)layout; (void)writes;
@@ -1006,10 +1009,11 @@ void Scheduler::BindGraphicsResourcesCached(vk::CommandBuffer cmdbuf,
     graphics_push_skips += same_push;
     graphics_descriptor_skips += same_descriptors;
     if ((++graphics_state_calls & 65535u) == 0)
-        std::printf("GOW3_MALI_GRAPHICS_STATE calls=%llu push_skips=%llu descriptor_skips=%llu partial_writes_skipped=%llu\n",
+        std::printf("GOW3_MALI_GRAPHICS_STATE calls=%llu push_skips=%llu descriptor_skips=%llu partial_writes_skipped=%llu template_calls=%llu template_writes=%llu template_creates=%llu\n",
             (unsigned long long)graphics_state_calls, (unsigned long long)graphics_push_skips,
             (unsigned long long)graphics_descriptor_skips,
-            (unsigned long long)graphics_partial_skips);
+            (unsigned long long)graphics_partial_skips, (unsigned long long)mali_template_calls,
+            (unsigned long long)mali_template_writes, (unsigned long long)mali_template_creates);
     if (same_push && same_descriptors) return;
     FlushNativeDrawBatch(cmdbuf);
     if (!same_push) cmdbuf.pushConstants(layout, stages, 0u, static_cast<u32>(push_size), push_data);
