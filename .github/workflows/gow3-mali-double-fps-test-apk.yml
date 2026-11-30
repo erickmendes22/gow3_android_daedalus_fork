@@ -69,6 +69,8 @@ jobs:
           /tmp/gow3-mali-early-z
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -Igpu/shadps4 tests/test_ub2_resource_reuse.cpp -o /tmp/gow3-resource-reuse
           /tmp/gow3-resource-reuse
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Igpu/shadps4 tests/test_mali_disjoint_store.cpp -o /tmp/gow3-disjoint-store
+          /tmp/gow3-disjoint-store
           python3 -m unittest discover -s tests -p 'test_ub2_aot_local.py' -v
           javac -d /tmp/gow3-arm64-progress android-launcher/app/src/main/java/ro/cobrabm/fexdroid/Arm64Progress.java tests/Arm64ProgressTest.java
           java -cp /tmp/gow3-arm64-progress ro.cobrabm.fexdroid.Arm64ProgressTest

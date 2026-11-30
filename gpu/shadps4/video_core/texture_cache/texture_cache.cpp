@@ -192,6 +192,33 @@ void TextureCache::RetireReadbacks(bool refresh) {
     has_pending_readbacks.store(pending_readbacks.Bytes() != 0, std::memory_order_release);
 }
 
+bool TextureCache::TryDisjointTinyStore(VAddr address, u64 size, u64 value) {
+    // Called on the command owner after the draw pipe is drained. Stay on
+    // the existing stale-readback policy: no read access is newly permitted.
+    if (!UsesMaliStaleReadbacks() || !HasPendingReadbacks()) return false;
+    std::unique_lock readback_lock{readback_mutex};
+    if (!pending_readbacks.IsDisjointTinyStore(address, size)) return false;
+    // Buffer ownership is page-granular. Never bypass a real GPU dirty page,
+    // nor overwrite any registered image (even if it is not pending).
+    if (buffer_cache.IsRegionGpuModified(address & ~u64{4095}, 4096)) return false;
+    {
+        std::scoped_lock image_lock{mutex};
+        bool image_overlap = false;
+        ForEachImageInRegion(address, size, [&](ImageId, Image&) { image_overlap = true; });
+        if (image_overlap) return false;
+    }
+    // Use the existing CPU invalidation path without resolving page-only
+    // texture readbacks. No other GPU command can acquire ownership here.
+    buffer_cache.InvalidateMemory(address, size, true);
+    if (!memory->TryWriteBacking(std::bit_cast<void*>(address), &value, size)) return false;
+    static u64 bypassed = 0;
+    const auto count = ++bypassed;
+    if (count <= 8 || (count & 1023u) == 0)
+        std::printf("GOW3_MALI_DISJOINT_STORE address=%llx bytes=%llu count=%llu\n",
+                    (unsigned long long)address, (unsigned long long)size, (unsigned long long)count);
+    return true;
+}
+
 bool TextureCache::ResolveReadbacks(VAddr address, u64 size, bool assume_locks,
                                     ReadbackSource source) {
     if (!deferred_readbacks || !has_pending_readbacks.load(std::memory_order_acquire)) return false;

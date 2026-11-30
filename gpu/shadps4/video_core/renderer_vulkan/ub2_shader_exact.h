@@ -134,6 +134,11 @@ inline std::vector<Word> Eliminate(std::span<const Word> code,unsigned& removed)
     }
     removed=count; return out;
 }
+inline Result OptimizeStructural(std::span<const Word> code) {
+    Result out;
+    out.words = Eliminate(code, out.removed);
+    return out;
+}
 inline Result Optimize(std::span<const Word> code) {
     constexpr Digest post=0xf913a8333576ab43ull;
     // Exact actual variants found in the three 2010831 captures. No game code

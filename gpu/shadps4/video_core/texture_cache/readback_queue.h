@@ -77,6 +77,20 @@ public:
             if (it->valid && it->watched && Overlaps(*it, address, size, exact)) return &*it;
         return nullptr;
     }
+    // Only admit a store when it is disjoint from every pending byte range
+    // yet is blocked by one or more tiny watched copies on its page.
+    // Never remove a watcher: the next overlapping store must still fault.
+    bool IsDisjointTinyStore(std::uint64_t address, std::uint64_t size) const {
+        if (!size || size > 8 || address > UINT64_MAX - size ||
+            (address & 4095) + size > 4096) return false;
+        bool shared = false;
+        for (const auto& e : entries) {
+            if (!e.valid || !OverlapsPage(e, address, size)) continue;
+            if (Overlaps(e, address, size, true) || e.size > 4 || !e.watched) return false;
+            shared = true;
+        }
+        return shared;
+    }
     std::uint64_t RequiredTick(std::uint64_t address, std::uint64_t size, bool exact = false) const {
         const auto* entry = RequiredEntry(address, size, exact);
         return entry ? entry->tick : 0;

@@ -449,7 +449,7 @@ GraphicsPipeline::GraphicsPipeline(
     auto binary_directory = Common::FS::GetUserPath(Common::FS::PathType::CacheDir) /
         Common::ElfInfo::Instance().GameSerial() / "pipeline-binaries";
     if (std::ranges::any_of(shader_stages, [](const auto& s) { return IsMaliExactShader(s.module); }))
-        binary_directory /= "mali-exact-v1";
+        binary_directory /= "mali-exact-v2";
     auto [pipeline_result, pipe] =
         CreateCachedGraphicsPipeline(device, pipeline_cache, pipeline_info, key,
                                      instance.GetPipelineBinaryGlobalKey(), binary_directory);

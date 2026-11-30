@@ -53,6 +53,9 @@ vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device, bool a
     }();
     if (exact_enabled) {
         auto exact = Ub2ShaderExact::Optimize(code);
+        // Exact hash recipes remain first; otherwise use the conservative
+        // basic-block proof, not Snapdragon-specific SPIR-V IDs.
+        if (exact.words.empty()) exact = Ub2ShaderExact::OptimizeStructural(code);
         exact_code = std::move(exact.words);
         if (!exact_code.empty()) code = exact_code;
         auto color = Ub2Matrix::ColorExact(code);
@@ -109,14 +112,15 @@ vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device, bool a
             const char* opt = std::getenv("GOW3_MALI_MATRIX_EXACT");
             return opt && opt[0] == '1';
         }();
-        if (optimized && matrix_enabled) {
+        if (matrix_enabled) {
             auto rewritten = Ub2Matrix::Rewrite(code);
+            if (rewritten.words.empty() && code.data() != original.data()) rewritten = Ub2Matrix::Rewrite(original);
             if (!rewritten.words.empty()) candidate = std::make_shared<const Ub2Matrix::Candidate>(std::move(rewritten));
         }
 #endif
         std::scoped_lock lock{mali_shader_variants_mutex};
         const auto handle = static_cast<VkShaderModule>(module);
-        if (optimized) mali_shader_variants.insert_or_assign(handle, std::move(candidate));
+        if (optimized || candidate) mali_shader_variants.insert_or_assign(handle, std::move(candidate));
         else mali_shader_variants.erase(handle);
     }
     return module;

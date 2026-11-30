@@ -141,6 +141,10 @@ public:
     void SubmitPendingReadbacks(bool tiny_only = false);
     void PrefetchTinyReadback(ImageId image_id);
     void MaybeSubmitTextureBatch();
+    bool HasPendingReadbacks() const noexcept {
+        return has_pending_readbacks.load(std::memory_order_acquire);
+    }
+    bool TryDisjointTinyStore(VAddr address, u64 size, u64 value);
     bool ResolveReadbacks(VAddr address, u64 size, bool assume_locks = true,
                           ReadbackSource source = ReadbackSource::Unknown);
     void CancelReadbacks(VAddr address, u64 size, bool exact = false);

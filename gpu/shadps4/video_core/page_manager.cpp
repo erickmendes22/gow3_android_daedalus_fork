@@ -10,6 +10,11 @@
 #include "common/error.h"
 #include "common/range_lock.h"
 #include "common/signal_context.h"
+#include "common/arm64_disjoint_store.h"
+#if defined(__ANDROID__) && defined(__aarch64__)
+#include <sys/ucontext.h>
+#include <cstring>
+#endif
 #include "core/emulator_settings.h"
 #include "core/memory.h"
 #include "core/signals.h"
@@ -76,6 +81,23 @@ struct PageManager::Impl {
         }
         if (Common::IsWriteError(context)) {
             Gow3Stats::Timer timer{Gow3Stats::t_write_faults};
+#if defined(__ANDROID__) && defined(__aarch64__)
+            static const bool exact_stores = [] {
+                const char* mode = std::getenv("GOW3_MALI_DISJOINT_STORE");
+                return std::getenv("BB_AOT") && (!mode || mode[0] != '0') &&
+                    sysconf(_SC_PAGESIZE) == 4096;
+            }();
+            if (exact_stores && !is_gpu_thread && rasterizer->GetTextureCache().HasPendingReadbacks()) {
+                auto& mc = static_cast<ucontext_t*>(context)->uc_mcontext;
+                u32 instruction{};
+                std::memcpy(&instruction, reinterpret_cast<const void*>(mc.pc), sizeof(instruction));
+                const auto store = Common::Arm64DisjointStore::Decode(instruction, mc.regs, mc.sp, addr);
+                if (store && rasterizer->TryDisjointTinyStore(addr, store->size, store->value)) {
+                    mc.pc += 4; // instruction completed exactly once; pending page remains protected
+                    return true;
+                }
+            }
+#endif
             return rasterizer->OnWriteFault(addr, is_gpu_thread);
         } else {
             Gow3Stats::read_faults.fetch_add(1, std::memory_order_relaxed);

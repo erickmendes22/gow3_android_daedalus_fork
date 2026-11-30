@@ -30,6 +30,8 @@ int main(int argc,char** argv) {
     for(const auto& op:ops) if(op.op==132) rewritten=out[op.at+3]==9;
     assert(rewritten);
     assert(Optimize(w).words.empty());
+    auto structural = OptimizeStructural(w);
+    assert(structural.removed == 1 && structural.words == out);
     auto bad=w; bad.push_back(0); n=0; assert(Eliminate(bad,n).empty() && n==0);
     auto unknown=w; Add(unknown,255,{10}); n=0;
     assert(Eliminate(unknown,n).empty() && n==0);
