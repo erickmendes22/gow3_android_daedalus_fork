@@ -867,6 +867,9 @@ bool Scheduler::TryMaliPushTemplate(vk::CommandBuffer cmdbuf, vk::PipelineLayout
         case vk::DescriptorType::eSampler:
         case vk::DescriptorType::eCombinedImageSampler:
             data[i] = w.pImageInfo; sizes[i] = sizeof(vk::DescriptorImageInfo); break;
+        case vk::DescriptorType::eUniformTexelBuffer:
+        case vk::DescriptorType::eStorageTexelBuffer:
+            data[i] = w.pTexelBufferView; sizes[i] = sizeof(vk::BufferView); break;
         default: return false;
         }
         if (!data[i]) return false;
@@ -942,6 +945,10 @@ void Scheduler::BindGraphicsResourcesCached(vk::CommandBuffer cmdbuf,
     key.clear();
     auto& ends = graphics_write_ends;
     ends.clear();
+    // Reserve once, then append fixed descriptor payloads in one copy.
+    // Keep the existing byte key, per-binding offsets and ordered fallback.
+    key.reserve(sizeof(size_t) + writes.size() * 48);
+    ends.reserve(writes.size());
     const auto append = [&](const void* data, size_t size) {
         if (!size) return;
         const auto* bytes = static_cast<const u8*>(data);
@@ -960,19 +967,16 @@ void Scheduler::BindGraphicsResourcesCached(vk::CommandBuffer cmdbuf,
         previous_binding = w.dstBinding;
         first_binding = false;
         if (w.pNext) { cacheable = false; break; }
-        append(&w.dstBinding, sizeof(w.dstBinding));
-        append(&w.dstArrayElement, sizeof(w.dstArrayElement));
-        append(&w.descriptorCount, sizeof(w.descriptorCount));
-        append(&w.descriptorType, sizeof(w.descriptorType));
+        const std::array<u32,4> header{w.dstBinding,w.dstArrayElement,w.descriptorCount,static_cast<u32>(w.descriptorType)};
+        append(header.data(), sizeof(header));
         switch (w.descriptorType) {
         case vk::DescriptorType::eUniformBuffer:
         case vk::DescriptorType::eStorageBuffer:
             if (!w.pBufferInfo) { cacheable = false; break; }
             for (u32 i = 0; i < w.descriptorCount; ++i) {
                 const auto& info = w.pBufferInfo[i];
-                append(&info.buffer, sizeof(info.buffer));
-                append(&info.offset, sizeof(info.offset));
-                append(&info.range, sizeof(info.range));
+                const std::array<u64,3> payload{std::bit_cast<u64>(info.buffer),info.offset,info.range};
+                append(payload.data(), sizeof(payload));
             }
             break;
         case vk::DescriptorType::eSampler:
@@ -986,8 +990,9 @@ void Scheduler::BindGraphicsResourcesCached(vk::CommandBuffer cmdbuf,
                     w.descriptorType == vk::DescriptorType::eCombinedImageSampler)
                     append(&info.sampler, sizeof(info.sampler));
                 if (w.descriptorType != vk::DescriptorType::eSampler) {
-                    append(&info.imageView, sizeof(info.imageView));
-                    append(&info.imageLayout, sizeof(info.imageLayout));
+                    // Pack only meaningful fields; do not hash Vulkan struct padding.
+                    const std::array<u64,2> payload{std::bit_cast<u64>(info.imageView),static_cast<u32>(info.imageLayout)};
+                    append(payload.data(), sizeof(payload));
                 }
             }
             break;

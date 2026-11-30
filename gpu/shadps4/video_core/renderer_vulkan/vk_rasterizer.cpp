@@ -3854,7 +3854,7 @@ bool Rasterizer::InvalidateMemory(VAddr addr, u64 size, bool assume_locks) {
 }
 
 bool Rasterizer::TryDisjointTinyStore(VAddr addr, u64 size, u64 value) {
-    if (!texture_cache.HasPendingReadbacks() || IsGpuSideThread()) return false;
+    if (IsGpuSideThread() || !texture_cache.MayDisjointTinyStore(addr, size)) return false;
     if (!IsMapped(addr, size)) return false;
     bool handled = false;
     liverpool->SendCommand<true>([&] {

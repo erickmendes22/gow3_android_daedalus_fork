@@ -809,7 +809,7 @@ int runtime_memory_store_backing_scalar(uintptr_t address, uint64_t size, uint64
     read_lock();
     const size_t i=vma_index(address);
     if (!backing_base || i==vma_count || vmas[i].start>address ||
-        vmas[i].end-address<size || vmas[i].kind==KIND_RESERVED ||
+        address>=vmas[i].end || vmas[i].end-address<size || vmas[i].kind==KIND_RESERVED ||
         !(vmas[i].prot & 2)) {
         read_unlock();
         return 0;

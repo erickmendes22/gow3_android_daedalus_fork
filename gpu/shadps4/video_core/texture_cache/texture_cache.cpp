@@ -196,6 +196,12 @@ void TextureCache::RetireReadbacks(bool refresh) {
     has_pending_readbacks.store(pending_readbacks.Bytes() != 0, std::memory_order_release);
 }
 
+bool TextureCache::MayDisjointTinyStore(VAddr address, u64 size) {
+    if (!UsesMaliStaleReadbacks() || !HasPendingReadbacks()) return false;
+    std::unique_lock lock{readback_mutex, std::try_to_lock};
+    return lock.owns_lock() && pending_readbacks.IsDisjointTinyStore(address, size);
+}
+
 bool TextureCache::TryDisjointTinyStore(VAddr address, u64 size, u64 value) {
 #if defined(__ANDROID__) && defined(__aarch64__)
     // Called on the command owner after the draw pipe is drained. Stay on

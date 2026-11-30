@@ -53,6 +53,11 @@ class MaliR29Integration(unittest.TestCase):
         ui = (ROOT / "android-launcher/app/src/main/java/com/gow3/android/feature/home/HomeScreen.kt").read_text()
         self.assertNotIn("cpu_aot", ui)
         self.assertIn("onCompileAot", ui)
+        launcher = (ROOT / "android-launcher/app/src/main/java/com/gow3/android/MainActivity.kt").read_text()
+        self.assertIn("requestLaunch(true)", launcher)
+        self.assertIn("launchValidatedGame()", launcher)
+        self.assertIn("aotBusy.value", launcher)
+        self.assertIn("arm64-aot-only", validator)
 
 if __name__ == "__main__":
     unittest.main()

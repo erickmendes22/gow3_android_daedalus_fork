@@ -144,6 +144,7 @@ public:
     bool HasPendingReadbacks() const noexcept {
         return has_pending_readbacks.load(std::memory_order_acquire);
     }
+    bool MayDisjointTinyStore(VAddr address, u64 size);
     bool TryDisjointTinyStore(VAddr address, u64 size, u64 value);
     bool ResolveReadbacks(VAddr address, u64 size, bool assume_locks = true,
                           ReadbackSource source = ReadbackSource::Unknown);
