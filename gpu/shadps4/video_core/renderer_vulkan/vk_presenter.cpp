@@ -1520,7 +1520,10 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
             MaliPerfStats::Record(MaliPerfStats::Stage::ReadbackSetup, mali_rb_setup_start);
         const auto mali_submit_start = mali_perf_sample ? MaliPerfStats::Clock::now()
                                                        : MaliPerfStats::TimePoint{};
+        const u64 output_group_tick = cpu_scheduler.CurrentTick();
         cpu_scheduler.Flush(cpu_info);
+        if (generated && lsfg && lsfg->UsesHostOutputGroup())
+            lsfg->HostOutputGroupSubmitted(output_group_tick);
         if (mali_perf_sample)
             MaliPerfStats::Record(MaliPerfStats::Stage::ReadbackSubmit, mali_submit_start);
         const MaliCpuPresentJob job{
@@ -1822,6 +1825,15 @@ u32 Presenter::PresentMaliLsfg(Frame* frame, bool batch) {
         };
         cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
             vk::PipelineStageFlagBits::eBottomOfPipe, {}, {}, {}, release);
+        if (batch && lsfg->UsesHostOutputGroup()) {
+            // Host-sync completed the external compute work. All generated
+            // regions are disjoint and the output ownership releases are
+            // recorded in the same command buffer as the real-frame copy.
+            // Its one timeline/fence retires the complete group.
+            ASSERT_MSG(!output.wait && !output.done,
+                       "Mali grouped output unexpectedly requires a separate signal");
+            continue;
+        }
         SubmitInfo info{};
         info.uses_guest_host_copies = false;
         if (output.wait) info.AddWait(output.wait);

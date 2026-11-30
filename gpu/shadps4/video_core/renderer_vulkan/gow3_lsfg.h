@@ -134,6 +134,8 @@ private:
     std::string reason_logged;
     bool sync_host = false; ///< no sync files: wait on the CPU
     bool failed = false;
+    bool mali_host_output_group = false;
+    u64 host_output_tick = 0;
     double interval_ms = 33.3;
     std::chrono::steady_clock::time_point last_frame{};
     std::array<Output, 3> outputs{};
@@ -170,6 +172,15 @@ public:
     /// Chained: the presenter submitted the blit that waits on output `index` of this cycle at
     /// present scheduler tick `tick` (the semaphore is not imported again before that completes).
     void OutputSubmitted(u32 index, u64 tick);
+    // Only the Mali CPU-sync path can combine all external output copies
+    // with the real-frame readback. The next ProcessFrame waits the exact
+    // submission containing every output release before reusing them.
+    bool UsesHostOutputGroup() const {
+        return mali_host_output_group && sync_host;
+    }
+    void HostOutputGroupSubmitted(u64 tick) {
+        host_output_tick = tick;
+    }
     bool Chained() const {
         return chain && !sync_host;
     }

@@ -21,6 +21,7 @@
 #include "video_core/buffer_cache/buffer.h"
 #include "video_core/buffer_cache/buffer_cache.h"
 #include "video_core/buffer_cache/mali_copy_coalescing.h"
+#include "video_core/buffer_cache/mali_inline_upload_policy.h"
 #include "video_core/buffer_cache/dma_arena_chunk.h"
 #include "video_core/buffer_cache/memory_tracker.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
@@ -576,6 +577,11 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBufferForImage(VAddr device_add
         instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5;
     const auto staging = staging_pool.Request(size, VideoCore::MemoryType::HostUncached,
                                               instance.StorageMinAlignment());
+    if (MaliInlineUpload::Eligible(resolved_backing, staging.size, 1)) {
+        memory->CopyResolvedImageBacking(device_addr, staging.mapped, staging.size);
+        staging.Flush();
+        return {staging.buffer, staging.offset};
+    }
     if (!Gow3Toggle::Disabled(Gow3Toggle::DeferredUploads)) {
         // gow3: texture data is copied on the copy threads (streaming: 100+ MB per frame);
         // the upload reads the staging only after submission, which waits for the copies.
@@ -885,6 +891,19 @@ const Buffer* BufferCache::UploadCopies(const Buffer* arena, std::span<vk::Buffe
     }
     Gow3Stats::buffer_upload_bytes.fetch_add(total_size_bytes, std::memory_order_relaxed);
     const auto staging = staging_pool.Request(total_size_bytes, MemoryType::HostUncached);
+    // For already-resolved, small Mali uploads, a recorder closure and
+    // later host-copy wait cost more than copying the complete staging span
+    // here. Flush once after copying every exact range. Larger uploads keep
+    // the parallel worker route and its required completion barriers.
+    if (MaliInlineUpload::Eligible(resolved_backing, total_size_bytes, copies.size())) {
+        for (auto& copy : copies) {
+            memory->CopyResolvedImageBacking(copy.dstOffset, staging.mapped + copy.srcOffset, copy.size);
+            copy.srcOffset += staging.offset;
+            copy.dstOffset -= arena->cpu_addr;
+        }
+        staging.Flush();
+        return staging.buffer;
+    }
     // gow3: the guest memory is copied into staging on the copy threads, started now in
     // groups of about 1 MiB; submission and guest-visible fences wait for them
     // (Scheduler::WaitHostCopies).

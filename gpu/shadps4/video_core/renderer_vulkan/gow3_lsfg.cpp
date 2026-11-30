@@ -268,6 +268,9 @@ bool Lsfg::Initialize() {
                                         driver_path.find("/gen8") != std::string::npos &&
                                         sync_mode.empty();
     sync_host = mali_cpu || sync_mode == "host" || turnip_gen8_workaround;
+    mali_host_output_group = mali_cpu && instance.GetVendorID() == 0x13B5;
+    if (mali_host_output_group)
+        std::puts("GOW3_MALI_BLOODFRAME_GROUPED_OUTPUT timeline=1");
     if (turnip_gen8_workaround) {
         std::printf("Bloodframe: Adreno 830 compatibility: CPU fence handoff (avoid Gen8 external sync-fd import); override GOW3_LSFG_SYNC=fd for comparison\n");
         std::fflush(stdout);
@@ -573,6 +576,13 @@ int Lsfg::ProcessFrame(Scheduler& scheduler, vk::Image image, u32 width, u32 hei
         }
     }
     last_frame = begin;
+    // The preceding generated copies and real copy share one submission.
+    // Retire that exact timeline before the external compute device can
+    // overwrite any output. No global idle and no per-output fence.
+    if (UsesHostOutputGroup() && host_output_tick) {
+        scheduler.Wait(host_output_tick);
+        host_output_tick = 0;
+    }
     if (!EnsureContext(width, height)) {
         Disable("the frame generation context could not be created");
         return -1;
@@ -596,8 +606,10 @@ int Lsfg::ProcessFrame(Scheduler& scheduler, vk::Image image, u32 width, u32 hei
     if (!chained) {
         std::array<vk::Fence, 4> fences{copy_done};
         u32 fence_count = 1;
-        for (u32 i = 0; i < multiplier - 1; ++i) {
-            fences[fence_count++] = output_done[i];
+        if (!UsesHostOutputGroup()) {
+            for (u32 i = 0; i < multiplier - 1; ++i) {
+                fences[fence_count++] = output_done[i];
+            }
         }
         if (device.waitForFences(fence_count, fences.data(), VK_TRUE, WaitNs) != vk::Result::eSuccess) {
             Disable("a shown frame did not finish in 2 s");
@@ -726,6 +738,10 @@ int Lsfg::ProcessFrame(Scheduler& scheduler, vk::Image image, u32 width, u32 hei
     const vk::Semaphore input_semaphore = Reuse(input_entry);
     {
         SubmitInfo info{};
+        // The source is a prepared frame. Its ready timeline already
+        // guarantees completion of all guest uploads used to render it.
+        // Do not serialize this present-only submit on unrelated CPU copies.
+        if (mali_host_output_group) info.uses_guest_host_copies = false;
         info.AddWait(ready, ready_tick);
         // The framegen device must be done with the input buffers (the last batch) before this copy.
         RingSemaphore* batch_entry = batch_pending >= 0 ? &batch_wait[batch_pending] : nullptr;
@@ -849,7 +865,7 @@ int Lsfg::ProcessFrame(Scheduler& scheduler, vk::Image image, u32 width, u32 hei
     for (u32 i = 0; i < count; ++i) {
         // Chained: no fence; what reads the output is ordered before the next copy (vk_lsfg.h).
         outputs[i] = {ctx.output[i].image, output_waits[i] && !host_wait ? output_semaphores[i] : vk::Semaphore{},
-                      chained ? vk::Fence{} : output_done[i]};
+                      (chained || UsesHostOutputGroup()) ? vk::Fence{} : output_done[i]};
     }
 
     // Statistics.
