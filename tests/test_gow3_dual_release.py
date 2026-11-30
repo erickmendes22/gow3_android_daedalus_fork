@@ -26,7 +26,7 @@ class DualRelease(unittest.TestCase):
         g=(ROOT/'android-launcher/app/build.gradle.kts').read_text()
         hud=(FEX/'PerfHudOverlay.java').read_text()
         self.assertIn('applicationId = "com.gow3.android.bionic.ub2"',g)
-        self.assertIn('versionCode = 2010840',g)
+        self.assertIn('versionCode = 2010841',g)
         self.assertIn('versionName = "3.0.0 - Bionic"',g)
         self.assertNotIn('Daedalus UB2 Test',g)
         self.assertIn('vertical == 0 ? 0f',hud)

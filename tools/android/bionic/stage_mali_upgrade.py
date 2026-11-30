@@ -73,6 +73,7 @@ def check_native(old, new):
             assert exports(p/"before") <= exports(p/"after"), "Required public native API removed: "+member
             if member == PROBE:
                 assert "runtime_memory_store_backing_vector" in exports(p/"after")
+                assert "runtime_memory_store_backing_exact" in exports(p/"after")
 
 def extract_cpu(base, destination):
     pin(base)

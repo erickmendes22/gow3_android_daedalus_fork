@@ -55,10 +55,10 @@ jobs:
       - name: Checkout exact independent Mali renderer source
         uses: actions/checkout@v4
         with:
-          ref: 30d831828b8aa6278a2407a2e3f900288343ddfd
+          ref: 1929588a60e3e377d40014c77c84c160a0f40cfe
           path: mali-src
           submodules: recursive
-      - name: Validate ARM64 store decoder, range tracking and copies
+      - name: Gate native build on ARM64 store, exact readback and copy benchmarks
         run: |
           set -euo pipefail
           cd mali-src
@@ -68,8 +68,14 @@ jobs:
           /tmp/gow3-readbacks
           c++ -std=c++20 -O2 -Wall -Wextra -Werror -Igpu/shadps4 tests/test_mali_beta3_copy_policy.cpp -o /tmp/gow3-copy
           /tmp/gow3-copy
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Igpu/shadps4 tests/test_mali_exact_texture.cpp -o /tmp/gow3-exact-texture
+          /tmp/gow3-exact-texture
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -Igpu/shadps4 tests/test_mali_backing_memo.cpp -o /tmp/gow3-backing-memo
+          /tmp/gow3-backing-memo
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -Isrc -Igpu/shadps4 tests/test_mali_backing_random.cpp -o /tmp/gow3-backing-random
+          /tmp/gow3-backing-random
           bash -n tools/android/bionic/build_runtime.sh
-          test "$(git rev-parse HEAD)" = 30d831828b8aa6278a2407a2e3f900288343ddfd
+          test "$(git rev-parse HEAD)" = 1929588a60e3e377d40014c77c84c160a0f40cfe
       - uses: mamba-org/setup-micromamba@v2
         with:
           environment-file: mali-src/ci/environment.yml
@@ -102,7 +108,8 @@ jobs:
           bash tools/android/bionic/build_runtime.sh --probe-only
           llvm="$GOW3_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
           "$llvm/llvm-strip" --strip-unneeded out/bionic/lib/libgow3gpu.so out/bionic/bin/gow3-probe
-          "$llvm/llvm-nm" -D out/bionic/lib/libgow3gpu.so | grep -F runtime_memory_store_backing_vector
+          "$llvm/llvm-nm" -D out/bionic/lib/libgow3gpu.so | grep -F runtime_memory_store_backing_exact
+          "$llvm/llvm-nm" -D out/bionic/bin/gow3-probe | grep -F runtime_memory_store_backing_exact
           "$llvm/llvm-nm" -D out/bionic/bin/gow3-probe | grep -F runtime_memory_store_backing_vector
       - name: Stage only optimized Mali native files; preserve exact Snapdragon
         run: |
@@ -114,7 +121,7 @@ jobs:
           bash android-launcher/gradlew -p android-launcher :app:assembleRelease -Pgow3Bionic=true -Pgow3BionicUboTest=true --no-daemon --max-workers=2
           mkdir -p out/ub2-delivery
           bt="$ANDROID_HOME/build-tools/36.0.0"
-          apk=out/ub2-delivery/God-of-War-III-3.0.0-Bionic-2010840-unsigned.apk
+          apk=out/ub2-delivery/God-of-War-III-3.0.0-Bionic-2010841-unsigned.apk
           "$bt/zipalign" -P 16 -f 4 android-launcher/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk "$apk"
           "$bt/zipalign" -P 16 -c 4 "$apk"
           python3 tools/android/bionic/validate_apk.py "$apk" --aapt "$bt/aapt" --dual-release
