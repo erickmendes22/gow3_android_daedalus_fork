@@ -42,7 +42,7 @@
     <string name="param_option_ultra_performance">Desempenho máximo</string>
     <string name="param_shadows">Desativar sombras dinâmicas</string>
     <string name="param_desc_shadows">Ativado desliga as sombras dinâmicas usando o patch validado para CUSA01715 v1.02 após reiniciar. Desativado mantém as sombras originais.</string>
-    <string name="param_fps_limit">Limite de FPS</string>
+    <string name="param_fps_limit">FPS desejado</string>
     <string name="param_engine_fps">FPS do motor do jogo</string>
     <string name="param_vsync">VSync</string>
     <string name="param_frames_queued">Quadros na fila</string>
@@ -234,13 +234,13 @@
     <string name="home_section_video">VÍDEO E DESEMPENHO</string>
     <string name="home_section_mods">MODS E CHEATS</string>
     <string name="home_fps_unlimited">Ilimitado</string>
-    <string name="home_fps_summary_fmt">FPS e VSync · %1$s · %2$s</string>
+    <string name="home_fps_summary_fmt">Taxa de quadros · %1$s</string>
     <string name="home_vsync_on">VSync ativado</string>
     <string name="home_vsync_off">VSync desativado</string>
     <string name="home_resolution_summary_fmt">Vídeo e resolução · %1$s</string>
     <string name="home_mods_action">Mods · selecionar e organizar</string>
     <string name="home_cheats_action">Trapaças · selecionar</string>
-    <string name="popup_fps_title">FPS e VSync</string>
+    <string name="popup_fps_title">FPS desejado</string>
     <string name="popup_video_title">Vídeo e resolução</string>
     <string name="popup_cheats_title">Trapaças</string>
     <string name="popup_fps_limit">Limite de FPS</string>
@@ -348,4 +348,5 @@
     <string name="controller_style_classic">Clássico</string>
     <string name="about_license_missing">Os avisos de licença não estão disponíveis nesta versão.</string>
     <string name="popup_close">Fechar</string>
+    <string name="fps_target_description">O motor e o VBlank virtual seguem o FPS escolhido. A tela exibe apenas os quadros que sua frequência permite.</string>
 </resources>

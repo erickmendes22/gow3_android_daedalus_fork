@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.gow3.android.R
+import ro.cobrabm.fexdroid.FpsSelection
 import androidx.compose.ui.res.stringResource
 import com.gow3.android.ui.components.LauncherColors
 import kotlinx.coroutines.Dispatchers
@@ -48,7 +49,7 @@ private val cheats = listOf(
 )
 private val resolutions = listOf("240p", "360p", "424p", "480p", "540p", "720p",
     "900p", "native", "1440p", "1800p", "4K", "8K")
-private val fpsLimits = listOf("30", "60", "120", "240", "0")
+private val fpsLimits = listOf("30", "60", "120", "240")
 private val gsrPresets = listOf(
     "0" to R.string.popup_gsr2_native_aa,
     "1" to R.string.popup_gsr2_quality,
@@ -115,9 +116,7 @@ internal fun HomePopup(
         ModsPopup(ini, apply, close)
         return
     }
-    var fps by remember(kind) { mutableStateOf(ini["fps_limit"] ?: "60") }
-    var engine by remember(kind) { mutableStateOf(ini["engine_fps"] ?: "60") }
-    var vsync by remember(kind) { mutableStateOf(ini["vsync"] != "0") }
+    var fps by remember(kind) { mutableStateOf(FpsSelection.selected(ini)) }
     var resolution by remember(kind) { mutableStateOf(ini["render_resolution"] ?: "720p") }
     var fullscreen by remember(kind) { mutableStateOf(ini["android_fullscreen"] == "1") }
     val isBionic = ro.cobrabm.fexdroid.GpuDriverManager.supported(LocalContext.current)
@@ -139,21 +138,11 @@ internal fun HomePopup(
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
             when (kind) {
                 HomePopupKind.FPS -> {
-                    Text(stringResource(R.string.popup_fps_limit), color = LauncherColors.gold, fontWeight = FontWeight.Bold)
                     fpsLimits.forEach { value ->
-                        OptionRow(if (value == "0") stringResource(R.string.popup_unlimited) else "$value FPS", fps == value) {
-                            fps = value
-                        }
+                        OptionRow("$value FPS", fps == value) { fps = value }
                     }
-                    Text(stringResource(R.string.popup_engine_fps), color = LauncherColors.gold, fontWeight = FontWeight.Bold)
-                    listOf("60", "120", "240").forEach { value ->
-                        OptionRow("$value FPS", engine == value) { engine = value }
-                    }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("VSync", color = LauncherColors.textPrimary)
-                        Switch(checked = vsync, onCheckedChange = { vsync = it })
-                    }
+                    Text(stringResource(R.string.fps_target_description), color = LauncherColors.textMuted,
+                        fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
                 }
                 HomePopupKind.VIDEO -> {
                     if (isBionic) {
@@ -213,8 +202,7 @@ internal fun HomePopup(
             PopupAction(stringResource(R.string.popup_cancel), modifier = Modifier.weight(1f), onClick = close)
             PopupAction(stringResource(R.string.popup_apply), primary = true, modifier = Modifier.weight(1f)) {
                 val updates = when (kind) {
-                    HomePopupKind.FPS -> mapOf("fps_limit" to fps, "engine_fps" to engine,
-                        "vsync" to if (vsync) "1" else "0")
+                    HomePopupKind.FPS -> FpsSelection.settings(fps)
                     HomePopupKind.VIDEO -> if (isBionic) mapOf(
                         "render_resolution" to resolution,
                         "android_fullscreen" to (if (fullscreen) "1" else "0"),

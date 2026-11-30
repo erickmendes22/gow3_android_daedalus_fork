@@ -45,6 +45,7 @@ internal object Gow3Ini {
         val pending = LinkedHashMap(read(File(path.parentFile, "gow3.default.ini"))
             .filterKeys { it !in existing })
         pending.putAll(updates)
+        if ("fps_limit" in updates) pending.putAll(ro.cobrabm.fexdroid.FpsSelection.settings(updates.getValue("fps_limit")))
         val out = mutableListOf<String>()
         for (line in lines) {
             val eq = line.indexOf('=')

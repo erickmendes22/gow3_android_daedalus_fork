@@ -57,7 +57,7 @@
     <string name="param_option_ultra_performance">Ultra Performance</string>
     <string name="param_shadows">Disable dynamic shadows</string>
     <string name="param_desc_shadows">ON disables dynamic shadows by applying the verified CUSA01715 v1.02 patch after restart. OFF keeps original shadows.</string>
-    <string name="param_fps_limit">FPS limit</string>
+    <string name="param_fps_limit">Target FPS</string>
     <string name="param_engine_fps">Engine FPS</string>
     <string name="param_vsync">VSync</string>
     <string name="param_frames_queued">Frames queued</string>
@@ -271,13 +271,13 @@
     <string name="home_section_video">VIDEO &amp; PERFORMANCE</string>
     <string name="home_section_mods">MODS &amp; CHEATS</string>
     <string name="home_fps_unlimited">Unlimited</string>
-    <string name="home_fps_summary_fmt">FPS &amp; VSync · %1$s · %2$s</string>
+    <string name="home_fps_summary_fmt">Frame rate · %1$s</string>
     <string name="home_vsync_on">VSync ON</string>
     <string name="home_vsync_off">VSync OFF</string>
     <string name="home_resolution_summary_fmt">Video &amp; resolution · %1$s</string>
     <string name="home_mods_action">Mods · select &amp; organize</string>
     <string name="home_cheats_action">Cheats · select</string>
-    <string name="popup_fps_title">FPS &amp; VSync</string>
+    <string name="popup_fps_title">Target FPS</string>
     <string name="popup_video_title">Video &amp; resolution</string>
     <string name="popup_cheats_title">Cheats</string>
     <string name="popup_fps_limit">FPS limit</string>
@@ -385,4 +385,5 @@
     <string name="controller_style_classic">Classic</string>
     <string name="about_license_missing">License notices are unavailable in this build.</string>
     <string name="popup_close">Close</string>
+    <string name="fps_target_description">The engine and virtual VBlank follow the selected FPS. The screen shows only the frames its refresh rate allows.</string>
 </resources>

@@ -65,6 +65,13 @@ def derive(game, config, state_path, env, regional_out=None, patches_dir=None, p
     else:
         graphics, reverted = graphics_options.prepare(config, state_path)
     android_port = env.get('GOW3_ANDROID_PORT') == '1'
+    unified_fps = android_port and bool(env.get('GOW3_BIONIC_RUNNER'))
+    if unified_fps:
+        import android_fps
+        fps_config = android_fps.settings(old_ini)
+        graphics['engine_fps'] = fps_config['engine_fps']
+        if not compile_only:
+            graphics_options.write_keys(config, fps_config)
     ini = graphics_options.read_ini(config)
     # Earlier Android builds wrote no frames_queued key and silently used one
     # in-flight frame, forcing the CPU submission thread to wait for the GPU
@@ -233,6 +240,9 @@ def derive(game, config, state_path, env, regional_out=None, patches_dir=None, p
             else 'unresolved-signature' if shadow_requested else 'enabled')
     if not regional and reason != 'validated' and updates.pop('GOW3_PATCH_INPUT_RES', None):
         updates['GOW3_RESOLUTION_STATUS'] = 'unsupported-eboot-native-fallback'
+    if unified_fps:
+        vblank, fps_env = android_fps.timing(fps_config, names, regional)
+        updates.update(fps_env)
     updates.update({'GOW3_GAME_TITLE': identity['title_id'] or 'unknown',
                     'GOW3_GAME_VERSION': identity['app_version'] or 'unknown',
                     'GOW3_EBOOT_SHA256': identity['eboot_sha256'] or 'unavailable',

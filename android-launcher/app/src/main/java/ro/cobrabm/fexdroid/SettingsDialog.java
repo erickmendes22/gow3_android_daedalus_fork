@@ -66,8 +66,8 @@ final class SettingsDialog {
     // FPS 上限只给运行时 FPS_LIMITS 的取值（gow3_graphics.h 的 FpsLimits：30/60/120/240/0）。
     // 原来还提供 40/45，但 ParseFpsLimit 把不在表里的值一律映射成 0（不限制），等于"看着限帧、
     // 实际无限"，因此删除；取值域与 my-docs/gow3/LAUNCHER.md §3.2 及 Home 页 LaunchParams.kt 对齐。
-    private static final String[] FPS_VALUES={"30","60","120","240","0"};
-    private static final String[] FPS_NAMES={"30 (the game's own)","60","120","240","Unlimited"};
+    private static final String[] FPS_VALUES={"30","60","120","240"};
+    private static final String[] FPS_NAMES={"30 FPS","60 FPS","120 FPS","240 FPS"};
     /** Snapdragon 8 Gen 2: three Cortex-A510, four Cortex-A715, one Cortex-X3. */
     private static final String[] CORE_NAMES={"Core 0 · efficiency A510 2.0 GHz","Core 1 · efficiency A510 2.0 GHz",
         "Core 2 · efficiency A510 2.0 GHz","Core 3 · performance A715 2.8 GHz","Core 4 · performance A715 2.8 GHz",
@@ -259,15 +259,10 @@ final class SettingsDialog {
             box.addView(perfNote);
         }
 
-        // FPS 上限入口：取值域必须与运行时 FPS_LIMITS（gow3_graphics.h 的 FpsLimits：30/60/120/
-        // 240/0）完全一致——ParseFpsLimit 把表外的值（例如旧版提供的 40/45）一律当成 0（不限制），
-        // 给出这类选项等于"看着限帧、实际无限"，所以已删除。另外 120/240 还依赖引擎帧率补丁
-        // （gow3.ini 的 engine_fps），本弹窗不写 engine_fps，实际帧率仍受 PresentLimit 的引擎
-        // 速率约束；Home 页 LaunchParams.kt 的 fps_limit 同此。
-        heading(box,"FPS limit");
-        final RadioGroup fpsLimit=choices(box,FPS_NAMES,indexOf(FPS_VALUES,get("fps_limit","30"),0));
+        heading(box,"Target FPS");
+        final RadioGroup fpsLimit=choices(box,FPS_NAMES,indexOf(FPS_VALUES,FpsSelection.selected(values),1));
         TextView fpsNote=new TextView(activity); fpsNote.setTextSize(13); fpsNote.setAlpha(0.7f);
-        fpsNote.setText(UiText.get(activity, "Above 30 uses the community frame-rate patch (game timing follows the real frame time)."));
+        fpsNote.setText(UiText.get(activity, "The engine and virtual VBlank follow the selected FPS. Screen refresh does not lower the rendering target."));
         box.addView(fpsNote);
 
         /* 以下三段已注释掉：写入 gow3.ini 的键在本仓库的 fexdroid 启动链路里没有消费方，勾选后
@@ -310,7 +305,7 @@ final class SettingsDialog {
                 changed.put("expand_video_arena",expandArena.isChecked() ? "1" : "0");
                 changed.put("patch_startup_black_screen",startupFix.isChecked() ? "1" : "0");
                 changed.put("anisotropy",anisotropyValues[Math.max(0,checkedIndex(anisotropy))]);
-                changed.put("fps_limit",FPS_VALUES[Math.max(0,checkedIndex(fpsLimit))]);
+                changed.putAll(FpsSelection.settings(FPS_VALUES[Math.max(0,checkedIndex(fpsLimit))]));
                 changed.put("render_resolution",RESOLUTION_VALUES[Math.max(0,checkedIndex(resolutions))]);
                 changed.put("disable_dynamic_shadows",disableShadows.isChecked() ? "1" : "0");
                 changed.put("effect_dynamic_shadows",disableShadows.isChecked() ? "0" : "1");

@@ -33,7 +33,7 @@
 
     <!-- 启动参数：参数名 -->
     <string name="param_resolution">分辨率</string>
-    <string name="param_fps_limit">帧率上限</string>
+    <string name="param_fps_limit">目标帧率</string>
     <string name="param_engine_fps">引擎帧率</string>
     <string name="param_vsync">垂直同步</string>
     <string name="param_frames_queued">排队帧数</string>
@@ -179,4 +179,7 @@
     <string name="controller_style_classic">经典</string>
     <string name="about_license_missing">此版本未包含许可证声明。</string>
     <string name="popup_close">关闭</string>
+    <string name="home_fps_summary_fmt">帧率 · %1$s</string>
+    <string name="popup_fps_title">目标帧率</string>
+    <string name="fps_target_description">引擎与虚拟 VBlank 使用所选帧率，屏幕仅显示其刷新率允许的帧。</string>
 </resources>

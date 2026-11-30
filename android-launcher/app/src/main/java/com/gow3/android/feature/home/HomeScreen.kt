@@ -41,6 +41,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.gow3.android.R
+import ro.cobrabm.fexdroid.FpsSelection
 import com.gow3.android.data.Gow3Ini
 import com.gow3.android.feature.about.LanguageSetting
 import com.gow3.android.ui.components.LauncherColors
@@ -122,11 +123,8 @@ internal fun HomeScreen(
                 Text(pkgInstallMessage, color = LauncherColors.textMuted, fontSize = 12.sp)
         }
         HomeSection(stringResource(R.string.home_section_video)) {
-            val fps = iniValues["fps_limit"] ?: "60"
-            val vsync = iniValues["vsync"] != "0"
-            HomeAction(stringResource(R.string.home_fps_summary_fmt,
-                if (fps == "0") stringResource(R.string.home_fps_unlimited) else "$fps FPS",
-                stringResource(if (vsync) R.string.home_vsync_on else R.string.home_vsync_off)), iconRes = R.drawable.ic_frames, enabled = !aotBusy) {
+            val fps = FpsSelection.selected(iniValues)
+            HomeAction(stringResource(R.string.home_fps_summary_fmt, "$fps FPS"), iconRes = R.drawable.ic_frames, enabled = !aotBusy) {
                 popup = HomePopupKind.FPS
             }
             HomeAction(stringResource(R.string.home_resolution_summary_fmt, iniValues["render_resolution"] ?: "720p"), iconRes = R.drawable.ic_fullscreen, enabled = !aotBusy) {

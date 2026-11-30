@@ -1,6 +1,7 @@
 package com.gow3.android.data
 
 import com.gow3.android.R
+import ro.cobrabm.fexdroid.FpsSelection
 
 /**
  * 一个可编辑的启动参数：其 gow3.ini 键、显示标签、分组以及 Android 运行时
@@ -126,32 +127,10 @@ internal object LaunchParams {
                 LaunchOption("60", R.string.param_option_60),
                 LaunchOption("120", R.string.param_option_120),
                 LaunchOption("240", R.string.param_option_240),
-                LaunchOption("0", R.string.param_option_unlimited),
             ),
             // 移动端优化默认值：以 60 封顶，避免无限帧率导致发热与耗电。
             // 与 tools/android/config/gow3-default.ini 保持一致。
             defaultValue = "60",
-        ),
-        LaunchParam(
-            key = "engine_fps", labelRes = R.string.param_engine_fps, groupRes = R.string.param_group_performance,
-            options = listOf(
-                LaunchOption("60", R.string.param_option_engine_60),
-                LaunchOption("120", R.string.param_option_120),
-                LaunchOption("240", R.string.param_option_240),
-            ),
-            // 移动端优化默认值：游戏原生引擎速度，最稳定、最省电。
-            // 与 tools/android/config/gow3-default.ini 保持一致。
-            defaultValue = "60",
-            descriptionRes = R.string.param_desc_engine_fps,
-        ),
-        LaunchParam(
-            key = "vsync", labelRes = R.string.param_vsync, groupRes = R.string.param_group_performance,
-            options = listOf(
-                LaunchOption("0", R.string.param_option_off),
-                LaunchOption("1", R.string.param_option_on),
-            ),
-            defaultValue = "1",
-            descriptionRes = R.string.param_desc_vsync,
         ),
         LaunchParam(
             key = "turnip_uniform_buffers",
@@ -196,6 +175,7 @@ internal object LaunchParams {
 
     /** 参数的当前原始值；缺失或为空时返回其默认值。 */
     fun valueOf(ini: Map<String, String>, param: LaunchParam): String {
+        if (param.key == "fps_limit") return FpsSelection.selected(ini)
         val v = ini[param.key]?.trim()
         if (v.isNullOrEmpty()) return param.defaultValue
         if (param.key != "render_resolution") return v

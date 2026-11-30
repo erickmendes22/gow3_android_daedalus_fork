@@ -157,6 +157,8 @@ final class UiText {
         PT.put("Options", "Opções");
         PT.put("No mods installed", "Nenhum mod instalado");
         PT.put("Runtime installation failed", "Falha na instalação do runtime");
+        PT.put("Target FPS", "FPS desejado");
+        PT.put("The engine and virtual VBlank follow the selected FPS. Screen refresh does not lower the rendering target.", "O motor e o VBlank virtual seguem o FPS escolhido. A frequência da tela não reduz a meta de renderização.");
     }
     static boolean portuguese(Context context) {
         String language=context.getSharedPreferences("gow3", Context.MODE_PRIVATE).getString("language", "system");

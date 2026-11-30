@@ -168,6 +168,7 @@ launch_env=$("$python" "$base/scripts/launch_env.py" --game "$game" --config "$G
     --patches-dir "${GOW3_PATCHES_DIR:-$base/patches}" \
     --patches-config "${GOW3_PATCHES_CONFIG:-$base/patches.json}" --shell)
 eval "$launch_env"
+echo "FPS policy: selected=${GOW3_FPS_TARGET:-unknown} engine=${GOW3_ENGINE_FPS:-unknown} virtual_vblank=${GOW3_VBLANK_HZ:-unknown} videoout_limit=${GOW3_FPS_LIMIT:-unknown} display=${GOW3_DISPLAY_HZ:-unknown}Hz"
 cp "$out/patch_status.json" "$base/logs/patch_status.json"
 if [ "${GOW3_ANDROID_8GB_MEMORY:-0}" = 1 ]; then
     export GOW3_DENSE_ARENA_PAGE_MB=16 GOW3_ARENA_LIMIT_MB=768 GOW3_ARENA_RECLAIM_AGE_S=12
