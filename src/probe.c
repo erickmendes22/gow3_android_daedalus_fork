@@ -35,6 +35,7 @@
 #ifdef __ANDROID__
 #include <unwind.h>
 #include <sys/prctl.h>
+#include <sys/auxv.h>
 #else
 #include <execinfo.h>
 #endif
@@ -818,6 +819,14 @@ int main(int argc, char **argv) {
     }
 #endif
     if (argc == 2 && !strcmp(argv[1], "--vulkan-only")) return vulkan_smoke();
+#if defined(__ANDROID__) && defined(__aarch64__) && defined(GOW3_UB2_NATIVE_ONLY)
+    /* ARMv8.2 compiler profile: FP, ASIMD, atomics, FP16 scalar/vector, RDM. */
+    const unsigned long required = (1ul<<0)|(1ul<<1)|(1ul<<8)|(1ul<<9)|(1ul<<10)|(1ul<<12);
+    const unsigned long missing = required & ~getauxval(AT_HWCAP);
+    if (argc == 2 && !strcmp(argv[1], "--aot-host-check")) return missing ? 6 : 0;
+    if (missing) return 6;
+    if (!getenv("BB_AOT")) { fputs("ARM64 AOT library required\n", stderr); return 5; }
+#endif
 #ifndef _WIN32
     /* Keep host heap objects handed to the guest (thread handles, TLS) in the
        non-PIE brk heap, i.e. below 1 TiB: the guest packs pointers into 40 bits. */

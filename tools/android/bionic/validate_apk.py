@@ -117,12 +117,20 @@ def main():
             if identity['application_id'] != app_id or identity['version'] != version:
                 raise ValueError('APK and runtime identity mismatch')
             if a.mali_test:
-                if "versionCode='2010829'" not in badging:
+                if "versionCode='2010830'" not in badging:
                     raise ValueError('Unexpected Mali build versionCode')
+                if identity.get('cpu_backend') != 'arm64-aot-only':
+                    raise ValueError('Mali native CPU identity missing')
+                cpu = runtime.extractfile('gow3port/arm64/lib/libgow3cpu.so').read()
+                if hashlib.sha256(cpu).hexdigest() != identity.get('cpu_sha256') or b'Guest CPU: ahead-of-time units only' not in cpu:
+                    raise ValueError('Mali native CPU mismatch')
+                runtime.getmember('gow3port/arm64/lib/libbbcpu.so')
+                if any('/.fex-emu' in n or '/aot/backend/' in n for n in runtime.getnames()):
+                    raise ValueError('Secondary CPU backend packaged')
                 compiler = runtime.getmember('gow3port/arm64/aot/bin/libbbrecomp.so')
                 if not compiler.mode & 0o111 or runtime.extractfile(compiler).read(4) != b'\x7fELF':
                     raise ValueError('Invalid AOT compiler')
-                for name in ('backend/libgow3cpu.so', 'backend/libbbcpu.so', 'bundle/helpers-aarch64.o', 'bundle/libbbcpu-stub.so', 'bundle/libclang_rt.builtins-aarch64-android.a', 'bundle/libm.so'):
+                for name in ('bundle/helpers-aarch64.o', 'bundle/libbbcpu-stub.so', 'bundle/libclang_rt.builtins-aarch64-android.a', 'bundle/libm.so'):
                     if not runtime.getmember('gow3port/arm64/aot/'+name).isfile():
                         raise ValueError('Incomplete AOT runtime: '+name)
                 runtime.getmember('gow3port/scripts/aot_local.py')

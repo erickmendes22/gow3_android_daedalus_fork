@@ -32,6 +32,10 @@ SOURCE_MARKER = 'aot-game-source.json'
 CACHE_SCHEMA = 'gow3-aot-source-v2'
 
 
+class CacheNotReady(ValueError):
+    """The launcher must prepare the selected image before guest startup."""
+
+
 def digest(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -234,6 +238,74 @@ def run_compiler(command, parent):
                 raise OSError('AOT compilation cancelled')
 
 
+def resume_equivalent_shards(work, native_hash, tool_inputs):
+    """Import only complete, hash-checked shards for an identical native image.
+
+    The compiler additionally validates each shard's own key and size. Never
+    weaken its image/ABI/options checks to reuse changed guest instructions.
+    Existing interrupted work in this key is always preferred.
+    """
+    candidates = []
+    for other in work.parent.iterdir():
+        if other == work or not other.is_dir() or not re.fullmatch(r'[0-9a-f]{64}', other.name):
+            continue
+        try:
+            context = read_record(other / 'resume-context.json')
+            if (context.get('native_sha256') != native_hash or
+                    context.get('tool_inputs') != tool_inputs):
+                continue
+            candidates.append((other.stat().st_mtime_ns, other))
+        except OSError:
+            continue
+    for _, other in sorted(candidates, reverse=True):
+        try:
+            with (other / 'compile.lock').open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                if digest(other / 'boot-native.bin') != native_hash:
+                    continue
+                count = 0
+                for stat in other.glob('libgow3aot.so.o.*.o.stat'):
+                    if not re.fullmatch(r'libgow3aot\.so\.o\.\d+\.o\.stat', stat.name):
+                        continue
+                    obj = stat.with_suffix('')
+                    dest = work / obj.name
+                    dest_stat = work / stat.name
+                    if dest.exists() or dest_stat.exists() or not obj.is_file():
+                        continue
+                    try:
+                        header = stat.read_text().splitlines()[:4]
+                        if (len(header) != 4 or header[0] != 'bbr-shard 2' or
+                                not re.fullmatch(r'key [0-9a-f]{32}', header[1]) or
+                                not re.fullmatch(r'obj \d+', header[2]) or
+                                not re.fullmatch(r'sha [0-9a-f]{64}', header[3]) or
+                                obj.stat().st_size != int(header[2][4:]) or
+                                digest(obj) != header[3][4:]):
+                            continue
+                        # Do not duplicate a large object when storage is tight.
+                        if shutil.disk_usage(work).free < obj.stat().st_size + 128 * 1024**2:
+                            break
+                        tmp = dest.with_suffix('.resume-tmp')
+                        tmp_stat = dest_stat.with_suffix('.resume-tmp')
+                        try:
+                            shutil.copyfile(obj, tmp)
+                            shutil.copyfile(stat, tmp_stat)
+                            tmp.replace(dest)
+                            tmp_stat.replace(dest_stat)
+                            count += 1
+                        finally:
+                            tmp.unlink(missing_ok=True)
+                            tmp_stat.unlink(missing_ok=True)
+                    except (OSError, ValueError):
+                        continue
+                if count:
+                    print(f'AOT: seeded {count} verified equivalent-image shards for compiler resume',
+                          file=sys.stderr, flush=True)
+                    return count
+        except (OSError, ValueError):
+            continue
+    return 0
+
+
 def compile_local(args):
     parent = os.getppid() if args.android else None
     outside_game(args.game, args.out)
@@ -278,8 +350,15 @@ def compile_local(args):
         except (OSError, ValueError, KeyError, TypeError, AttributeError, struct.error):
             ready = False
         if not ready:
+            if getattr(args, 'require_cache', False):
+                raise CacheNotReady('ARM64 cache missing or changed; prepare in launcher')
             report.unlink(missing_ok=True)
             patched_boot(args.boot, args.patches, native)
+            native_hash = digest(native)
+            tool_inputs = [list(FLAGS), *input_hashes[2:]]
+            resume_equivalent_shards(work, native_hash, tool_inputs)
+            write_record(work / 'resume-context.json', {'native_sha256': native_hash,
+                                                        'tool_inputs': tool_inputs})
             bb_boot = work / 'compiler-input.bin'
             shutil.copyfile(native, bb_boot)
             with bb_boot.open('r+b') as stream:
@@ -309,6 +388,8 @@ def main():
         parser.add_argument('--' + name, type=Path)
     parser.add_argument('--prepare', type=Path, help='run the native game-image preparer')
     parser.add_argument('--android', action='store_true')
+    parser.add_argument('--require-cache', action='store_true',
+                        help='validate only; never compile in the game Activity')
     args = parser.parse_args()
     if not args.prepare and not all((args.boot, args.patches, args.compiler, args.bundle)):
         parser.error('compilation requires --boot, --patches, --compiler and --bundle')
@@ -317,6 +398,9 @@ def main():
             prepare_local(args)
         else:
             compile_local(args)
+    except CacheNotReady as error:
+        print(f'AOT: {error}', file=sys.stderr, flush=True)
+        return 7
     except (OSError, ValueError, struct.error, subprocess.SubprocessError) as error:
         print(f'AOT: {error}', file=sys.stderr)
         return 1

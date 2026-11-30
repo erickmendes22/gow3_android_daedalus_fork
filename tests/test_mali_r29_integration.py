@@ -40,18 +40,18 @@ class MaliR29Integration(unittest.TestCase):
     def test_dual_backend_is_packaged_and_local_only(self):
         script = (ROOT / "tools/android/bionic/run-bionic.sh").read_text()
         self.assertIn('if [ "$mode" != aot-compile ]; then', script)
-        self.assertIn('if [ "${GOW3_CPU_AOT:-0}" = 1 ]; then', script)
-        self.assertIn('export LD_LIBRARY_PATH="$runtime/aot/backend:$LD_LIBRARY_PATH"', script)
+        self.assertIn("--require-cache", script)
+        self.assertNotIn("aot/backend:$LD_LIBRARY_PATH", script)
         self.assertIn('export BB_AOT="$aot/libgow3aot.so"', script)
         self.assertIn('stage_ub2_aot.py', (ROOT / "tools/android/bionic/build_apk.sh").read_text())
         stage = (ROOT / "tools/android/bionic/stage_ub2_aot.py").read_text()
-        self.assertIn("engine <= provided(backend)", stage)
+        self.assertIn("engine <= provided(\'cpu-aot\')", stage)
         self.assertIn("DONOR_HASH", stage)
         validator = (ROOT / "tools/android/bionic/validate_apk.py").read_text()
         self.assertIn("'libgow3aot.so'", validator)
         self.assertIn("aot/bin/libbbrecomp.so", validator)
         ui = (ROOT / "android-launcher/app/src/main/java/com/gow3/android/feature/home/HomeScreen.kt").read_text()
-        self.assertIn("cpu_aot", ui)
+        self.assertNotIn("cpu_aot", ui)
         self.assertIn("onCompileAot", ui)
 
 if __name__ == "__main__":

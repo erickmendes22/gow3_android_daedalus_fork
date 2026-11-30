@@ -31,7 +31,8 @@ def main():
         stage = Path(temp)
         base = stage/'gow3port'
         runtime = base/'arm64'
-        (stage/'home/gow3port/.fex-emu').mkdir(parents=True)
+        (stage/'home/gow3port').mkdir(parents=True)
+        if not a.mali_test: (stage/'home/gow3port/.fex-emu').mkdir()
         (base/'user').mkdir(parents=True)
         (base/'logs').mkdir()
         libs = ['libgow3cpu.so','libgow3gpu.so','libgow3present.so','libc++_shared.so']
@@ -57,7 +58,7 @@ def main():
         shutil.copy2(base/'gow3.default.ini',base/'gow3.ini')
         shutil.copy2(ROOT/'tools/android/bionic/run-bionic.sh',base/'run-bionic.sh')
         fex = ROOT/'tools/android/config/gow3-fex-compatible.json'
-        if fex.is_file():shutil.copy2(fex,stage/'home/gow3port/.fex-emu/bb-probe.json')
+        if not a.mali_test and fex.is_file():shutil.copy2(fex,stage/'home/gow3port/.fex-emu/bb-probe.json')
         notices = base/'licenses'
         notices.mkdir()
         shutil.copy2(ROOT/'LICENSE',notices/'LICENSE-Gow3.txt')
@@ -80,6 +81,7 @@ def main():
         for name in ['LICENSE-MIT','LICENSE-APACHE']:
             shutil.copy2(ROOT/'.local-deps/android/orbis-pkg'/name,notices/('orbis-'+name))
         for f in list(runtime.rglob('*')):
+            if a.mali_test and f.name == 'libgow3cpu.so': continue
             if 'drivers' not in f.relative_to(runtime).parts and f.is_file() and not f.is_symlink() and not f.name.startswith(".") and f.read_bytes()[:4]==b'\x7fELF':
                 subprocess.run([str(strip),'--strip-unneeded',str(f)],check=True)
         jni = source/'apk-jni/arm64-v8a'

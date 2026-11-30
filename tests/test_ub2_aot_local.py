@@ -139,6 +139,52 @@ class AotLocalTests(unittest.TestCase):
         self.compile()
         self.assertEqual(len(self.calls), 1)
 
+    def test_game_gate_never_compiles_and_missing_inputs_resume_in_launcher(self):
+        self.args.require_cache = True
+        with self.assertRaises(aot.CacheNotReady):
+            self.compile()
+        self.assertEqual(self.calls, [])
+        self.args.require_cache = False
+        work = self.compile()
+        self.args.require_cache = True
+        self.assertEqual(self.compile(), work)
+        self.assertEqual(len(self.calls), 1)
+        self.patches.write_bytes(aot.PATCH.pack(b'G3PATCH2', 0x400000, 1) +
+                                 struct.pack('<QQ', 128, 1) + b'X')
+        with self.assertRaises(aot.CacheNotReady):
+            self.compile()
+        self.assertEqual(len(self.calls), 1)
+        self.args.require_cache = False
+        changed = self.compile()
+        self.assertNotEqual(changed, work)
+        self.assertEqual(len(self.calls), 2)
+        self.args.require_cache = True
+        self.assertEqual(self.compile(), changed)
+        self.assertEqual(len(self.calls), 2)
+
+    def test_equivalent_shards_only(self):
+        root = self.args.out
+        source = root / ('a' * 64)
+        target = root / ('b' * 64)
+        source.mkdir(parents=True)
+        target.mkdir()
+        native = source / 'boot-native.bin'
+        native.write_bytes(b'image')
+        img = aot.digest(native)
+        tool = [['flags'], 'compiler', 'bundle']
+        aot.write_record(source / 'resume-context.json',
+                         {'native_sha256': img, 'tool_inputs': tool})
+        obj = source / 'libgow3aot.so.o.000.o'
+        obj.write_bytes(b'object')
+        stat = obj.with_suffix('.o.stat')
+        stat.write_text('bbr-shard 2\nkey ' + 'f'*32 + '\nobj 6\nsha ' + aot.digest(obj) + '\n')
+        self.assertEqual(aot.resume_equivalent_shards(target, 'changed-image', tool), 0)
+        self.assertEqual(aot.resume_equivalent_shards(target, img, [['changed-flags']]), 0)
+        self.assertEqual(aot.resume_equivalent_shards(target, img, tool), 1)
+        self.assertEqual((target / obj.name).read_bytes(), b'object')
+        self.assertEqual((target / stat.name).read_bytes(), stat.read_bytes())
+        self.assertEqual(aot.resume_equivalent_shards(target, img, tool), 0)
+
     def test_cache_coverage_revalidated(self):
         work = self.compile()
         (work / 'compile.txt').write_text('units with bbr_trap (unsupported ops): 1\n')

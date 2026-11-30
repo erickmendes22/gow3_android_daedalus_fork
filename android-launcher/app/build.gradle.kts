@@ -27,7 +27,7 @@ android {
             manifestPlaceholders["appLabel"] = "God of War III — Daedalus Fork"
             if (standaloneMali) {
                 applicationId = "com.gow3.android.bionic.malitest"
-                versionCode = 2010829
+                versionCode = 2010830
                 versionName = "2.1.8-bionic-malitest"
                 manifestPlaceholders["appLabel"] = "God of War III — Mali Diagnostic"
             }
