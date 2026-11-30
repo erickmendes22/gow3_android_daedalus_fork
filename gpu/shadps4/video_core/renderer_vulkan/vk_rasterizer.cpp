@@ -3853,14 +3853,14 @@ bool Rasterizer::InvalidateMemory(VAddr addr, u64 size, bool assume_locks) {
     return true;
 }
 
-bool Rasterizer::TryDisjointTinyStore(VAddr addr, u64 size, u64 value) {
+bool Rasterizer::TryDisjointTinyStore(VAddr addr, u64 size, u64 value, u64 high) {
     if (IsGpuSideThread() || !texture_cache.MayDisjointTinyStore(addr, size)) return false;
     if (!IsMapped(addr, size)) return false;
     bool handled = false;
     liverpool->SendCommand<true>([&] {
         DrainDrawPipe();
         if (IsMapped(addr, size))
-            handled = texture_cache.TryDisjointTinyStore(addr, size, value);
+            handled = texture_cache.TryDisjointTinyStore(addr, size, value, high);
     });
     return handled;
 }

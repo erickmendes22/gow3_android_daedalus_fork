@@ -28,6 +28,7 @@
 
 #if defined(__ANDROID__) && defined(__aarch64__)
 extern "C" int runtime_memory_store_backing_scalar(uintptr_t address, uint64_t size, uint64_t value);
+extern "C" int runtime_memory_store_backing_vector(uintptr_t address, uint64_t low, uint64_t high);
 #endif
 
 namespace VideoCore {
@@ -202,7 +203,7 @@ bool TextureCache::MayDisjointTinyStore(VAddr address, u64 size) {
     return lock.owns_lock() && pending_readbacks.IsDisjointTinyStore(address, size);
 }
 
-bool TextureCache::TryDisjointTinyStore(VAddr address, u64 size, u64 value) {
+bool TextureCache::TryDisjointTinyStore(VAddr address, u64 size, u64 value, u64 high) {
 #if defined(__ANDROID__) && defined(__aarch64__)
     // Called on the command owner after the draw pipe is drained. Stay on
     // the existing stale-readback policy: no read access is newly permitted.
@@ -221,7 +222,8 @@ bool TextureCache::TryDisjointTinyStore(VAddr address, u64 size, u64 value) {
     // Use the existing CPU invalidation path without resolving page-only
     // texture readbacks. No other GPU command can acquire ownership here.
     buffer_cache.InvalidateMemory(address, size, true);
-    if (!runtime_memory_store_backing_scalar(address, size, value)) return false;
+    if (!(size == 16 ? runtime_memory_store_backing_vector(address, value, high)
+                    : runtime_memory_store_backing_scalar(address, size, value))) return false;
     static u64 bypassed = 0;
     const auto count = ++bypassed;
     if (count <= 8 || (count & 1023u) == 0)
@@ -229,13 +231,13 @@ bool TextureCache::TryDisjointTinyStore(VAddr address, u64 size, u64 value) {
                     (unsigned long long)address, (unsigned long long)size, (unsigned long long)count);
     return true;
 #else
-    (void)address; (void)size; (void)value;
+    (void)address; (void)size; (void)value; (void)high;
     return false;
 #endif
 }
 
 bool TextureCache::ResolveReadbacks(VAddr address, u64 size, bool assume_locks,
-                                    ReadbackSource source) {
+                                    ReadbackSource source, bool backing_only) {
     if (!deferred_readbacks || !has_pending_readbacks.load(std::memory_order_acquire)) return false;
     // PC b776be7: exact-byte image consumers must not wait for another image
     // sharing only the same tracking page. CPU accesses retain page protection.
@@ -244,7 +246,9 @@ bool TextureCache::ResolveReadbacks(VAddr address, u64 size, bool assume_locks,
     // Keep page semantics there, and exact ranges only on paths that do not
     // dereference the protected virtual view.
     const bool exact = ExactReadbackWaits() &&
-        (source == ReadbackSource::BufferForImage || source == ReadbackSource::ImageFree);
+        (source == ReadbackSource::BufferForImage || source == ReadbackSource::ImageFree ||
+         (UsesMaliStaleReadbacks() && backing_only &&
+          (source == ReadbackSource::BufferObtain || source == ReadbackSource::BufferUpload)));
     {
         std::scoped_lock lock{readback_mutex};
         // Keep Mali pages write-protected until publication. Releasing the

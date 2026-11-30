@@ -906,8 +906,16 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
     }
     // A finished background result can be waiting in the inbox for the
     // next 4 ms batch. Publish it before duplicating a live compilation.
-    if (mali_sync_draws && !graphics_pipelines.contains(sel.graphics_key))
+    if (mali_sync_draws) {
+        for (const auto* p : mali_recent_graphics)
+            if (p && p->GetGraphicsKey() == sel.graphics_key) return p;
+        if (const auto found = graphics_pipelines.find(sel.graphics_key); found != graphics_pipelines.end()) {
+            const auto* p = found->second.get();
+            mali_recent_graphics[mali_recent_cursor++ % mali_recent_graphics.size()] = p;
+            return p;
+        }
         PumpWarmUp(true);
+    }
     if (AsyncCompilation() && !sel.regs->stage_enable.hs_en && !EmulatorSettings.IsShaderCollect()) {
         const auto found = graphics_pipelines.find(sel.graphics_key);
         if (found != graphics_pipelines.end()) {
@@ -985,7 +993,10 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
         }
         sel.fetch_shader.reset();
     }
-    return it->second.get();
+    const auto* pipeline = it->second.get();
+    if (mali_sync_draws)
+        mali_recent_graphics[mali_recent_cursor++ % mali_recent_graphics.size()] = pipeline;
+    return pipeline;
 }
 
 const ComputePipeline* PipelineCache::GetComputePipeline() {
@@ -1574,6 +1585,7 @@ std::optional<vk::ShaderModule> PipelineCache::ReplaceShader(vk::ShaderModule mo
         }
     }
     if (module_related_pipelines.contains(module)) {
+        mali_recent_graphics.fill(nullptr);
         scheduler.ClearMaliPushTemplates();
         auto& pipeline_keys = module_related_pipelines[module];
         for (auto& key : pipeline_keys) {

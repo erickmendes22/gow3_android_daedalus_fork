@@ -445,7 +445,11 @@ u64 BufferCache::CopyImmutableConstants(const void* data, u32 size, u64 alignmen
 
 std::pair<const Buffer*, u64> BufferCache::ObtainBuffer(VAddr device_addr, u32 size,
                                                         bool is_written, bool is_texel_buffer) {
-    texture_cache.ResolveReadbacks(device_addr, size, true, ReadbackSource::BufferObtain);
+    static const bool resolved_backing = std::getenv("GOW3_ANDROID_PORT") &&
+        instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5;
+    const bool backing_stream = resolved_backing && !is_written && size <= STREAM_THRESHOLD &&
+                                !IsRegionGpuModified(device_addr, size);
+    texture_cache.ResolveReadbacks(device_addr, size, true, ReadbackSource::BufferObtain, backing_stream);
     const bool stats = BufferStatsEnabled();
     if (stats) {
         PrintBufferStats();
@@ -453,10 +457,6 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBuffer(VAddr device_addr, u32 s
     }
     // For read-only buffers use device local stream buffer to reduce renderpass breaks.
     if (!is_written && size <= STREAM_THRESHOLD && !IsRegionGpuModified(device_addr, size)) {
-        // Device and environment are immutable for this process; avoid a
-        // physical-device properties query for every guest buffer binding.
-        static const bool resolved_backing = std::getenv("GOW3_ANDROID_PORT") &&
-            instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5;
         if (stats) {
             auto& region = Stats().regions[RegionKey(device_addr)];
             ++region.stream_count;
@@ -495,6 +495,10 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBuffer(VAddr device_addr, u32 s
         stream_buffer.Commit();
         return {&stream_buffer, offset};
     }
+    // If ownership changed during publication, restore the page-based wait
+    // before any non-backing consumer.
+    if (backing_stream)
+        texture_cache.ResolveReadbacks(device_addr, size, true, ReadbackSource::BufferObtain);
     const u64 first_block = device_addr >> block_shift;
     const u64 last_block = (device_addr + size - 1) >> block_shift;
     const auto* arena = GetArena(first_block, last_block);
@@ -536,7 +540,11 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBufferRanges(
         [&](u64 address, u64 length) {
             copies.emplace_back(bytes, address, length);
             bytes += length;
-        }, [&] { staging = UploadCopies(arena, copies, bytes); });
+        }, [&] {
+            if (non_sparse_arenas && instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5)
+                CoalesceAdjacentCopies(copies);
+            staging = UploadCopies(arena, copies, bytes);
+        });
     if (staging) runtime.CopyBuffer(staging, arena, copies);
     if (is_written) {
         for (auto [offset, length] : *normalized) gpu_modified_ranges.Add(device_addr + offset, length);
@@ -671,6 +679,7 @@ const Buffer* BufferCache::GetArena(u64 first_block, u64 last_block) {
     }
 
     LOG_WARNING(Render, "Migrating arena");
+    mali_resident_memo.fill({});
 
     const u64 first_addr = first_arena ? first_arena->cpu_addr : (first_page << arena_page_bits);
     const u64 first_size = first_arena ? first_arena->size_bytes : arena_page_size;
@@ -746,6 +755,18 @@ const Buffer* BufferCache::GetArena(u64 first_block, u64 last_block) {
 }
 
 void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_block) {
+    static const bool mali = instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5;
+    const bool memo = mali && non_sparse_arenas;
+    if (memo) {
+        const auto tick = scheduler.CurrentTick();
+        for (const auto& e : mali_resident_memo)
+            if (e.arena == arena && e.tick == tick && e.first <= first_block && e.last >= last_block)
+                return;
+    }
+    const auto remember = [&] {
+        if (memo) mali_resident_memo[mali_resident_cursor++ % mali_resident_memo.size()] =
+            {arena, first_block, last_block, scheduler.CurrentTick()};
+    };
     u32 resident_blocks{};
     IntervalList bind_ranges;
     resident_ranges.ForEachGap(first_block, last_block + 1, [&](u64 start, u64 end) {
@@ -754,6 +775,7 @@ void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_
     });
 
     if (bind_ranges.Empty()) {
+        remember();
         return;
     }
     Gow3Stats::Timer timer{Gow3Stats::t_resident};
@@ -806,6 +828,7 @@ void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_
 
     staging.Flush();
     runtime.CopyBuffer(staging.buffer, bda_pagetable_buffer.get(), copies);
+    remember();
 }
 
 bool BufferCache::SynchronizeMemory(const Buffer* arena, VAddr device_addr, u32 size,
@@ -819,7 +842,11 @@ bool BufferCache::SynchronizeMemory(const Buffer* arena, VAddr device_addr, u32 
             copies.emplace_back(total_size_bytes, addr, size);
             total_size_bytes += size;
         },
-        [&] { src_buffer = UploadCopies(arena, copies, total_size_bytes); });
+        [&] {
+            if (non_sparse_arenas && instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5)
+                CoalesceAdjacentCopies(copies);
+            src_buffer = UploadCopies(arena, copies, total_size_bytes);
+        });
 
     if (src_buffer) {
         runtime.CopyBuffer(src_buffer, arena, copies);
@@ -835,6 +862,8 @@ const Buffer* BufferCache::UploadCopies(const Buffer* arena, std::span<vk::Buffe
     if (copies.empty()) {
         return nullptr;
     }
+    static const bool resolved_backing = std::getenv("GOW3_ANDROID_PORT") &&
+        instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5;
     // Resolve before launching host copies: a copy-thread fault could deadlock submission.
     for (const auto& copy : copies) {
         ASSERT_MSG(copy.dstOffset >= arena->cpu_addr &&
@@ -842,7 +871,7 @@ const Buffer* BufferCache::UploadCopies(const Buffer* arena, std::span<vk::Buffe
                    copy.size <= arena->SizeBytes() - (copy.dstOffset - arena->cpu_addr),
                    "Guest DMA upload outside owning arena: addr={:#x} size={} base={:#x} bytes={}",
                    copy.dstOffset, copy.size, arena->cpu_addr, arena->SizeBytes());
-        texture_cache.ResolveReadbacks(copy.dstOffset, copy.size, true, ReadbackSource::BufferUpload);
+        texture_cache.ResolveReadbacks(copy.dstOffset, copy.size, true, ReadbackSource::BufferUpload, resolved_backing);
     }
     Gow3Stats::buffer_upload_bytes.fetch_add(total_size_bytes, std::memory_order_relaxed);
     const auto staging = staging_pool.Request(total_size_bytes, MemoryType::HostUncached);
@@ -853,7 +882,7 @@ const Buffer* BufferCache::UploadCopies(const Buffer* arena, std::span<vk::Buffe
         // Small uploads join the calling thread's batch.
         for (auto& copy : copies) {
             SmallGuestCopy({
-                .run = &RunGuestCopy,
+                .run = resolved_backing ? &RunResolvedImageCopy : &RunGuestCopy,
                 .context = this,
                 .source = copy.dstOffset,
                 .destination = reinterpret_cast<u64>(staging.mapped + copy.srcOffset),
@@ -875,11 +904,17 @@ const Buffer* BufferCache::UploadCopies(const Buffer* arena, std::span<vk::Buffe
         auto group = std::make_shared<Group>();
         u64 group_bytes = 0;
         const auto launch = [&] {
-            Gow3Copy::Async([group, memory = memory, staging] {
+            Gow3Copy::Async([group, memory = memory, staging, bytes = group_bytes, resolved_backing = resolved_backing] {
                 for (const auto& copy : *group) {
-                    memory->CopySparseMemory(copy.source, copy.destination, copy.size);
+                    if (resolved_backing)
+                        memory->CopyResolvedImageBacking(copy.source, copy.destination, copy.size);
+                    else
+                        memory->CopySparseMemory(copy.source, copy.destination, copy.size);
                 }
-                staging.Flush();
+                if (resolved_backing)
+                    staging.buffer->Flush(staging.offset + (group->front().destination - staging.mapped), bytes);
+                else
+                    staging.Flush();
             });
         };
         for (auto& copy : copies) {
@@ -899,8 +934,10 @@ const Buffer* BufferCache::UploadCopies(const Buffer* arena, std::span<vk::Buffe
         return staging.buffer;
     }
     const auto copy = [&](std::size_t i) {
-        memory->CopySparseMemory(copies[i].dstOffset, staging.mapped + copies[i].srcOffset,
-                                 copies[i].size);
+        if (resolved_backing)
+            memory->CopyResolvedImageBacking(copies[i].dstOffset, staging.mapped + copies[i].srcOffset, copies[i].size);
+        else
+            memory->CopySparseMemory(copies[i].dstOffset, staging.mapped + copies[i].srcOffset, copies[i].size);
     };
     if (total_size_bytes >= 2_MB && copies.size() > 1) {
         Gow3Copy::ParallelFor(copies.size(), copy);

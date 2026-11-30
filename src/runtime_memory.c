@@ -825,6 +825,22 @@ int runtime_memory_store_backing_scalar(uintptr_t address, uint64_t size, uint64
     read_unlock();
     return 1;
 }
+// Execute the original ordinary, naturally aligned SIMD store through the
+// writable backing alias. Keep one STR Q (not two independent scalar stores).
+int runtime_memory_store_backing_vector(uintptr_t address, uint64_t low, uint64_t high) {
+    if ((address & 15u) || address > UINTPTR_MAX - 16) return 0;
+    read_lock();
+    const size_t i=vma_index(address);
+    if (!backing_base || i==vma_count || vmas[i].start>address ||
+        address>=vmas[i].end || vmas[i].end-address<16 || vmas[i].kind==KIND_RESERVED ||
+        !(vmas[i].prot & 2)) { read_unlock(); return 0; }
+    unsigned char *dst=backing_base+vmas[i].phys+(address-vmas[i].start);
+    if ((uintptr_t)dst & 15u) { read_unlock(); return 0; }
+    const uint64_t value[2]={low,high};
+    __asm__ volatile("ldr q0, [%1]\n\tstr q0, [%0]" :: "r"(dst), "r"(value) : "v0", "memory");
+    read_unlock();
+    return 1;
+}
 #endif
 /* Per-thread cache of recently found regions for the GPU's per-draw queries:
  * entries hold for as long as the table generation they were read at. */

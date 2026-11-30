@@ -126,8 +126,28 @@ struct PageManager::Impl {
                 if (!IsAotText(mc.pc)) return rasterizer->OnWriteFault(addr, is_gpu_thread);
                 u32 instruction{};
                 std::memcpy(&instruction, reinterpret_cast<const void*>(mc.pc), sizeof(instruction));
-                const auto store = Common::Arm64DisjointStore::Decode(instruction, mc.regs, mc.sp, addr);
-                if (store && rasterizer->TryDisjointTinyStore(addr, store->size, store->value)) {
+                auto store = Common::Arm64DisjointStore::Decode(instruction, mc.regs, mc.sp, addr);
+                if (!store && (instruction & 0x04000000u)) {
+                    // Parse only bounded, aligned records in the kernel's FPSIMD
+                    // signal context; unknown/malformed contexts use normal faults.
+                    const auto* bytes = reinterpret_cast<const unsigned char*>(mc.__reserved);
+                    constexpr size_t capacity = sizeof(mc.__reserved);
+                    for (size_t off = 0; off + 8 <= capacity;) {
+                        u32 magic{}, length{};
+                        std::memcpy(&magic, bytes + off, 4);
+                        std::memcpy(&length, bytes + off + 4, 4);
+                        if (!magic || length < 16 || (length & 15) || length > capacity - off) break;
+                        if (magic == 0x46508001u && length == 528) {
+                            u64 vector[2]{};
+                            std::memcpy(vector, bytes + off + 16 + (instruction & 31u) * 16, 16);
+                            store = Common::Arm64DisjointStore::DecodeVector(instruction, mc.regs,
+                                mc.sp, addr, vector[0], vector[1]);
+                            break;
+                        }
+                        off += length;
+                    }
+                }
+                if (store && rasterizer->TryDisjointTinyStore(addr, store->size, store->value, store->high)) {
                     mc.pc += 4; // instruction completed exactly once; pending page remains protected
                     return true;
                 }

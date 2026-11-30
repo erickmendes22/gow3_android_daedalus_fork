@@ -145,9 +145,10 @@ public:
         return has_pending_readbacks.load(std::memory_order_acquire);
     }
     bool MayDisjointTinyStore(VAddr address, u64 size);
-    bool TryDisjointTinyStore(VAddr address, u64 size, u64 value);
+    bool TryDisjointTinyStore(VAddr address, u64 size, u64 value, u64 high = 0);
     bool ResolveReadbacks(VAddr address, u64 size, bool assume_locks = true,
-                          ReadbackSource source = ReadbackSource::Unknown);
+                          ReadbackSource source = ReadbackSource::Unknown,
+                          bool backing_only = false);
     void CancelReadbacks(VAddr address, u64 size, bool exact = false);
 
     /// Retrieves the image handle of the image with the provided attributes.

@@ -81,7 +81,7 @@ public:
     // yet is blocked by one or more tiny watched copies on its page.
     // Never remove a watcher: the next overlapping store must still fault.
     bool IsDisjointTinyStore(std::uint64_t address, std::uint64_t size) const {
-        if (!size || size > 8 || address > UINT64_MAX - size ||
+        if (!size || size > 16 || address > UINT64_MAX - size ||
             (address & 4095) + size > 4096) return false;
         bool shared = false;
         for (const auto& e : entries) {

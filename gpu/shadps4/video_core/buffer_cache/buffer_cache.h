@@ -215,6 +215,9 @@ private:
         }
     };
     IntervalList<Backing> resident_ranges;
+    struct ResidentMemo { const Buffer* arena{}; u64 first{}, last{}, tick{}; };
+    std::array<ResidentMemo, 8> mali_resident_memo{};
+    u32 mali_resident_cursor{};
 
     u32 arena_memory_type_index{};
     u32 block_size{};
