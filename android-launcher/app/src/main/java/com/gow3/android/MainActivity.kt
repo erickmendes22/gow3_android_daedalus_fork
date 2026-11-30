@@ -1,5 +1,8 @@
 package com.gow3.android
 
+import java.io.File
+import com.gow3.android.data.Gow3Ini
+import ro.cobrabm.fexdroid.GpuDriverManager
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -7,11 +10,13 @@ import android.content.pm.PackageManager
 import android.app.AlertDialog
 import android.content.res.Configuration
 import android.os.Bundle
+import android.view.WindowManager
+import java.util.concurrent.Executors
+import ro.cobrabm.fexdroid.Arm64Preparation
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
 import com.gow3.android.data.GameFolderManager
-import com.gow3.android.data.Gow3Ini
 import com.gow3.android.data.LanguageManager
 import com.gow3.android.data.LogManager
 import com.gow3.android.data.SaveManager
@@ -21,12 +26,11 @@ import androidx.compose.runtime.mutableStateOf
 import com.gow3.android.ui.LauncherScreen
 import com.gow3.android.ui.components.LauncherColors
 import com.gow3.android.ui.theme.Gow3LauncherTheme
-import java.io.File
-import ro.cobrabm.fexdroid.GpuDriverManager
 
 class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_SHOW_LAUNCHER = "com.gow3.android.SHOW_LAUNCHER"
+        const val EXTRA_START_AFTER_AOT = "com.gow3.android.START_AFTER_AOT"
         private const val REQUEST_INITIAL_STORAGE = 1015
     }
     private lateinit var gameFolderManager: GameFolderManager
@@ -36,6 +40,13 @@ class MainActivity : ComponentActivity() {
     private val pkgBusy = mutableStateOf(false)
     private val pkgMessage = mutableStateOf<String?>(null)
     private val pkgGeneration = mutableIntStateOf(0)
+    private val aotBusy = mutableStateOf(false)
+    private val aotPercent = mutableIntStateOf(0)
+    private val aotMessage = mutableStateOf<Int?>(null)
+    private val aotExecutor = Executors.newSingleThreadExecutor()
+    private var aotTask: Arm64Preparation? = null
+    private var launchWhenResumed = false
+    private var foreground = false
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(applyLanguage(newBase))
@@ -73,42 +84,38 @@ class MainActivity : ComponentActivity() {
         setContent {
             Gow3LauncherTheme(dynamicColor = false) {
                 LauncherScreen(
-                    onStartGame = {
-                        if (!hasStoragePermission()) {
-                            ensureInitialStorage()
-                        } else if (gameFolderManager.hasGameFolder()) {
-                            startActivity(Intent(this, ro.cobrabm.fexdroid.GameActivity::class.java))
-                        }
-                    },
-                    onCompileAot = {
-                        if (!hasStoragePermission()) ensureInitialStorage()
-                        else if (gameFolderManager.hasGameFolder()) startActivity(Intent(this, ro.cobrabm.fexdroid.GameActivity::class.java).putExtra("action", ro.cobrabm.fexdroid.GameActivity.ACTION_COMPILE_AOT))
-                    },
-                    onChooseGameFolder = { gameFolderManager.chooseGameFolder() },
-                    onChooseUpdateFolder = { gameFolderManager.chooseUpdateFolder() },
-                    onInstallBasePkg = { pkgInstallManager.pickBasePkg() },
-                    onInstallUpdatePkg = { pkgInstallManager.pickUpdatePkg() },
+                    onStartGame = { requestLaunch(true) },
+                    onCompileAot = { requestLaunch(false) },
+                    aotBusy = aotBusy.value,
+                    aotPercent = aotPercent.intValue,
+                    aotMessage = aotMessage.value,
+                    onChooseGameFolder = { if (!aotBusy.value) gameFolderManager.chooseGameFolder() },
+                    onChooseUpdateFolder = { if (!aotBusy.value) gameFolderManager.chooseUpdateFolder() },
+                    onInstallBasePkg = { if (!aotBusy.value) pkgInstallManager.pickBasePkg() },
+                    onInstallUpdatePkg = { if (!aotBusy.value) pkgInstallManager.pickUpdatePkg() },
                     pkgInstallBusy = pkgBusy.value,
                     pkgInstallMessage = pkgMessage.value,
                     pkgGeneration = pkgGeneration.intValue,
                     saves = saveManager,
                     logs = logManager,
                     onChangeLanguage = { value ->
-                        LanguageManager.set(this, value)
-                        recreate()
+                        if (!aotBusy.value) {
+                            LanguageManager.set(this, value)
+                            recreate()
+                        }
                     },
                 )
             }
         }
         // User opt-in: skip the launcher only when a previously selected game
         // and storage permission are valid. Never loop on returning from the game.
-        if (savedInstanceState == null && !intent.getBooleanExtra(EXTRA_SHOW_LAUNCHER, false) &&
-            getSharedPreferences("gow3", MODE_PRIVATE).getBoolean("launch_direct_game", false)) {
+        val restartRequested = intent.getBooleanExtra(EXTRA_START_AFTER_AOT, false)
+        intent.removeExtra(EXTRA_START_AFTER_AOT)
+        if (restartRequested || (savedInstanceState == null && !intent.getBooleanExtra(EXTRA_SHOW_LAUNCHER, false) &&
+            getSharedPreferences("gow3", MODE_PRIVATE).getBoolean("launch_direct_game", false))) {
             window.decorView.post {
                 if (!isFinishing && !isDestroyed && hasStoragePermission() &&
-                    gameFolderManager.hasGameFolder() && !pkgBusy.value) {
-                    startActivity(Intent(this, ro.cobrabm.fexdroid.GameActivity::class.java))
-                }
+                    gameFolderManager.hasGameFolder() && !pkgBusy.value) requestLaunch(true)
             }
         }
 
@@ -128,6 +135,84 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         // Keep the explicit launcher return across language/activity recreation.
         setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_START_AFTER_AOT, false)) {
+            intent.removeExtra(EXTRA_START_AFTER_AOT)
+            window.decorView.post { requestLaunch(true) }
+        }
+    }
+
+    // All UB2 play requests and manual compilation use the same launcher-owned worker.
+    // No game Activity, surface or audio is opened during ARM64 compilation.
+    private fun requestLaunch(play: Boolean) {
+        if (aotBusy.value || pkgBusy.value || launchWhenResumed || isFinishing || isDestroyed) return
+        if (!hasStoragePermission()) {
+            ensureInitialStorage()
+            return
+        }
+        if (!gameFolderManager.hasGameFolder()) return
+        if (packageName != "com.gow3.android.bionic.malitest") {
+            if (play) startActivity(Intent(this, ro.cobrabm.fexdroid.GameActivity::class.java))
+            return
+        }
+        aotBusy.value = true
+        aotPercent.intValue = 0
+        aotMessage.value = null
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val task = Arm64Preparation(applicationContext)
+        aotTask = task
+        aotExecutor.execute {
+            val code = try {
+                task.run { percent ->
+                    runOnUiThread {
+                        if (aotTask === task && !isDestroyed) aotPercent.intValue = percent
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("GoW3 ARM64", "Preparation failed", e)
+                5
+            }
+            runOnUiThread {
+                if (aotTask === task && !isFinishing && !isDestroyed) {
+                    aotTask = null
+                    aotBusy.value = false
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    if (code == 0) {
+                        aotPercent.intValue = 100
+                        aotMessage.value = R.string.aot_ready
+                        if (play) {
+                            launchWhenResumed = true
+                            launchValidatedGame()
+                        }
+                    } else {
+                        aotMessage.value = if (code == 6) R.string.aot_unsupported else R.string.aot_failed
+                    }
+                }
+            }
+        }
+    }
+
+    private fun launchValidatedGame() {
+        if (!foreground || !launchWhenResumed || aotBusy.value || isFinishing || isDestroyed) return
+        launchWhenResumed = false
+        startActivity(Intent(this, ro.cobrabm.fexdroid.GameActivity::class.java))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        foreground = true
+        launchValidatedGame()
+    }
+
+    override fun onPause() {
+        foreground = false
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        aotTask?.cancel()
+        aotTask = null
+        aotExecutor.shutdownNow()
+        super.onDestroy()
     }
 
     private fun hasStoragePermission(): Boolean =

@@ -52,6 +52,7 @@ internal fun HomeScreen(
     onInstallBasePkg: () -> Unit,
     onInstallUpdatePkg: () -> Unit,
     pkgInstallBusy: Boolean,
+    aotBusy: Boolean,
     pkgInstallMessage: String?,
     pkgGeneration: Int,
     onChangeLanguage: (String) -> Unit,
@@ -60,8 +61,6 @@ internal fun HomeScreen(
     val isBionic = context.packageName == "com.gow3.android.bionic" ||
         context.packageName == "com.gow3.android.bionic.malitest"
     val supportsAot = context.packageName == "com.gow3.android.bionic.malitest"
-    val prefs = remember(context) { context.getSharedPreferences("gow3", Context.MODE_PRIVATE) }
-    var aotEnabled by remember(prefs) { mutableStateOf(prefs.getBoolean("cpu_aot", false)) }
     var iniValues by remember { mutableStateOf(loadIni(context)) }
     var gameDir by remember(pkgGeneration) { mutableStateOf(currentGameDir(context)) }
     var updateDir by remember(pkgGeneration) { mutableStateOf(currentUpdateDir(context)) }
@@ -72,7 +71,6 @@ internal fun HomeScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 gameDir = currentGameDir(context)
                 updateDir = currentUpdateDir(context)
-                aotEnabled = prefs.getBoolean("cpu_aot", false)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -80,6 +78,7 @@ internal fun HomeScreen(
     }
 
     fun save(key: String, value: String) {
+        if (aotBusy) return
         if (Gow3Ini.write(gow3IniFile(context), mapOf(key to value))) {
             iniValues = iniValues + (key to value)
         } else {
@@ -89,6 +88,7 @@ internal fun HomeScreen(
 
     var popup by remember { mutableStateOf<HomePopupKind?>(null) }
     fun applyChanges(values: Map<String, String>): Boolean {
+        if (aotBusy) return false
         if (!Gow3Ini.write(gow3IniFile(context), values)) return false
         iniValues = iniValues + values
         return true
@@ -101,18 +101,15 @@ internal fun HomeScreen(
         Text(gameDir ?: stringResource(R.string.game_folder_not_selected),
             color = LauncherColors.textMuted, fontSize = 12.sp, maxLines = 1)
         HomeSection {
-            LaunchButton(onStartGame)
+            LaunchButton(onStartGame, enabled = !aotBusy && !pkgInstallBusy)
             if (supportsAot) {
-                HomeAction(stringResource(R.string.home_cpu_summary, stringResource(if (aotEnabled) R.string.home_cpu_aot else R.string.home_cpu_standard))) {
-                    aotEnabled = !aotEnabled
-                    prefs.edit().putBoolean("cpu_aot", aotEnabled).apply()
-                }
-                HomeAction(stringResource(R.string.home_compile_aot), enabled = !pkgInstallBusy, onClick = onCompileAot)
+                Text(stringResource(R.string.home_cpu_aot), color = LauncherColors.textMuted, fontSize = 12.sp)
+                HomeAction(stringResource(R.string.home_compile_aot), enabled = !pkgInstallBusy && !aotBusy, onClick = onCompileAot)
             }
-            HomeAction(stringResource(R.string.home_select_game), onClick = onChooseGameFolder)
-            HomeAction(stringResource(R.string.home_select_update), onClick = onChooseUpdateFolder)
-            HomeAction(stringResource(R.string.home_install_pkg), enabled = !pkgInstallBusy, onClick = onInstallBasePkg)
-            HomeAction(stringResource(R.string.home_install_update_pkg), enabled = !pkgInstallBusy, onClick = onInstallUpdatePkg)
+            HomeAction(stringResource(R.string.home_select_game), enabled = !aotBusy, onClick = onChooseGameFolder)
+            HomeAction(stringResource(R.string.home_select_update), enabled = !aotBusy, onClick = onChooseUpdateFolder)
+            HomeAction(stringResource(R.string.home_install_pkg), enabled = !pkgInstallBusy && !aotBusy, onClick = onInstallBasePkg)
+            HomeAction(stringResource(R.string.home_install_update_pkg), enabled = !pkgInstallBusy && !aotBusy, onClick = onInstallUpdatePkg)
             if (pkgInstallMessage != null)
                 Text(pkgInstallMessage, color = LauncherColors.textMuted, fontSize = 12.sp)
         }
@@ -133,21 +130,21 @@ internal fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(stringResource(R.string.home_swap_rb), color = LauncherColors.textPrimary,
                     modifier = Modifier.weight(1f))
-                Switch(checked = iniValues["swap_rb"] == "1",
+                Switch(checked = iniValues["swap_rb"] == "1", enabled = !aotBusy,
                     onCheckedChange = { save("swap_rb", if (it) "1" else "0") })
             }
             Text(stringResource(R.string.home_swap_rb_hint), color = LauncherColors.textMuted, fontSize = 12.sp)
         }
         HomeSection(stringResource(R.string.home_section_mods)) {
-            HomeAction(stringResource(R.string.home_mods_action)) { popup = HomePopupKind.MODS }
-            HomeAction(stringResource(R.string.home_cheats_action)) { popup = HomePopupKind.CHEATS }
+            HomeAction(stringResource(R.string.home_mods_action), enabled = !aotBusy) { popup = HomePopupKind.MODS }
+            HomeAction(stringResource(R.string.home_cheats_action), enabled = !aotBusy) { popup = HomePopupKind.CHEATS }
         }
         if (isBionic) {
-            FrameGenerationCard()
+            FrameGenerationCard(enabled = !aotBusy)
         }
         Spacer(Modifier.height(12.dp))
     }
-    popup?.let { which ->
+    if (!aotBusy) popup?.let { which ->
         HomePopup(which, iniValues, ::applyChanges, close = { popup = null })
     }
 }
@@ -208,7 +205,7 @@ private fun currentUpdateDir(context: Context): String? =
     context.getSharedPreferences("gow3", Context.MODE_PRIVATE).getString("update_dir", null)
 
 @Composable
-private fun LaunchButton(onClick: () -> Unit) {
+private fun LaunchButton(onClick: () -> Unit, enabled: Boolean) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -216,7 +213,7 @@ private fun LaunchButton(onClick: () -> Unit) {
             .clip(RoundedCornerShape(12.dp))
             .background(Brush.linearGradient(listOf(Color(0xFFB8172B), Color(0xFF8C0D1A), Color(0xFFB8172B))))
             .border(BorderStroke(1.dp, LauncherColors.gold), RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,

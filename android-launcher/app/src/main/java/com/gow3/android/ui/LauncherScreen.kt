@@ -49,6 +49,9 @@ private enum class LauncherTab { HOME, MODS, SETTINGS, ABOUT }
 internal fun LauncherScreen(
     onStartGame: () -> Unit,
     onCompileAot: () -> Unit,
+    aotBusy: Boolean,
+    aotPercent: Int,
+    aotMessage: Int?,
     onChooseGameFolder: () -> Unit,
     onChooseUpdateFolder: () -> Unit,
     onInstallBasePkg: () -> Unit,
@@ -61,11 +64,29 @@ internal fun LauncherScreen(
     onChangeLanguage: (String) -> Unit,
 ) {
     var selectedTab by remember { mutableIntStateOf(LauncherTab.HOME.ordinal) }
-    val tab = LauncherTab.entries[selectedTab]
+    val tab = if (aotBusy) LauncherTab.HOME else LauncherTab.entries[selectedTab]
 
     Scaffold(
         containerColor = Color.Transparent,
-        bottomBar = { BottomNavigation(tab) { selectedTab = it.ordinal } },
+        topBar = {
+            if (aotBusy || aotMessage != null) {
+                Column(Modifier.fillMaxWidth().background(LauncherColors.backgroundBottom)
+                    .padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (aotBusy) {
+                        Text(stringResource(R.string.aot_progress, aotPercent),
+                            color = LauncherColors.gold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
+                            .background(LauncherColors.navSurface)) {
+                            Box(Modifier.fillMaxWidth(aotPercent.coerceIn(0,100) / 100f)
+                                .height(5.dp).background(LauncherColors.gold))
+                        }
+                    } else if (aotMessage != null) {
+                        Text(stringResource(aotMessage), color = LauncherColors.gold, fontSize = 13.sp)
+                    }
+                }
+            }
+        },
+        bottomBar = { BottomNavigation(tab) { if (!aotBusy) selectedTab = it.ordinal } },
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -84,7 +105,9 @@ internal fun LauncherScreen(
                     .background(Brush.radialGradient(listOf(LauncherColors.backgroundTop.copy(alpha = 0.55f), LauncherColors.backgroundBottom.copy(alpha = 0.85f)), radius = 950f)),
             )
             when (tab) {
-                LauncherTab.HOME -> HomeScreen(onStartGame, onCompileAot, onChooseGameFolder, onChooseUpdateFolder, onInstallBasePkg, onInstallUpdatePkg, pkgInstallBusy, pkgInstallMessage, pkgGeneration, onChangeLanguage)
+                LauncherTab.HOME -> HomeScreen(onStartGame, onCompileAot, onChooseGameFolder,
+                    onChooseUpdateFolder, onInstallBasePkg, onInstallUpdatePkg, pkgInstallBusy, aotBusy,
+                    pkgInstallMessage, pkgGeneration, onChangeLanguage)
                 LauncherTab.MODS -> ModsScreen()
                 LauncherTab.SETTINGS -> GeneralSettingsScreen(saves, logs, onChangeLanguage)
                 LauncherTab.ABOUT -> AboutScreen(saves, logs, onChangeLanguage)
