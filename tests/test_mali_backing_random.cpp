@@ -35,5 +35,5 @@ int main(){
     assert(!Common::MaliConstantReuse::Matches(e,7,bytes.data(),256,512));
     bytes[255]=1;assert(!Common::MaliConstantReuse::Matches(e,7,bytes.data(),256,256));
     std::printf("PASS: 1M VMA lookups, gap/odd generation/remap invalidation, UBO size/tick/alignment/bytes\n");
-    std::printf("Synthetic 90%% four-region locality: baseline %.3f ms; memo %.3f ms; %.2fx lookup speed; checksum %llu\n",baseline.first,fast.first,baseline.first/fast.first,(unsigned long long)baseline.second);
+    std::printf("Synthetic uniformly random: baseline %.3f ms; memo %.3f ms; %.2fx lookup speed; checksum %llu\n",baseline.first,fast.first,baseline.first/fast.first,(unsigned long long)baseline.second);
 }
