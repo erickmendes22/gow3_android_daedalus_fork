@@ -27,6 +27,10 @@ jobs:
       - name: Validate dual runtime dispatch, ARM64 gate and launcher controls
         run: |
           python3 -m unittest discover -s tests -p test_gow3_dual_release.py
+          python3 -m unittest discover -s tests -p test_gow3_release_ui.py
+          python3 -m unittest discover -s tests -p test_android_game_language.py
+          python3 -m unittest discover -s tests -p test_android_hud_placement.py
+          python3 -m unittest discover -s tests -p test_android_requested_controls.py
           python3 -m unittest discover -s tests -p test_ub2_aot_local.py
           python3 -m unittest discover -s tests -p test_ub2_aot_launcher_gate.py
           python3 -m unittest discover -s tests -p test_ub2_native_only.py

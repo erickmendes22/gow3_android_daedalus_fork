@@ -17,6 +17,17 @@ class GameLanguageTests(unittest.TestCase):
         if 'jdk.compiler@' not in modules.stdout:
             self.skipTest('JVM compiler module unavailable')
         sources = {
+            'android/content/res/Resources.java': '''package android.content.res;
+public class Resources {
+ public static Resources getSystem() { return new Resources(); }
+ public Configuration getConfiguration() { return new Configuration(); }
+ public static class Configuration {
+  public Locales getLocales() { return new Locales(); }
+ }
+ public static class Locales {
+  public java.util.Locale get(int i) { return java.util.Locale.getDefault(); }
+ }
+}''',
             'android/content/Context.java': '''package android.content;
 public class Context {
  public static final int MODE_PRIVATE=0;
@@ -34,6 +45,7 @@ public class SharedPreferences {
 import android.content.Context;
 public class LanguageTest {
  public static void main(String[] args) {
+  java.util.Locale.setDefault(java.util.Locale.ENGLISH);
   Context en=new Context(null), pt=new Context("pt");
   assert UiText.gameLanguage(en).equals("1");
   assert UiText.gameLanguage(pt).equals("7");
@@ -45,6 +57,18 @@ public class LanguageTest {
   assert UiText.get(pt,"No upscaling · 120 FPS limit").equals("Sem ampliação · 120 FPS de limite");
   assert UiText.get(pt,"Sharpness: 50%").equals("Nitidez: 50%");
   assert UiText.get(pt,"720p").equals("720p");
+  assert UiText.get(pt,"Controller style").equals("Estilo do controle");
+  assert UiText.get(pt,"Actions").equals("Ações");
+  assert UiText.get(pt,"Classic").equals("Clássico");
+  assert UiText.get(pt,"On · Left / Top").equals("Ativado · Esquerda / Topo");
+  java.util.Locale.setDefault(new java.util.Locale("pt","BR"));
+  assert UiText.gameLanguage(new Context(null)).equals("7");
+  assert UiText.gameLanguage(new Context("system")).equals("7");
+  assert UiText.gameLanguage(new Context("en")).equals("1");
+  assert UiText.get(new Context("system"),"Classic").equals("Clássico");
+  java.util.Locale.setDefault(java.util.Locale.JAPANESE);
+  assert UiText.gameLanguage(new Context("system")).equals("1");
+  assert UiText.get(new Context("system"),"Classic").equals("Classic");
  }
 }''',
         }
