@@ -346,13 +346,24 @@ void Presenter::CompleteMaliCpuPresentation(const MaliCpuPresentJob& job) {
                                                            : MaliPerfStats::TimePoint{};
         const VkResult invalidate =
             vmaInvalidateAllocation(instance.GetAllocator(), frame->mali_cpu_readback_allocation,
-                                    0, required);
+                                    0, required * (1 + job.generated));
         if (mali_perf_sample)
             MaliPerfStats::Record(MaliPerfStats::Stage::Invalidate, mali_invalidate_start);
         ASSERT_MSG(invalidate == VK_SUCCESS,
                    "MALI_CPU_PRESENT invalidate failed: {}",
                    vk::to_string(vk::Result(invalidate)));
         const u8* pixels = static_cast<const u8*>(frame->mali_cpu_readback_mapped);
+        // All generated copies precede the real-frame fence on this queue.
+        // Only the worker touches the compositor, in source-frame order.
+        if (job.generated) {
+            std::scoped_lock lock{mali_cpu_swapchain_mutex};
+            for (u32 i = 0; i < job.generated; ++i) {
+                if (swapchain.AcquireNextImage() &&
+                    swapchain.PresentCpuPixels(pixels + required * (i + 1),
+                                               frame->width, frame->height, 0, false, 0))
+                    mali_generated_presented.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
         // Sampling the RGBA readback and hashing pixels was diagnostic only.
         // The actual readback + AHB delivery remain untouched.
         static const bool mali_probe_enabled = [] {
@@ -1333,7 +1344,12 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
         const VkDeviceSize required = VkDeviceSize(frame->width) * frame->height * 4;
         ASSERT_MSG(frame->width && frame->height && required,
                    "MALI_CPU_PRESENT invalid frame dimensions");
-        if (required > frame->mali_cpu_readback_size) {
+        constexpr VkDeviceSize BatchBudget = 16ull << 20;
+        const bool batch_requested = lsfg && mali_cpu_async && is_game_frame && !is_reusing_frame &&
+            lsfg->Multiplier() >= 2 && lsfg->Multiplier() <= 4 &&
+            required <= BatchBudget / lsfg->Multiplier();
+        const VkDeviceSize wanted = batch_requested ? required * lsfg->Multiplier() : required;
+        if (wanted > frame->mali_cpu_readback_size) {
             if (frame->mali_cpu_readback != VK_NULL_HANDLE) {
                 // This frame is reusable only after the worker's GPU fence
                 // and AHB copy finish. No device-wide idle is required.
@@ -1341,9 +1357,9 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
                                  frame->mali_cpu_readback_allocation);
                 frame->mali_cpu_readback = VK_NULL_HANDLE;
             }
-            const VkBufferCreateInfo buffer_ci{
+            VkBufferCreateInfo buffer_ci{
                 .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-                .size = required,
+                .size = wanted,
                 .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             };
             const VmaAllocationCreateInfo allocation_ci{
@@ -1357,19 +1373,25 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
                 .preferredFlags = VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
             };
             VmaAllocationInfo allocation_info{};
-            const VkResult create_result =
+            VkResult create_result =
                 vmaCreateBuffer(instance.GetAllocator(), &buffer_ci, &allocation_ci,
                                 &frame->mali_cpu_readback, &frame->mali_cpu_readback_allocation,
                                 &allocation_info);
+            if (create_result != VK_SUCCESS && wanted != required) {
+                buffer_ci.size = required; // bounded memory fallback, not a new failure
+                create_result = vmaCreateBuffer(instance.GetAllocator(), &buffer_ci, &allocation_ci,
+                    &frame->mali_cpu_readback, &frame->mali_cpu_readback_allocation, &allocation_info);
+            }
             ASSERT_MSG(create_result == VK_SUCCESS && allocation_info.pMappedData,
                        "MALI_CPU_PRESENT staging allocation failed: {}",
                        vk::to_string(vk::Result(create_result)));
             frame->mali_cpu_readback_mapped = allocation_info.pMappedData;
-            frame->mali_cpu_readback_size = required;
+            frame->mali_cpu_readback_size = buffer_ci.size;
         }
         Gow3Overlay::PollMenuShortcut();
+        u32 generated = 0;
         if (lsfg && mali_cpu_async && is_game_frame && !is_reusing_frame && !Gow3Overlay::Visible())
-            PresentMaliLsfg(frame);
+            generated = PresentMaliLsfg(frame, batch_requested && frame->mali_cpu_readback_size >= wanted);
         auto& cpu_scheduler = present_scheduler;
         const auto cmdbuf = cpu_scheduler.CommandBuffer();
         const vk::ImageSubresourceRange range{
@@ -1476,7 +1498,7 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
             MaliPerfStats::Record(MaliPerfStats::Stage::ReadbackSubmit, mali_submit_start);
         const MaliCpuPresentJob job{
             frame, is_reusing_frame, is_game_frame, mali_perf_sample,
-            mali_perf_sample ? MaliPerfStats::Clock::now() : MaliPerfStats::TimePoint{} };
+            mali_perf_sample ? MaliPerfStats::Clock::now() : MaliPerfStats::TimePoint{}, generated };
         if (mali_cpu_async) {
             {
                 std::scoped_lock lock{mali_cpu_jobs_mutex};
@@ -1646,6 +1668,8 @@ void Presenter::PollLsfgState() {
 }
 
 void Presenter::WriteLsfgStats() {
+    const auto generated = mali_generated_presented.exchange(0, std::memory_order_relaxed);
+    if (lsfg) lsfg->RecordMaliPresented(generated);
     const char* state_path = Gow3LsfgState::FilePath();
     if (!state_path || !*state_path) return; // env 未设（env-only 运行）：无遥测
     const auto now = std::chrono::steady_clock::now();
@@ -1684,6 +1708,8 @@ void Presenter::WriteLsfgStats() {
 }
 
 void Presenter::ApplyLsfgState(const Gow3LsfgState::State& next) {
+    if (mali_cpu_async) DrainMaliPresentJobs();
+    mali_generated_presented.store(0, std::memory_order_relaxed);
     lsfg_requested = next;
     // 帧边界：本函数跑在 present 线程两帧之间，没有循环持有的缓冲。引擎的 flow
     // scale/模型/生成帧数在启动时固定——任何“开”态变化都是重建 Lsfg：旧的等最后
@@ -1713,29 +1739,35 @@ void Presenter::ApplyFramesCap() {
     free_cv.notify_all();
 }
 
-void Presenter::PresentMaliLsfg(Frame* frame) {
-    // Preserve the stable CPU-AHB path. No imported swapchain VkImage is used.
-    // Retire earlier real frames before inserting generated frames in display order.
-    {
-        std::unique_lock lock{mali_cpu_jobs_mutex};
-        mali_cpu_jobs_cv.wait(lock, [&] {
-            return std::all_of(mali_cpu_inflight.begin(), mali_cpu_inflight.end(),
-                               [](u32 n) { return n == 0; });
-        });
-    }
+void Presenter::DrainMaliPresentJobs() {
+    std::unique_lock lock{mali_cpu_jobs_mutex};
+    mali_cpu_jobs_cv.wait(lock, [&] {
+        return std::all_of(mali_cpu_inflight.begin(), mali_cpu_inflight.end(),
+                           [](u32 n) { return n == 0; });
+    });
+}
+
+u32 Presenter::PresentMaliLsfg(Frame* frame, bool batch) {
+    // The batched path hands the entire frame group to the existing FIFO
+    // worker. Only the low-memory fallback needs to drain earlier presents.
+    if (!batch) DrainMaliPresentJobs();
     const int generated = lsfg->ProcessFrame(present_scheduler, frame->image, frame->width,
         frame->height, frame->ready_semaphore, frame->ready_tick);
     if (generated < 0) {
+        DrainMaliPresentJobs();
+        mali_generated_presented.store(0, std::memory_order_relaxed);
         lsfg.reset();
         ApplyLsfgOutputMode();
-        return; // The caller still submits the original frame.
+        return 0; // The caller still submits the original frame.
     }
     const vk::ImageSubresourceRange range{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
-    const vk::BufferImageCopy region{
+    const VkDeviceSize bytes = VkDeviceSize(frame->width) * frame->height * 4;
+    vk::BufferImageCopy region{
         .imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
         .imageExtent = {frame->width, frame->height, 1},
     };
     for (int i = 0; i < generated; ++i) {
+        region.bufferOffset = batch ? bytes * (i + 1) : 0;
         const auto& output = lsfg->GetOutput(i);
         const auto cmd = present_scheduler.CommandBuffer();
         const vk::ImageMemoryBarrier acquire{
@@ -1763,6 +1795,7 @@ void Presenter::PresentMaliLsfg(Frame* frame) {
         cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
             vk::PipelineStageFlagBits::eBottomOfPipe, {}, {}, {}, release);
         SubmitInfo info{};
+        info.uses_guest_host_copies = false;
         if (output.wait) info.AddWait(output.wait);
         // Host-synchronized RGBA8: the engine's own output fence is
         // independent of the real frame's present_done fence. Signal it
@@ -1774,8 +1807,9 @@ void Presenter::PresentMaliLsfg(Frame* frame) {
         }
         const u64 tick = present_scheduler.CurrentTick();
         present_scheduler.Flush(info);
+        if (lsfg->Chained()) lsfg->OutputSubmitted(i, tick);
+        if (batch) continue; // real-frame fence orders the entire group
         present_scheduler.Wait(tick);
-        const VkDeviceSize bytes = VkDeviceSize(frame->width) * frame->height * 4;
         if (vmaInvalidateAllocation(instance.GetAllocator(), frame->mali_cpu_readback_allocation,
                                     0, bytes) != VK_SUCCESS) continue;
         std::scoped_lock lock{mali_cpu_swapchain_mutex};
@@ -1785,6 +1819,7 @@ void Presenter::PresentMaliLsfg(Frame* frame) {
             lsfg->RecordMaliPresented();
         }
     }
+    return batch ? static_cast<u32>(generated) : 0;
 }
 
 bool Presenter::PresentWithLsfg(Frame* frame) {

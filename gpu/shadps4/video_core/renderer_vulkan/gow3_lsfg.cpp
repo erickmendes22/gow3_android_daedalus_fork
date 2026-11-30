@@ -833,7 +833,7 @@ int Lsfg::ProcessFrame(Scheduler& scheduler, vk::Image image, u32 width, u32 hei
     return static_cast<int>(count);
 }
 
-void Lsfg::RecordMaliPresented() { ++stats->hud_generated; }
+void Lsfg::RecordMaliPresented(u32 count) { stats->hud_generated += count; }
 
 bool Lsfg::Rates(double* source_fps, double* presented_fps) {
     const auto now = std::chrono::steady_clock::now();

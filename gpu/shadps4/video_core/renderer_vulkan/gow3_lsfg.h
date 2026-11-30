@@ -102,7 +102,7 @@ public:
     /// gow3port：HUD 遥测速率（change add-native-frame-generation）。自上次查询满 1s 时
     /// 用新窗口重算并返回 true；不足 1s 返回上次值（首窗返回 false）。presented 含生成帧。
     bool Rates(double* source_fps, double* presented_fps);
-    void RecordMaliPresented();
+    void RecordMaliPresented(u32 count = 1);
 
 private:
     struct Api;

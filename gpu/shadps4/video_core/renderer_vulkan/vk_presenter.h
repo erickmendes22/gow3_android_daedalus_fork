@@ -142,6 +142,7 @@ private:
         bool is_game_frame{};
         bool perf_sample{};
         std::chrono::steady_clock::time_point queued_at{};
+        u32 generated{};
     };
     void CompleteMaliCpuPresentation(const MaliCpuPresentJob& job);
     void MaliCpuPresentWorker(std::stop_token stop_token);
@@ -150,7 +151,8 @@ private:
     void ApplyLsfgOutputMode();
     void ApplyFramesCap();
     bool PresentWithLsfg(Frame* frame);
-    void PresentMaliLsfg(Frame* frame);
+    u32 PresentMaliLsfg(Frame* frame, bool batch);
+    void DrainMaliPresentJobs();
     void WriteLsfgStats();
 #endif
     void SetExpectedGameSize(s32 width, s32 height);
@@ -185,6 +187,7 @@ private:
     // All async queued/running uses of the same Frame are guarded here.
     // A host redraw may reuse the last image without checking free_queue.
     std::array<u32, 8> mali_cpu_inflight{};
+    std::atomic<u32> mali_generated_presented{0};
     std::jthread mali_cpu_worker;
     // AHB state must not be modified by resize and the CPU-present worker concurrently.
     std::mutex mali_cpu_swapchain_mutex;
