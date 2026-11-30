@@ -78,6 +78,7 @@ final class UiText {
                "ARM64 AOT exige uma CPU ARMv8.2 compatível.");
         PT.put("Local ARM64 compilation failed. See logs/android-game.log.",
                "A compilação ARM64 local falhou. Consulte logs/android-game.log.");
+        PT.put("Optional quality reductions. Restart required.", "Reduções opcionais de qualidade. É necessário reiniciar.");
         PT.put("Exit", "Saída");
         PT.put("Return to launcher", "Voltar ao menu inicial");
         PT.put("Return to launcher?", "Voltar ao menu inicial?");

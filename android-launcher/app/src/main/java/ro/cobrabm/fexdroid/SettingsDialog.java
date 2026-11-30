@@ -249,13 +249,15 @@ final class SettingsDialog {
             "1".equals(get("disable_dynamic_shadows",
                            "0".equals(get("effect_dynamic_shadows","1")) ? "1" : "0")));
 
-        final Switch msaa1x=toggle(box,"MSAA 1x (experimental)","1".equals(get("patch_msaa_1x","0")));
-        final Switch effectVrs=toggle(box,"Coarse shading of transparent effects","1".equals(get("ub2_effect_vrs","0")));
-        final Switch textureLod=toggle(box,"Texture LOD +0.5","1".equals(get("ub2_texture_lod","0")));
-        final TextView perfNote=new TextView(activity);
-        perfNote.setTextSize(13); perfNote.setAlpha(0.7f);
-        perfNote.setText(UiText.get(activity,"Optional quality reductions. Transparent VRS is not particle count; texture LOD is not geometry LOD. Restart required."));
-        box.addView(perfNote);
+        final boolean snapOptions=!GpuDriverManager.useMaliRuntime(activity);
+        final Switch msaa1x=snapOptions ? toggle(box,"MSAA 1x","1".equals(get("patch_msaa_1x","0"))) : null;
+        final Switch textureLod=snapOptions ? toggle(box,"Texture LOD +0.5","1".equals(get("ub2_texture_lod","0"))) : null;
+        if (snapOptions) {
+            final TextView perfNote=new TextView(activity);
+            perfNote.setTextSize(13); perfNote.setAlpha(0.7f);
+            perfNote.setText(UiText.get(activity,"Optional quality reductions. Restart required."));
+            box.addView(perfNote);
+        }
 
         // FPS 上限入口：取值域必须与运行时 FPS_LIMITS（gow3_graphics.h 的 FpsLimits：30/60/120/
         // 240/0）完全一致——ParseFpsLimit 把表外的值（例如旧版提供的 40/45）一律当成 0（不限制），
@@ -312,9 +314,10 @@ final class SettingsDialog {
                 changed.put("render_resolution",RESOLUTION_VALUES[Math.max(0,checkedIndex(resolutions))]);
                 changed.put("disable_dynamic_shadows",disableShadows.isChecked() ? "1" : "0");
                 changed.put("effect_dynamic_shadows",disableShadows.isChecked() ? "0" : "1");
-                changed.put("patch_msaa_1x",msaa1x.isChecked() ? "1" : "0");
-                changed.put("ub2_effect_vrs",effectVrs.isChecked() ? "1" : "0");
-                changed.put("ub2_texture_lod",textureLod.isChecked() ? "1" : "0");
+                if (snapOptions) {
+                    changed.put("patch_msaa_1x",msaa1x.isChecked() ? "1" : "0");
+                    changed.put("ub2_texture_lod",textureLod.isChecked() ? "1" : "0");
+                }
                 changed.put("upscaler",gsr2Spatial.isChecked() ? "gsr2" : "off");
                 changed.put("sharpen",sharpen.isChecked() ? "1" : "0");
                 changed.put("sharpness",String.format(Locale.ROOT,"%.2f",sharpness.getProgress()/100f));

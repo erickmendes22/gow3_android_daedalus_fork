@@ -13,6 +13,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gow3.android.R
+import ro.cobrabm.fexdroid.GpuDriverManager
 import com.gow3.android.data.Gow3Ini
 import com.gow3.android.ui.components.LauncherColors
 import com.gow3.android.ui.components.ScreenColumn
@@ -43,7 +44,7 @@ private val ub2Options = listOf(
 @Composable
 internal fun ModsScreen() {
     val context = LocalContext.current
-    val isUb2 = context.packageName == "com.gow3.android.bionic.ub2"
+    val isUb2 = context.packageName == "com.gow3.android.bionic.ub2" && !GpuDriverManager.useMaliRuntime(context)
     val config = remember(context) { File(context.filesDir, "gow3port/gow3.ini") }
     var ini by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var saving by remember { mutableStateOf(false) }

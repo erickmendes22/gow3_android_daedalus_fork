@@ -15,8 +15,15 @@ class NativeOnly(unittest.TestCase):
     def test_native_package(self):
         w=(ROOT/'.github/workflows/gow3-ub2-aot-launcher-fix.yml').read_text()
         self.assertNotIn('bash tools/android/bionic/build_cpu.sh',w)
-        self.assertIn('--stage-cpu-only out/baseline/tlou.apk',w)
-        self.assertIn('GOW3_UB2_NATIVE_ONLY=1',w)
+        # Unified release repackages two already compiled native-only inputs.
+        # Check that the actual dual payload verifier is mandatory, rather than
+        # requiring a redundant FEX-free rebuild of unchanged binaries.
+        self.assertIn('stage_dual_release.py stage',w)
+        self.assertIn('stage_dual_release.py verify',w)
+        self.assertIn('--dual-release',w)
+        dual=(ROOT/'tools/android/bionic/stage_dual_release.py').read_text()
+        self.assertIn('native_only=True',dual)
+        self.assertIn('Shared packaged compiler differs',dual)
         stage=(ROOT/'tools/android/bionic/stage_ub2_aot.py').read_text()
         self.assertNotIn("'cpu-fex'",stage)
         self.assertIn("manifest['cpu_backend'] = 'arm64-aot-only'",stage)

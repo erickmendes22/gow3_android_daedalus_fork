@@ -7,3 +7,5 @@ One application, one upgrade identity (com.gow3.android.bionic.ub2), existing si
 - Both original payloads are SHA-256 pinned and embedded unchanged; the Android installer extracts only the device's matching payload. Shared user settings and saves retain the existing paths. Release APK is larger because both runtimes and drivers are included.
 - TOP_LEFT, TOP_CENTER, TOP_RIGHT: zero vertical margin except if actual physical display cutout intersects the HUD. Other anchors remain unchanged.
 - CI verifies both native payloads, exact byte parity, no guest content, release identity, and APK zip alignment. Existing signing certificate must be used after build. Device gameplay validation is not implied by host tests.
+
+The two optional Snapdragon-only MSAA/texture LOD controls remain available on Snapdragon; they are not exposed as functional options on Mali R30. The already-retired VRS control is also removed from the in-game dialog. Runtime installation preserves user mods and frame-generation selection as well as existing settings and saves. Updating a separate legacy Mali diagnostic package is not implied: the release retains the UB2 upgrade package.
