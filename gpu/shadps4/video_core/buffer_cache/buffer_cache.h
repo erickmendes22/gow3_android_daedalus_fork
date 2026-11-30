@@ -186,6 +186,7 @@ private:
     // Two ways preserve colliding constant snapshots in the same submission.
     // Still require exact bytes, alignment and current tick before reuse.
     std::array<std::array<ImmutableConstant, 2>, 128> immutable_constants{};
+    ImmutableConstant* immutable_constant_last{};
     u64 immutable_constant_hits{}, immutable_constant_calls{};
     Buffer gds_buffer;
     RangeSet gpu_modified_ranges;

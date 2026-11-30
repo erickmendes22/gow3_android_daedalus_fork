@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include "common/arm64_exact_store.h"
 #include "video_core/texture_cache/readback_queue.h"
 #include "video_core/texture_cache/readback_sources.h"
 #include <chrono>
@@ -145,7 +146,7 @@ public:
         return has_pending_readbacks.load(std::memory_order_acquire);
     }
     bool MayDisjointTinyStore(VAddr address, u64 size);
-    bool TryDisjointTinyStore(VAddr address, u64 size, u64 value, u64 high = 0);
+    bool TryDisjointTinyStore(const Common::Arm64ExactStore::Store& store);
     bool ResolveReadbacks(VAddr address, u64 size, bool assume_locks = true,
                           ReadbackSource source = ReadbackSource::Unknown,
                           bool backing_only = false);

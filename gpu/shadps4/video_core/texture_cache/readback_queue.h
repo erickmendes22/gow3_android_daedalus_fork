@@ -4,6 +4,7 @@
 #include <cassert>
 #include <deque>
 #include <utility>
+#include "common/mali_disjoint_policy.h"
 
 namespace VideoCore {
 
@@ -80,6 +81,9 @@ public:
     // Only admit a store when it is disjoint from every pending byte range
     // yet is blocked by one or more tiny watched copies on its page.
     // Never remove a watcher: the next overlapping store must still fault.
+    Common::MaliDisjointPolicy::Decision ExactStoreDecision(std::uint64_t address, std::uint64_t size) const {
+        return Common::MaliDisjointPolicy::Classify(entries,address,size);
+    }
     bool IsDisjointTinyStore(std::uint64_t address, std::uint64_t size) const {
         if (!size || size > 16 || address > UINT64_MAX - size ||
             (address & 4095) + size > 4096) return false;

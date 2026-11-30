@@ -8,6 +8,7 @@
  * encode 40-bit addresses, so host-default 0x7f... addresses would not fit. */
 #define _GNU_SOURCE
 #include "runtime.h"
+#include "runtime_backing_index.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -761,9 +762,17 @@ void runtime_memory_set_gpu_hooks(GpuRange map, GpuRange unmap, GpuRange invalid
  * writes before scheduling the copy. */
 void runtime_memory_read_backing_sparse(uintptr_t address, void *data, uint64_t size) {
     unsigned char *dst=(unsigned char *)data;
+    static __thread RuntimeBackingMemo memo;
     read_lock();
+    const uint64_t generation=__atomic_load_n(&table_generation,__ATOMIC_RELAXED);
+    const int use_memo=size<=4096 && !(runtime_disabled_optimizations&1);
     while (size) {
-        size_t i=vma_index(address);
+        size_t i=use_memo?runtime_backing_lookup(&memo,generation,address,vma_count):vma_count;
+        if (i==vma_count) {
+            i=vma_index(address);
+            if (use_memo && i<vma_count && vmas[i].start<=address)
+                runtime_backing_remember(&memo,generation,address,vmas[i].start,vmas[i].end,i);
+        }
         uint64_t n=size;
         if (i<vma_count) {
             const Vma *v=&vmas[i];
@@ -838,6 +847,39 @@ int runtime_memory_store_backing_vector(uintptr_t address, uint64_t low, uint64_
     if ((uintptr_t)dst & 15u) { read_unlock(); return 0; }
     const uint64_t value[2]={low,high};
     __asm__ volatile("ldr q0, [%1]\n\tstr q0, [%0]" :: "r"(dst), "r"(value) : "v0", "memory");
+    read_unlock();
+    return 1;
+}
+// Reproduce one naturally aligned ARM64 pair (not two independent memcpy
+// calls). Validate the entire destination before performing either lane.
+int runtime_memory_store_backing_exact(uintptr_t address, uint64_t lane, unsigned count,
+                                      int vector, const uint64_t *data) {
+    if (!data || (lane!=1 && lane!=2 && lane!=4 && lane!=8 && lane!=16) ||
+        (count!=1 && count!=2) || (!vector && lane==16) ||
+        (count==2 && lane<4) || (address&(lane-1))) return 0;
+    const uint64_t size=lane*count;
+    if (address>UINTPTR_MAX-size || (address&4095u)+size>4096) return 0;
+    if (count==1)
+        return lane==16?runtime_memory_store_backing_vector(address,data[0],data[1]):
+                         runtime_memory_store_backing_scalar(address,lane,data[0]);
+    read_lock();
+    const size_t i=vma_index(address);
+    if (!backing_base || i==vma_count || vmas[i].start>address ||
+        address>=vmas[i].end || vmas[i].end-address<size ||
+        vmas[i].kind==KIND_RESERVED || !(vmas[i].prot&2)) { read_unlock(); return 0; }
+    unsigned char *dst=backing_base+vmas[i].phys+(address-vmas[i].start);
+    if ((uintptr_t)dst&(lane-1)) { read_unlock(); return 0; }
+    if (!vector && lane==4) {
+        __asm__ volatile("stp %w1, %w2, [%0]" :: "r"(dst), "r"(data[0]), "r"(data[2]) : "memory");
+    } else if (!vector && lane==8) {
+        __asm__ volatile("stp %1, %2, [%0]" :: "r"(dst), "r"(data[0]), "r"(data[2]) : "memory");
+    } else if (lane==4) {
+        __asm__ volatile("ldr s0, [%1]\n\tldr s1, [%1, #16]\n\tstp s0, s1, [%0]" :: "r"(dst), "r"(data) : "v0", "v1", "memory");
+    } else if (lane==8) {
+        __asm__ volatile("ldr d0, [%1]\n\tldr d1, [%1, #16]\n\tstp d0, d1, [%0]" :: "r"(dst), "r"(data) : "v0", "v1", "memory");
+    } else {
+        __asm__ volatile("ldr q0, [%1]\n\tldr q1, [%1, #16]\n\tstp q0, q1, [%0]" :: "r"(dst), "r"(data) : "v0", "v1", "memory");
+    }
     read_unlock();
     return 1;
 }

@@ -15,6 +15,7 @@
 #include "gow3_copy.h"
 #include "gow3_toggles.h"
 #include "common/alignment.h"
+#include "common/mali_constant_reuse.h"
 #include "core/memory.h"
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/buffer_cache/buffer.h"
@@ -407,8 +408,6 @@ u64 BufferCache::CopyImmutableConstants(const void* data, u32 size, u64 alignmen
         instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5;
     if (!enabled || !size || size > ImmutableConstantMaxBytes)
         return stream_buffer.Copy(data, size, alignment);
-    const u64 hash = XXH3_64bits(data, size);
-    auto& set = immutable_constants[hash % immutable_constants.size()];
     const u64 tick = scheduler.CurrentTick();
     ++immutable_constant_calls;
     const auto report = [&] {
@@ -417,10 +416,20 @@ u64 BufferCache::CopyImmutableConstants(const void* data, u32 size, u64 alignmen
                         (unsigned long long)immutable_constant_calls,
                         (unsigned long long)immutable_constant_hits);
     };
+    // Very small repeated constants often arrive consecutively. Compare actual
+    // bytes first, skipping the hash only on an exact current-tick hit.
+    if (size<=512 && immutable_constant_last &&
+        Common::MaliConstantReuse::Matches(*immutable_constant_last,tick,data,size,alignment)) {
+        immutable_constant_last->last_use=immutable_constant_calls;
+        ++immutable_constant_hits;
+        report();
+        return immutable_constant_last->offset;
+    }
+    const u64 hash=XXH3_64bits(data,size);
+    auto& set=immutable_constants[hash%immutable_constants.size()];
     for (auto& entry : set) {
-        if (entry.tick == tick && entry.hash == hash && entry.size == size &&
-            (!alignment || entry.offset % alignment == 0) &&
-            std::memcmp(entry.bytes.data(), data, size) == 0) {
+        if (entry.hash==hash && Common::MaliConstantReuse::Matches(entry,tick,data,size,alignment)) {
+            immutable_constant_last=&entry;
             entry.last_use = immutable_constant_calls;
             ++immutable_constant_hits;
             report();
@@ -439,6 +448,7 @@ u64 BufferCache::CopyImmutableConstants(const void* data, u32 size, u64 alignmen
     entry.last_use = immutable_constant_calls;
     entry.size = size;
     std::memcpy(entry.bytes.data(), data, size);
+    immutable_constant_last=&entry;
     report();
     return offset;
 }

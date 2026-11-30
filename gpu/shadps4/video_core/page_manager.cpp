@@ -10,7 +10,8 @@
 #include "common/error.h"
 #include "common/range_lock.h"
 #include "common/signal_context.h"
-#include "common/arm64_disjoint_store.h"
+#include "common/arm64_exact_store.h"
+#include "common/mali_exact_store_stats.h"
 #if defined(__ANDROID__) && defined(__aarch64__)
 #include <sys/ucontext.h>
 #include <cstring>
@@ -54,10 +55,11 @@ constexpr size_t PM_PAGE_SIZE = 4_KB;
 constexpr size_t PM_PAGE_BITS = 12;
 #if defined(__ANDROID__) && defined(__aarch64__)
 namespace {
-// Restrict signal emulation to readable executable segments of the locally
-// compiled guest library. Never emulate a host allocator, driver or callback.
+// Restrict the decoder to readable executable segments of the guest CPU runtime
+// and known memory-copy code. Admission still requires mapped watched guest bytes
+// and exclusive CPU ownership; never decode an arbitrary driver or JIT address.
 struct AotTextRange { uintptr_t begin, end; };
-std::array<AotTextRange, 16> aot_text_ranges{};
+std::array<AotTextRange, 64> aot_text_ranges{};
 size_t aot_text_count = 0;
 void FindAotTextRanges() {
     aot_text_count = 0;
@@ -65,16 +67,21 @@ void FindAotTextRanges() {
         const char* name = info->dlpi_name;
         if (!name) return 0;
         const char* base = std::strrchr(name, '/');
-        if (std::strcmp(base ? base + 1 : name, "libgow3aot.so") != 0) return 0;
+        const char* module = base ? base + 1 : name;
+        if (std::strcmp(module, "libgow3aot.so") &&
+            std::strcmp(module, "libgow3cpu.so") &&
+            std::strcmp(module, "libbbcpu.so") &&
+            std::strcmp(module, "libc.so") &&
+            std::strcmp(module, "gow3-probe") && *module) return 0;
         for (unsigned i = 0; i < info->dlpi_phnum && aot_text_count < aot_text_ranges.size(); ++i) {
             const auto& p = info->dlpi_phdr[i];
             if (p.p_type != PT_LOAD || (p.p_flags & (PF_R | PF_X)) != (PF_R | PF_X)) continue;
             const auto begin = uintptr_t(info->dlpi_addr + p.p_vaddr);
             aot_text_ranges[aot_text_count++] = {begin, begin + p.p_memsz};
         }
-        return 1;
+        return 0;
     }, nullptr);
-    std::printf("GOW3_MALI_AOT_TEXT ranges=%zu\n", aot_text_count);
+    std::printf("GOW3_MALI_AOT_TEXT ranges=%zu page_size=%ld\n", aot_text_count, sysconf(_SC_PAGESIZE));
 }
 bool IsAotText(uintptr_t pc) {
     for (size_t i = 0; i < aot_text_count; ++i) {
@@ -122,35 +129,51 @@ struct PageManager::Impl {
                 return std::getenv("BB_AOT") && (!mode || mode[0] != '0') &&
                     sysconf(_SC_PAGESIZE) == 4096;
             }();
-            if (exact_stores && !is_gpu_thread && rasterizer->GetTextureCache().HasPendingReadbacks()) {
-                auto& mc = static_cast<ucontext_t*>(context)->uc_mcontext;
-                if (!IsAotText(mc.pc)) return rasterizer->OnWriteFault(addr, is_gpu_thread);
-                u32 instruction{};
-                std::memcpy(&instruction, reinterpret_cast<const void*>(mc.pc), sizeof(instruction));
-                auto store = Common::Arm64DisjointStore::Decode(instruction, mc.regs, mc.sp, addr);
-                if (!store && (instruction & 0x04000000u)) {
-                    // Parse only bounded, aligned records in the kernel's FPSIMD
-                    // signal context; unknown/malformed contexts use normal faults.
-                    const auto* bytes = reinterpret_cast<const unsigned char*>(mc.__reserved);
-                    constexpr size_t capacity = sizeof(mc.__reserved);
-                    for (size_t off = 0; off + 8 <= capacity;) {
-                        u32 magic{}, length{};
-                        std::memcpy(&magic, bytes + off, 4);
-                        std::memcpy(&length, bytes + off + 4, 4);
-                        if (!magic || length < 16 || (length & 15) || length > capacity - off) break;
-                        if (magic == 0x46508001u && length == 528) {
-                            u64 vector[2]{};
-                            std::memcpy(vector, bytes + off + 16 + (instruction & 31u) * 16, 16);
-                            store = Common::Arm64DisjointStore::DecodeVector(instruction, mc.regs,
-                                mc.sp, addr, vector[0], vector[1]);
-                            break;
+            if (rasterizer->GetTextureCache().UsesMaliStaleReadbacks() &&
+                rasterizer->GetTextureCache().HasPendingReadbacks()) {
+                namespace Stats=Common::MaliStoreStats;
+                using G=Stats::Gate;
+                Stats::Hit(G::Attempt);
+                if (!exact_stores) Stats::Hit(G::Disabled);
+                else if (is_gpu_thread) Stats::Hit(G::GpuThread);
+                else {
+                    auto& mc = static_cast<ucontext_t*>(context)->uc_mcontext;
+                    if (!IsAotText(mc.pc)) Stats::RejectInstruction(G::Text,mc.pc,0,addr);
+                    else {
+                        u32 instruction{};
+                        std::memcpy(&instruction,reinterpret_cast<const void*>(mc.pc),sizeof(instruction));
+                        const auto read_vector = [&](unsigned reg, std::uint64_t* result) {
+                            const auto* bytes = reinterpret_cast<const unsigned char*>(mc.__reserved);
+                            constexpr size_t capacity = sizeof(mc.__reserved);
+                            for (size_t off=0; off+8<=capacity;) {
+                                u32 magic{},length{};
+                                std::memcpy(&magic,bytes+off,4);
+                                std::memcpy(&length,bytes+off+4,4);
+                                if (!magic || length<16 || (length&15) || length>capacity-off) break;
+                                if (magic==0x46508001u && length==528 && reg<32) {
+                                    std::memcpy(result,bytes+off+16+reg*16,16);
+                                    return true;
+                                }
+                                off+=length;
+                            }
+                            return false;
+                        };
+                        const auto store=Common::Arm64ExactStore::Decode(instruction,mc.regs,mc.sp,addr,read_vector);
+                        if (!store) Stats::RejectInstruction(G::Opcode,mc.pc,instruction,addr);
+                        else {
+                            Stats::Hit(G::Decoded);
+                            if (rasterizer->TryDisjointTinyStore(*store)) {
+                                if (store->writeback) {
+                                    if (store->base==31) mc.sp=store->next_base;
+                                    else mc.regs[store->base]=store->next_base;
+                                }
+                                mc.pc+=4;
+                                return true;
+                            }
+                            // Retry the original instruction, but resolve its real range.
+                            return rasterizer->OnWriteFault(store->address,is_gpu_thread,store->Size());
                         }
-                        off += length;
                     }
-                }
-                if (store && rasterizer->TryDisjointTinyStore(addr, store->size, store->value, store->high)) {
-                    mc.pc += 4; // instruction completed exactly once; pending page remains protected
-                    return true;
                 }
             }
 #endif

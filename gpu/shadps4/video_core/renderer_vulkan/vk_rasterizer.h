@@ -155,8 +155,8 @@ public:
     bool IsGpuSideThread() const;
     bool IsGpuSideThreadId(u32 tid) const;
     /// A guest write hit a protected page.
-    bool TryDisjointTinyStore(VAddr addr, u64 size, u64 value, u64 high = 0);
-    bool OnWriteFault(VAddr addr, bool assume_locks);
+    bool TryDisjointTinyStore(const Common::Arm64ExactStore::Store& store);
+    bool OnWriteFault(VAddr addr, bool assume_locks, u64 size = 8);
     bool ReadMemory(VAddr addr, u64 size, bool assume_locks = false);
     void ProcessDownloadImages();
     bool IsMapped(VAddr addr, u64 size);

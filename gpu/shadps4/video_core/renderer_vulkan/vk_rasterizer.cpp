@@ -27,6 +27,7 @@
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
+#include "common/mali_exact_store_stats.h"
 #include "video_core/renderer_vulkan/mali_index_bind_policy.h"
 #include "video_core/renderer_vulkan/vk_gpu_profiler.h"
 #include "gow3_threads.h"
@@ -3853,23 +3854,24 @@ bool Rasterizer::InvalidateMemory(VAddr addr, u64 size, bool assume_locks) {
     return true;
 }
 
-bool Rasterizer::TryDisjointTinyStore(VAddr addr, u64 size, u64 value, u64 high) {
-    if (IsGpuSideThread() || !texture_cache.MayDisjointTinyStore(addr, size)) return false;
-    if (!IsMapped(addr, size)) return false;
-    bool handled = false;
+bool Rasterizer::TryDisjointTinyStore(const Common::Arm64ExactStore::Store& store) {
+    namespace Stats=Common::MaliStoreStats;
+    const auto addr=store.address,size=store.Size();
+    if (IsGpuSideThread()) return Stats::Reject(Stats::Gate::GpuThread);
+    if (!texture_cache.MayDisjointTinyStore(addr,size)) return false;
+    if (!IsMapped(addr,size)) return Stats::Reject(Stats::Gate::Unmapped);
+    bool handled=false;
     liverpool->SendCommand<true>([&] {
         DrainDrawPipe();
-        if (IsMapped(addr, size))
-            handled = texture_cache.TryDisjointTinyStore(addr, size, value, high);
+        if (IsMapped(addr,size)) handled=texture_cache.TryDisjointTinyStore(store);
+        else Stats::Hit(Stats::Gate::Unmapped);
     });
     return handled;
 }
 
-bool Rasterizer::OnWriteFault(VAddr addr, bool assume_locks) {
+bool Rasterizer::OnWriteFault(VAddr addr, bool assume_locks, u64 size) {
     DrainDrawPipe();
-    if (!InvalidateMemory(addr, 8, assume_locks)) {
-        return false;
-    }
+    if (!InvalidateMemory(addr,size,assume_locks)) return false;
     buffer_cache.ExtendWriteFault(addr);
     return true;
 }

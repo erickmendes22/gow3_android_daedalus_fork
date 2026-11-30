@@ -6,6 +6,7 @@
 #include "video_core/amdgpu/liverpool.h"
 
 #include "gow3_toggles.h"
+#include "common/mali_exact_store_stats.h"
 #include "common/assert.h"
 #include "common/debug.h"
 #include "common/div_ceil.h"
@@ -27,8 +28,7 @@
 #include "video_core/texture_cache/tile_manager.h"
 
 #if defined(__ANDROID__) && defined(__aarch64__)
-extern "C" int runtime_memory_store_backing_scalar(uintptr_t address, uint64_t size, uint64_t value);
-extern "C" int runtime_memory_store_backing_vector(uintptr_t address, uint64_t low, uint64_t high);
+extern "C" int runtime_memory_store_backing_exact(uintptr_t address, uint64_t lane, unsigned count, int vector, const uint64_t* data);
 #endif
 
 namespace VideoCore {
@@ -198,48 +198,38 @@ void TextureCache::RetireReadbacks(bool refresh) {
 }
 
 bool TextureCache::MayDisjointTinyStore(VAddr address, u64 size) {
-    if (!UsesMaliStaleReadbacks() || !HasPendingReadbacks()) return false;
-    std::unique_lock lock{readback_mutex, std::try_to_lock};
-    return lock.owns_lock() && pending_readbacks.IsDisjointTinyStore(address, size);
+    namespace Stats=Common::MaliStoreStats;
+    if (!UsesMaliStaleReadbacks() || !HasPendingReadbacks()) return Stats::Reject(Stats::Gate::NoTiny);
+    std::unique_lock lock{readback_mutex,std::try_to_lock};
+    // A busy snapshot is not evidence of a byte conflict. Recheck on the
+    // command owner after draining; never block a signal thread on this mutex.
+    if (!lock.owns_lock()) { Stats::Hit(Stats::Gate::Busy); return true; }
+    return Stats::Allowed(pending_readbacks.ExactStoreDecision(address,size));
 }
 
-bool TextureCache::TryDisjointTinyStore(VAddr address, u64 size, u64 value, u64 high) {
+bool TextureCache::TryDisjointTinyStore(const Common::Arm64ExactStore::Store& store) {
 #if defined(__ANDROID__) && defined(__aarch64__)
-    // Called on the command owner after the draw pipe is drained. Stay on
-    // the existing stale-readback policy: no read access is newly permitted.
-    if (!UsesMaliStaleReadbacks() || !HasPendingReadbacks()) return false;
+    namespace Stats=Common::MaliStoreStats;
+    using G=Stats::Gate;
+    const auto address=store.address,size=store.Size();
+    if (!UsesMaliStaleReadbacks() || !HasPendingReadbacks()) return Stats::Reject(G::NoTiny);
     std::unique_lock readback_lock{readback_mutex};
-    static u64 rejected[4]{};
-    const auto reject = [&](unsigned reason) {
-        const auto count = ++rejected[reason];
-        if (count <= 4 || (count & 1023u) == 0)
-            std::printf("GOW3_MALI_DISJOINT_REJECT reason=%u bytes=%llu count=%llu\n",
-                        reason, (unsigned long long)size, (unsigned long long)count);
-        return false;
-    };
-    if (!pending_readbacks.IsDisjointTinyStore(address, size)) return reject(0);
-    // Buffer ownership is page-granular. Never bypass a real GPU dirty page,
-    // nor overwrite any registered image (even if it is not pending).
-    if (buffer_cache.IsRegionGpuModified(address & ~u64{4095}, 4096)) return reject(1);
+    if (!Stats::Allowed(pending_readbacks.ExactStoreDecision(address,size))) return false;
+    // Never bypass actual GPU authority or a registered overlapping image.
+    if (buffer_cache.IsRegionGpuModified(address & ~u64{4095},4096)) return Stats::Reject(G::GpuDirty);
     {
         std::scoped_lock image_lock{mutex};
-        bool image_overlap = false;
-        ForEachImageInRegion(address, size, [&](ImageId, Image&) { image_overlap = true; });
-        if (image_overlap) return reject(2);
+        bool image_overlap=false;
+        ForEachImageInRegion(address,size,[&](ImageId,Image&) { image_overlap=true; });
+        if (image_overlap) return Stats::Reject(G::ImageOverlap);
     }
-    // Use the existing CPU invalidation path without resolving page-only
-    // texture readbacks. No other GPU command can acquire ownership here.
-    buffer_cache.InvalidateMemory(address, size, true);
-    if (!(size == 16 ? runtime_memory_store_backing_vector(address, value, high)
-                    : runtime_memory_store_backing_scalar(address, size, value))) return reject(3);
-    static u64 bypassed = 0;
-    const auto count = ++bypassed;
-    if (count <= 8 || (count & 1023u) == 0)
-        std::printf("GOW3_MALI_DISJOINT_STORE address=%llx bytes=%llu count=%llu\n",
-                    (unsigned long long)address, (unsigned long long)size, (unsigned long long)count);
+    buffer_cache.InvalidateMemory(address,size,true);
+    if (!runtime_memory_store_backing_exact(address,store.lane,store.count,store.vector,store.data.data()))
+        return Stats::Reject(G::Backing);
+    Stats::Hit(G::Success);
     return true;
 #else
-    (void)address; (void)size; (void)value; (void)high;
+    (void)store;
     return false;
 #endif
 }
@@ -667,8 +657,9 @@ void TextureCache::ProcessDownloadImages(bool tiny_only) {
                     tiny_prefetch_attempts = tiny_prefetch_submits = tiny_prefetch_reuses = tiny_prefetch_rejects = 0;
                 }
                 readback_sources.Report(stdout);
+                if (UsesMaliStaleReadbacks()) Common::MaliStoreStats::Report();
                 if (stale_readbacks) {
-                    std::printf("Readback byte rule: %llu CPU writes went on without waiting\n",
+                    std::printf("Readback byte rule: %llu watcher releases (legacy path)\n",
                                 static_cast<unsigned long long>(readbacks_released));
                     readbacks_released = 0;
                 }
