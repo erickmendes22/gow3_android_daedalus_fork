@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage and verify two immutable, game-free, native-only Android runtimes.
+"""Stage two pinned native-only runtimes, changing only the explicit FPS policy and presenter.
 
 A single launcher chooses one payload and its matching JNI presenter. No
 renderer, executable, driver or guest ABI from Snapdragon is replaced.
@@ -27,11 +27,71 @@ CPU_SHARED = [
     'gow3port/arm64/aot/bin/libbbrecomp.so',
     'gow3port/scripts/aot_local.py',
 ]
-PROFILE_ASSETS = {
-    'assets/runtime.mali.payload': 'assets/runtime.payload',
-    'assets/runtime.mali.sha256': 'assets/runtime.sha256',
-    LIB+'libgow3present_mali.so': LIB+'libgow3present.so',
-}
+PRESENT_MEMBER = 'gow3port/arm64/lib/libgow3present.so'
+PRESENT_DIR = ROOT/'out/release-presenters'
+# Runtime-specific launch scripts retain the original independent GPU paths.
+# Shared FPS policy is the only new runtime member.
+def replacements(label):
+    mali = label == 'mali'
+    variant = ROOT/'tools/android/bionic/release_mali'
+    return {
+        'gow3port/run-bionic.sh': (variant/'run-bionic.sh' if mali else ROOT/'tools/android/bionic/run-bionic.sh').read_bytes(),
+        'gow3port/scripts/launch_env.py': (variant/'launch_env.py' if mali else ROOT/'scripts/launch_env.py').read_bytes(),
+        'gow3port/gow3.default.ini': (variant/'gow3-default.ini' if mali else ROOT/'tools/android/config/gow3-default.ini').read_bytes(),
+        PRESENT_MEMBER: (PRESENT_DIR/('libgow3present_mali.so' if mali else 'libgow3present.so')).read_bytes(),
+    }
+NEW_MEMBERS = {'gow3port/scripts/android_fps.py': ROOT/'scripts/android_fps.py'}
+
+def stage_runtime(original, label):
+    changes = replacements(label)
+    output = io.BytesIO()
+    with tarfile.open(fileobj=io.BytesIO(original),mode='r:gz') as old, \
+         tarfile.open(fileobj=output,mode='w:gz',compresslevel=4) as new:
+        seen=set()
+        for member in old:
+            if member.name in NEW_MEMBERS:
+                raise ValueError('Unexpected existing FPS policy member')
+            if member.name in changes:
+                if not member.isfile() or member.name in seen:
+                    raise ValueError('Unexpected runtime replacement: '+member.name)
+                data=changes[member.name]
+                member.size=len(data)
+                new.addfile(member,io.BytesIO(data))
+                seen.add(member.name)
+            else:
+                new.addfile(member,old.extractfile(member) if member.isfile() else None)
+        if seen != set(changes):
+            raise ValueError('Missing runtime FPS components: '+str(set(changes)-seen))
+        for name,path in NEW_MEMBERS.items():
+            data=path.read_bytes()
+            member=tarfile.TarInfo(name)
+            member.mode=0o644
+            member.size=len(data)
+            new.addfile(member,io.BytesIO(data))
+    return output.getvalue()
+
+def tar_members(data):
+    members={}
+    with tarfile.open(fileobj=io.BytesIO(data),mode='r:gz') as archive:
+        for member in archive:
+            if member.name in members:
+                raise ValueError('Duplicate runtime member: '+member.name)
+            content=digest(archive.extractfile(member).read()) if member.isfile() else None
+            members[member.name]=(member.mode,member.type,member.linkname,content)
+    return members
+
+def verify_runtime(original,current,label):
+    old,new=tar_members(original),tar_members(current)
+    changes=replacements(label)
+    if set(new)!=set(old)|set(NEW_MEMBERS):
+        raise ValueError('Unexpected runtime membership change: '+label)
+    for name,meta in old.items():
+        expected=(*meta[:3],digest(changes[name])) if name in changes else meta
+        if new[name]!=expected:
+            raise ValueError(label+' unexpected runtime component changed: '+name)
+    for name,path in NEW_MEMBERS.items():
+        if new[name]!=(0o644,tarfile.REGTYPE,'',digest(path.read_bytes())):
+            raise ValueError('Incorrect new FPS policy: '+name)
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
@@ -79,9 +139,14 @@ def stage(snap,mali):
     assets.mkdir(parents=True,exist_ok=True)
     jni.mkdir(parents=True,exist_ok=True)
     with zipfile.ZipFile(snap) as a, zipfile.ZipFile(mali) as b:
-        for key in ('runtime.payload','runtime.sha256'):
-            (assets/key).write_bytes(a.read('assets/'+key))
-            (assets/('runtime.mali.'+key.split('.',1)[1])).write_bytes(b.read('assets/'+key))
+        for label,source,prefix in (('snapdragon',a,'runtime'),('mali',b,'runtime.mali')):
+            original=source.read('assets/runtime.payload')
+            data=stage_runtime(original,label)
+            verify_runtime(original,data,label)
+            (assets/(prefix+'.payload')).write_bytes(data)
+            (assets/(prefix+'.sha256')).write_text(digest(data)+'\n')
+            validate_payload(data,digest(data),native_only=True,application_id=
+                'com.gow3.android.bionic.malitest' if label=='mali' else 'com.gow3.android.bionic')
         for source in (a,b):
             for name in source.namelist():
                 if not name.startswith('assets/drivers/') or name.endswith('/'):
@@ -111,22 +176,34 @@ def stage(snap,mali):
                     target.write_bytes(archive.extractfile(member).read())
                     notices.append(name.as_posix())
         (assets/'release-notices/index.txt').write_text('\n'.join(sorted(notices))+'\n',encoding='utf-8')
-        for n in ('libbbrecomp.so','libgow3present.so'):
-            (jni/n).write_bytes(a.read(LIB+n))
-        (jni/'libgow3present_mali.so').write_bytes(b.read(LIB+'libgow3present.so'))
-    print('Staged original 2010837 + original R30 as two exact payloads')
+        (jni/'libbbrecomp.so').write_bytes(a.read(LIB+'libbbrecomp.so'))
+        for n in ('libgow3present.so','libgow3present_mali.so'):
+            (jni/n).write_bytes((PRESENT_DIR/n).read_bytes())
+    print('Staged Snapdragon 2010837 and Mali R30 with only FPS scripts and their respective presenters updated')
 
 def verify(snap,mali,release):
     verify_inputs(snap,mali)
     with zipfile.ZipFile(snap) as a, zipfile.ZipFile(mali) as b, zipfile.ZipFile(release) as c:
+        exceptions={'assets/runtime.payload','assets/runtime.sha256',LIB+'libgow3present.so'}
         for n in a.namelist():
-            if n.endswith('/') or not n.startswith(('assets/','lib/')) or n.startswith('assets/dexopt/'):
+            if n in exceptions or n.endswith('/') or not n.startswith(('assets/','lib/')) or n.startswith('assets/dexopt/'):
                 continue
             if digest(a.read(n)) != digest(c.read(n)):
                 raise ValueError('Snapdragon asset or native binary replaced: '+n)
-        for n,original in PROFILE_ASSETS.items():
-            if digest(c.read(n)) != digest(b.read(original)):
-                raise ValueError('Mali original component changed: '+n)
+        for label,source,prefix,jni in (
+                ('snapdragon',a,'runtime','libgow3present.so'),
+                ('mali',b,'runtime.mali','libgow3present_mali.so')):
+            data=c.read('assets/'+prefix+'.payload')
+            if digest(data)!=c.read('assets/'+prefix+'.sha256').decode().strip():
+                raise ValueError(label+' payload hash mismatch')
+            verify_runtime(source.read('assets/runtime.payload'),data,label)
+            if c.read(LIB+jni)!=(PRESENT_DIR/jni).read_bytes():
+                raise ValueError(label+' rebuilt JNI presenter mismatch')
+            with tarfile.open(fileobj=io.BytesIO(data),mode='r:gz') as arc:
+                if arc.extractfile(PRESENT_MEMBER).read()!=c.read(LIB+jni):
+                    raise ValueError(label+' payload/JNI presenter mismatch')
+        # All R30 native GPU/CPU/probe files are verified by verify_runtime.
+        # Do not silently substitute any Mali-specific driver asset.
         for n in b.namelist():
             if n.startswith('assets/drivers/') and not n.endswith('/'):
                 if b.read(n)!=c.read(n):
@@ -148,7 +225,7 @@ def verify(snap,mali,release):
             raise ValueError('Duplicate APK entries')
         if any(n.startswith('lib/') and 'fex' in Path(n).name.lower() for n in c.namelist()):
             raise ValueError('Unexpected FEX JNI library')
-    print('RELEASE_VERIFIED: every original Snapdragon asset/native library unchanged; exact Mali R30 and all drivers present')
+    print('RELEASE_VERIFIED: original CPU/GPU/probe/compiler/drivers unchanged; only FPS policy and matching presenters differ')
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)

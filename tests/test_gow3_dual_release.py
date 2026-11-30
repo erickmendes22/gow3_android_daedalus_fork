@@ -26,7 +26,7 @@ class DualRelease(unittest.TestCase):
         g=(ROOT/'android-launcher/app/build.gradle.kts').read_text()
         hud=(FEX/'PerfHudOverlay.java').read_text()
         self.assertIn('applicationId = "com.gow3.android.bionic.ub2"',g)
-        self.assertIn('versionCode = 2010838',g)
+        self.assertIn('versionCode = 2010839',g)
         self.assertIn('versionName = "3.0.0 - Bionic"',g)
         self.assertNotIn('Daedalus UB2 Test',g)
         self.assertIn('vertical == 0 ? 0f',hud)
@@ -35,7 +35,7 @@ class DualRelease(unittest.TestCase):
     def test_packaging_has_exact_byte_comparison(self):
         stage=(ROOT/'tools/android/bionic/stage_dual_release.py').read_text()
         self.assertIn('Snapdragon asset or native binary replaced',stage)
-        self.assertIn('Mali original component changed',stage)
+        self.assertIn('unexpected runtime component changed',stage)
         self.assertIn('Shared packaged compiler differs',stage)
         self.assertIn('libgow3present_mali.so',stage)
 if __name__=='__main__': unittest.main()

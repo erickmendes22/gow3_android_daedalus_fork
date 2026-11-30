@@ -28,6 +28,11 @@ jobs:
         run: |
           python3 -m unittest discover -s tests -p test_gow3_dual_release.py
           python3 -m unittest discover -s tests -p test_gow3_release_ui.py
+          python3 -m unittest discover -s tests -p test_gow3_fps_policy.py
+          cc -std=c11 -Wall -Wextra -Werror -Itools/android/bionic/present tests/test_gow3_present_pacing.c -o /tmp/gow3-present-pacing
+          /tmp/gow3-present-pacing
+          javac -d /tmp/gow3-fps android-launcher/app/src/main/java/ro/cobrabm/fexdroid/FpsSelection.java tests/FpsSelectionTest.java
+          java -cp /tmp/gow3-fps FpsSelectionTest
           python3 -m unittest discover -s tests -p test_android_game_language.py
           python3 -m unittest discover -s tests -p test_android_hud_placement.py
           python3 -m unittest discover -s tests -p test_android_requested_controls.py
@@ -38,6 +43,17 @@ jobs:
           python3 -m unittest discover -s tests -p test_ub2_performance_ui.py
           javac -d /tmp/gow3-progress android-launcher/app/src/main/java/ro/cobrabm/fexdroid/Arm64Progress.java tests/Arm64ProgressTest.java
           java -cp /tmp/gow3-progress Arm64ProgressTest
+      - name: Compile matching Snapdragon and Mali presentation bridges
+        run: |
+          set -euo pipefail
+          mkdir -p out/release-presenters
+          llvm="$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$llvm/aarch64-linux-android30-clang" -std=c11 -O2 -g -Wall -Wextra -Werror -fPIC -shared -Itools/android/present tools/android/bionic/present/gow3present.c -lnativewindow -landroid -llog -ldl -o out/release-presenters/libgow3present.so
+          "$llvm/aarch64-linux-android30-clang" -std=c11 -O2 -g -Wall -Wextra -Werror -fPIC -shared -Itools/android/present -DGOW3_MALI_PRESENT_TRACE=1 tools/android/bionic/present/gow3present_mali.c -lnativewindow -landroid -llog -ldl -o out/release-presenters/libgow3present_mali.so
+          for lib in out/release-presenters/*.so; do
+            "$llvm/llvm-strip" --strip-unneeded "$lib"
+            "$llvm/llvm-nm" -D "$lib" | grep -F Java_ro_cobrabm_fexdroid_Gow3Present_nativeSetFramePacing
+          done
       - name: Recover exact successful Snapdragon and Mali builds
         env:
           GH_TOKEN: ${{ github.token }}
@@ -55,7 +71,7 @@ jobs:
           bash android-launcher/gradlew -p android-launcher :app:assembleRelease -Pgow3Bionic=true -Pgow3BionicUboTest=true --no-daemon --max-workers=2
           mkdir -p out/ub2-delivery
           bt="$ANDROID_HOME/build-tools/36.0.0"
-          apk=out/ub2-delivery/God-of-War-III-3.0.0-Bionic-2010838-unsigned.apk
+          apk=out/ub2-delivery/God-of-War-III-3.0.0-Bionic-2010839-unsigned.apk
           "$bt/zipalign" -P 16 -f 4 android-launcher/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk "$apk"
           "$bt/zipalign" -P 16 -c 4 "$apk"
           python3 tools/android/bionic/validate_apk.py "$apk" --aapt "$bt/aapt" --dual-release
