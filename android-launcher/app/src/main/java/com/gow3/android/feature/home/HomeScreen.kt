@@ -94,7 +94,7 @@ internal fun HomeScreen(
     ScreenColumn {
         Text(stringResource(R.string.title_god_of_war_iii), color = LauncherColors.textPrimary,
             fontFamily = FontFamily.Serif, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Text("DAEDALUS · 2.1.8 · ANDROID BIONIC", color = LauncherColors.gold,
+        Text("DAEDALUS · 3.0.0 - BIONIC", color = LauncherColors.gold,
             fontSize = 13.sp, fontWeight = FontWeight.Bold)
         Text(gameDir ?: stringResource(R.string.game_folder_not_selected),
             color = LauncherColors.textMuted, fontSize = 12.sp, maxLines = 1)

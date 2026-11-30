@@ -362,10 +362,10 @@
     <string name="controller_square">SQUARE</string>
     <string name="settings_fullscreen_title">Fullscreen (fill display)</string>
     <string name="settings_fullscreen_desc">Off: centered 16:9. On: stretch to fill without cropping. Android system bars stay hidden in both modes.</string>
-    <string name="gpu_driver_mali_notice">Compatible Mali CSF (Android 15+): experimental PanVK 3.2 is available. Exynos and unsupported GPUs use system Vulkan. Turnip is only for Adreno.</string>
+    <string name="gpu_driver_mali_notice">Compatible Mali CSF (Android 15+): Mali runtime with PanVK. Exynos and unsupported GPUs use system Vulkan. Turnip is only for Adreno.</string>
     <string name="home_swap_rb">Swap red and blue (R/B)</string>
     <string name="home_swap_rb_hint">Use if game colors are reversed with your driver. Takes effect on the next game start.</string>
-    <string name="gpu_driver_panvk">PanVK 3.2 (Mali; experimental)</string>
+    <string name="gpu_driver_panvk">PanVK 3.2 (Mali)</string>
     <string name="gpu_driver_adreno_auto">Gen8 V38 Patched (Adreno 8xx) / v27 R2 (Adreno 6xx/7xx)</string>
     <string name="home_compile_aot">Compile ARM64</string>
     <string name="home_cpu_aot">ARM64 AOT</string>
@@ -378,4 +378,5 @@
     <string name="aot_ready">ARM64 compilation complete</string>
     <string name="aot_failed">ARM64 compilation failed. Export logs for diagnosis.</string>
     <string name="aot_unsupported">This device does not have a compatible ARMv8.2 CPU.</string>
+    <string name="gpu_driver_panvk_next">PanVK 26.3.1 (Mali)</string>
 </resources>

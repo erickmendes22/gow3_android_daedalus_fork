@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Gow3Launcher</string>
+    <string name="app_name">God of War III — Daedalus Fork</string>
 
     <!-- 品牌与关键动作按钮：双语同值，不翻译 -->
     <string name="title_god_of_war_iii">GOD OF WAR III</string>
@@ -172,4 +172,5 @@
     <string name="aot_ready">ARM64 编译完成</string>
     <string name="aot_failed">ARM64 编译失败。请导出日志。</string>
     <string name="aot_unsupported">此设备的 CPU 不支持所需的 ARMv8.2。</string>
+    <string name="gpu_driver_panvk_next">PanVK 26.3.1 (Mali)</string>
 </resources>

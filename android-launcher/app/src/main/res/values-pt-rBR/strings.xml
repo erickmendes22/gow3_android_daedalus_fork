@@ -325,10 +325,10 @@
     <string name="controller_square">QUADRADO</string>
     <string name="settings_fullscreen_title">Tela cheia (preencher tela)</string>
     <string name="settings_fullscreen_desc">Desativado: 16:9 centralizado. Ativado: estica para preencher sem cortar. As barras do Android ficam ocultas nos dois modos.</string>
-    <string name="gpu_driver_mali_notice">Mali CSF compatível (Android 15+): PanVK 3.2 experimental disponível. Exynos e GPUs não compatíveis usam Vulkan do sistema. Turnip é só para Adreno.</string>
+    <string name="gpu_driver_mali_notice">Mali CSF compatível (Android 15+): runtime Mali com PanVK. Exynos e GPUs não compatíveis usam Vulkan do sistema. Turnip é só para Adreno.</string>
     <string name="home_swap_rb">Inverter vermelho e azul (R/B)</string>
     <string name="home_swap_rb_hint">Use se as cores do jogo estiverem invertidas com seu driver. Vale no próximo início do jogo.</string>
-    <string name="gpu_driver_panvk">PanVK 3.2 (Mali; experimental)</string>
+    <string name="gpu_driver_panvk">PanVK 3.2 (Mali)</string>
     <string name="gpu_driver_adreno_auto">Gen8 V38 Patched (Adreno 8xx) / v27 R2 (Adreno 6xx/7xx)</string>
     <string name="home_compile_aot">Compilar ARM64</string>
     <string name="home_cpu_aot">ARM64 AOT</string>
@@ -341,4 +341,5 @@
     <string name="aot_ready">Compilação ARM64 concluída</string>
     <string name="aot_failed">Falha na compilação ARM64. Exporte os logs para diagnóstico.</string>
     <string name="aot_unsupported">Este dispositivo não possui uma CPU ARMv8.2 compatível.</string>
+    <string name="gpu_driver_panvk_next">PanVK 26.3.1 (Mali)</string>
 </resources>

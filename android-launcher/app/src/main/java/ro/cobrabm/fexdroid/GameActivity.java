@@ -154,6 +154,7 @@ public final class GameActivity extends Activity {
         if (destroyed || !holder.getSurface().isValid()) return;
         try {
             if (Build.VERSION.SDK_INT < 30) throw new java.io.IOException("Bionic runtime requires Android 11 or newer");
+            Gow3Present.initialize(this);
             String result=Gow3Present.start(holder,BASE+"/present.sock","1".equals(setting("android_fullscreen")));
             if (!result.startsWith("bridge running:")) throw new java.io.IOException(result);
             if (!displayOnly && game==null && !startingX) {

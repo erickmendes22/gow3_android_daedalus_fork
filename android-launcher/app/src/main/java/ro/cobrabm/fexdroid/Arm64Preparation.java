@@ -42,6 +42,10 @@ public final class Arm64Preparation {
         env.put("GOW3_GAME_DIR",game);
         if (update!=null && !update.isEmpty()) env.put("GOW3_PATCH_DIR",update);
         env.put("GOW3_LANGUAGE",UiText.gameLanguage(context));
+        // R30 regional patch planning depends on the selected Mali ICD. Keep
+        // preflight and gameplay identical on Mali, without changing UB2 Snapdragon.
+        if (GpuDriverManager.useMaliRuntime(context))
+            GpuDriverManager.configureEnvironment(context,env);
         final Process child;
         synchronized(this) {
             if (cancelled) return 5;

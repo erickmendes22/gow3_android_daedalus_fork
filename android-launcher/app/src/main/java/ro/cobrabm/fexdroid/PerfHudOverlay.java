@@ -330,10 +330,26 @@ final class PerfHudOverlay extends View {
         final float maxY = Math.max(marginPx, getHeight() - marginPx - h);
         final float x = anchor == 0 ? marginPx : anchor == 4
                 ? (getWidth() - w) * 0.5f : maxX;
-        final float y = vertical == 0 ? marginPx : vertical == 1
+        final float y = vertical == 0 ? 0f : vertical == 1
                 ? (getHeight() - h) * 0.5f : maxY;
         hudX = Math.max(marginPx, Math.min(x, maxX));
-        hudY = Math.max(marginPx, Math.min(y, maxY));
+        // TOP_LEFT, TOP_CENTER and TOP_RIGHT all use the actual top edge.
+        // Only a physical cutout intersecting the HUD may push it down.
+        hudY = Math.max(0f, Math.min(y, maxY));
+        if (vertical == 0 && android.os.Build.VERSION.SDK_INT >= 28) {
+            android.view.WindowInsets insets=getRootWindowInsets();
+            android.view.DisplayCutout cutout=insets==null?null:insets.getDisplayCutout();
+            if (cutout!=null) {
+                int[] location=new int[2];
+                getLocationInWindow(location);
+                for (android.graphics.Rect rect:cutout.getBoundingRects()) {
+                    float left=rect.left-location[0], right=rect.right-location[0];
+                    float top=rect.top-location[1], bottom=rect.bottom-location[1];
+                    if (hudX<right && hudX+w>left && hudY<bottom && hudY+h>top)
+                        hudY=Math.min(Math.max(0f,getHeight()-h),Math.max(hudY,bottom));
+                }
+            }
+        }
         if(touchControls!=null) {
             // The selected HUD anchor is fixed. Shoulder buttons make room for it.
             touchControls.reserveHud(hudX,hudY,hudX+w,hudY+h);

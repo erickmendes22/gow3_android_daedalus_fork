@@ -62,7 +62,7 @@ public final class RuntimeInstaller {
             throw new IllegalStateException("Runtime archive is incomplete: directory " + relative);
     }
 
-    private static void validateRuntime(File root) throws Exception {
+    private static void validateRuntime(File root, boolean mali) throws Exception {
         if (path(root,"gow3port/run-bionic.sh").isFile()) {
             for (String relative : new String[]{"gow3port/run-bionic.sh", "gow3port/arm64/bin/gow3-probe",
                     "gow3port/arm64/bin/gow3-prepare", "gow3port/arm64/bin/kgsl-chip-id",
@@ -75,9 +75,12 @@ public final class RuntimeInstaller {
             String identity = new String(Files.readAllBytes(path(root,"runtime-manifest.json").toPath()),
                     StandardCharsets.UTF_8);
             if (!identity.contains("\"schema\": 1") || !identity.contains("\"runtime_backend\": \"bionic\"") ||
-                    !identity.contains("\"application_id\": \"com.gow3.android.bionic\"") ||
+                    !identity.contains(mali ? "\"application_id\": \"com.gow3.android.bionic.malitest\"" :
+                        "\"application_id\": \"com.gow3.android.bionic\"") ||
                     !identity.contains("\"java_package\": \"ro.cobrabm.fexdroid\""))
                 throw new IllegalStateException("Incompatible Bionic runtime identity");
+            if (mali && !identity.contains("\"cpu_backend\": \"arm64-aot-only\""))
+                throw new IllegalStateException("Mali runtime must be ARM64 native-only");
             if (identity.contains("\"cpu_backend\": \"arm64-aot-only\"")) {
                 requireExecutable(root,"gow3port/arm64/aot/bin/libbbrecomp.so");
                 if (!path(root,"gow3port/arm64/lib/libbbcpu.so").isFile() ||
@@ -229,11 +232,14 @@ public final class RuntimeInstaller {
     }
 
     public static synchronized boolean ensure(Context context, File files, Consumer<String> status) throws Exception {
+        final boolean mali = GpuDriverManager.useMaliRuntime(context);
+        final String asset = mali ? "runtime.mali" : "runtime";
         String expected;
-        try (InputStream in = context.getAssets().open("runtime.sha256")) {
+        try (InputStream in = context.getAssets().open(asset+".sha256")) {
             expected = new String(readAll(in), StandardCharsets.US_ASCII).trim();
         } catch (java.io.FileNotFoundException missing) {
-            try { validateRuntime(files); completeConfig(files); return false; }
+            if (mali) throw new IllegalStateException("Mali R30 runtime is missing",missing);
+            try { validateRuntime(files,false); completeConfig(files); return false; }
             catch (Exception incomplete) {
                 throw new IllegalStateException("This APK does not contain a complete runtime", missing);
             }
@@ -241,7 +247,7 @@ public final class RuntimeInstaller {
         if (!expected.matches("[0-9a-f]{64}")) throw new IllegalStateException("Invalid runtime digest");
         File marker = new File(files, ".runtime.sha256");
         if (marker.isFile() && expected.equals(new String(Files.readAllBytes(marker.toPath()), StandardCharsets.US_ASCII).trim())) {
-            try { validateRuntime(files); completeConfig(files); return false; }
+            try { validateRuntime(files,mali); completeConfig(files); return false; }
             catch (Exception ignored) { /* stale marker: reinstall from the signed asset */ }
         }
 
@@ -252,7 +258,7 @@ public final class RuntimeInstaller {
         if (!stage.mkdirs()) throw new IllegalStateException("Cannot create runtime staging directory");
         MessageDigest sha = MessageDigest.getInstance("SHA-256");
         try {
-            try (InputStream in = context.getAssets().open("runtime.payload");
+            try (InputStream in = context.getAssets().open(asset+".payload");
                  FileOutputStream out = new FileOutputStream(archive)) {
                 byte[] buffer = new byte[1024 * 1024];
                 int count;
@@ -268,10 +274,11 @@ public final class RuntimeInstaller {
             if (tar.waitFor() != 0)
                 throw new IllegalStateException("Runtime extraction failed: " +
                         new String(log, 0, Math.min(log.length, 2048), StandardCharsets.UTF_8));
-            validateRuntime(stage);
+            validateRuntime(stage,mali);
             preserveUserData(files, stage);
             completeConfig(stage);
             promote(files, stage, expected);
+            android.util.Log.i("GoW3","Selected runtime: "+(mali?"Mali R30":"Snapdragon 2010837"));
             return true;
         } finally {
             archive.delete();
