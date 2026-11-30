@@ -66,6 +66,8 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include <time.h>
+#include "pacing.h"
 
 #include "gow3_present_proto.h"
 
@@ -134,7 +136,9 @@ static struct {
     /* FIFO mode (the connection's HELLO flags): frames wait in queue[] while a transaction is
      * outstanding. inflight is the id (txn_seq) of the newest transaction not yet completed, 0 none;
      * on_complete of an older one (after a surface loss, say) does not clear it. */
-    int fifo;
+    int fifo, requested_fifo;
+    Gow3Pacing pacing;
+    uint64_t last_pacing_log_ms;
     Queued queue[GOW3_PRESENT_MAX_BUFFERS];
     uint32_t queue_head, queue_len;
     uint64_t txn_seq, inflight;
@@ -177,6 +181,7 @@ static void clear_queue(int release) {
 }
 
 static void drop_buffers(void) {
+    gow3_pacing_reset(&S.pacing);
     clear_queue(0);
     S.inflight = 0;
     for (uint32_t i = 0; i < GOW3_PRESENT_MAX_BUFFERS; ++i) {
@@ -187,6 +192,7 @@ static void drop_buffers(void) {
 }
 
 static void drop_surface_control(void) {
+    gow3_pacing_reset(&S.pacing);
     /* No display: queued frames are dropped like any frame that arrives without one. A transaction
      * still outstanding on the old control is forgotten (its on_complete changes nothing). */
     clear_queue(1);
@@ -211,6 +217,7 @@ static void make_surface_control(void) {
 typedef struct {
     uint32_t session, generation, index; /* the buffer the transaction replaced; index == ~0: none */
     uint64_t frame;
+    uint64_t pacing_epoch;
     uint64_t seq; /* the transaction's id (S.txn_seq), compared with S.inflight */
     int gates;    /* FIFO without a commit callback: this on_complete ends the outstanding state */
 } DoneCtx;
@@ -240,6 +247,9 @@ static void on_complete(void* ctx_, ASurfaceTransactionStats* stats) {
     } else if (fence >= 0) {
         close(fence);
     }
+    // Only an actual compositor completion retires a submitted transaction.
+    if (ctx->session == S.session && ctx->generation == S.generation)
+        gow3_pacing_complete(&S.pacing, ctx->pacing_epoch);
     /* FIFO: this transaction is on the display, the next queued frame may go (applied by the
      * receive thread, see the top of the file). */
     if (ctx->gates && S.fifo && ctx->session == S.session && ctx->seq == S.inflight) {
@@ -297,10 +307,25 @@ static void show_frame(uint32_t generation, uint32_t index, uint64_t frame, uint
     api.set_visibility(t, S.sc, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
     api.set_on_complete(t, ctx, on_complete);
     if (commit) api.set_on_commit(t, commit, on_commit);
+    ctx->pacing_epoch = gow3_pacing_submit(&S.pacing);
     api.txn_apply(t);
     api.txn_delete(t);
     S.last_set = (int)index;
     if (S.fifo) S.inflight = ctx->seq;
+}
+
+/* At higher render than display rate, never fill all AHBs with compositor work.
+ * Keep one submitted transaction and immediately return unseen frames with the
+ * original acquire fence, so GPU reuse still waits for its own writes.
+ * No reference to a submitted/displayed buffer is released early. */
+static void submit_newest(uint32_t generation, uint32_t index, uint64_t frame,
+                          uint32_t width, uint32_t height, int acquire_fd) {
+    if (gow3_pacing_drop(&S.pacing, S.count)) {
+        ++S.pacing.discarded;
+        send_release(generation, index, frame, acquire_fd);
+        return;
+    }
+    show_frame(generation, index, frame, width, height, acquire_fd);
 }
 
 /* FIFO: applies the oldest queued frame when no transaction is outstanding. Called from the receive
@@ -336,7 +361,8 @@ static void warn_fifo_without_commit(void) {
  *  - newest wins -> FIFO: nothing is queued yet and nothing outstanding counts, so the next frame is
  *    applied at once and the ones after it queue behind its commit. */
 static void set_fifo(int fifo) {
-    fifo = fifo != 0;
+    S.requested_fifo = fifo != 0;
+    fifo = S.requested_fifo && !gow3_pacing_bounded(&S.pacing, S.count);
     if (fifo == S.fifo) return;
     S.fifo = fifo;
     S.inflight = 0;
@@ -357,12 +383,37 @@ static void set_fifo(int fifo) {
                 !S.bufs[newest.index])
                 send_release(newest.generation, newest.index, newest.frame, newest.fence);
             else
-                show_frame(newest.generation, newest.index, newest.frame, newest.width, newest.height, newest.fence);
+                submit_newest(newest.generation, newest.index, newest.frame, newest.width, newest.height, newest.fence);
         }
     } else {
         warn_fifo_without_commit();
     }
     LOGI("presentation: %s", fifo ? "FIFO (VSync on)" : "newest frame (VSync off)");
+}
+
+/* One compact report per five seconds, exported with the normal game logs. */
+static void report_pacing(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return;
+    uint64_t now = (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+    if (!S.last_pacing_log_ms) { S.last_pacing_log_ms = now; return; }
+    if (now - S.last_pacing_log_ms < 5000) return;
+    S.last_pacing_log_ms = now;
+    char line[400];
+    snprintf(line, sizeof line,
+        "FPS_PACING target=%u display_hz=%u buffers=%u bounded=%d fifo=%d received=%llu submitted=%llu completed=%llu unseen_released=%llu pending=%u peak=%u",
+        S.pacing.target, S.pacing.display, S.count, gow3_pacing_bounded(&S.pacing, S.count),
+        S.fifo, (unsigned long long)S.pacing.received, (unsigned long long)S.pacing.submitted,
+        (unsigned long long)S.pacing.completed, (unsigned long long)S.pacing.discarded,
+        S.pacing.pending, S.pacing.peak);
+    LOGI("%s", line);
+    const char* suffix = "/present.sock";
+    size_t len = strlen(S.path), tail = strlen(suffix);
+    if (len < tail || strcmp(S.path + len - tail, suffix) != 0) return;
+    char path[256];
+    snprintf(path, sizeof path, "%.*s/logs/android-present-pacing.log", (int)(len-tail), S.path);
+    FILE* file = fopen(path, "a");
+    if (file) { fprintf(file, "%s\n", line); fclose(file); }
 }
 
 static void present_frame(const gow3_present_msg* m, int acquire_fd) {
@@ -371,6 +422,8 @@ static void present_frame(const gow3_present_msg* m, int acquire_fd) {
         return; /* a frame of a set we do not have: nothing to show, nothing to release */
     }
     atomic_fetch_add(&S.frames, 1);
+    ++S.pacing.received;
+    report_pacing();
     if (!S.sc || !api.ok) {
         /* No display now (surface lost, app paused): the frame is dropped; its own acquire fence
          * is the release (the game's writes are what the buffer still waits for). */
@@ -378,7 +431,7 @@ static void present_frame(const gow3_present_msg* m, int acquire_fd) {
         return;
     }
     if (!S.fifo) {
-        show_frame(m->generation, m->index, m->frame, m->width, m->height, acquire_fd);
+        submit_newest(m->generation, m->index, m->frame, m->width, m->height, acquire_fd);
         return;
     }
     if (S.queue_len == GOW3_PRESENT_MAX_BUFFERS) {
@@ -408,6 +461,7 @@ static void close_connection(void) {
     drop_buffers(); /* also the FIFO queue (no connection to release to) and the outstanding id */
     S.count = 0;
     S.fifo = 0;
+    S.requested_fifo = 0;
     /* The control stays: the next game connection shows on the same surface. */
 }
 
@@ -419,7 +473,11 @@ static void serve(int fd) {
     S.generation = 0;
     S.count = 0;
     S.fifo = 0;
+    S.requested_fifo = 0;
     S.inflight = 0;
+    S.last_pacing_log_ms = 0;
+    S.pacing.received = S.pacing.submitted = S.pacing.completed = S.pacing.discarded = 0;
+    S.pacing.peak = 0;
     pthread_mutex_unlock(&S.lock);
     LOGI("game connected");
     for (;;) {
@@ -458,12 +516,14 @@ static void serve(int fd) {
             drop_buffers(); /* clears the FIFO queue too */
             S.generation = m.generation;
             S.count = m.count;
-            S.fifo = (m.flags & GOW3_PRESENT_FLAG_FIFO) != 0;
+            S.requested_fifo = (m.flags & GOW3_PRESENT_FLAG_FIFO) != 0;
+            S.fifo = S.requested_fifo && !gow3_pacing_bounded(&S.pacing, S.count);
             LOGI("presentation: %s", S.fifo ? "FIFO (VSync on)" : "newest frame (VSync off)");
             if (S.fifo) warn_fifo_without_commit();
             gow3_present_msg a = gow3_present_make(GOW3_PRESENT_HELLO);
             a.generation = m.generation;
-            a.flags = m.flags & GOW3_PRESENT_FLAGS_KNOWN; /* what the app will do */
+            a.flags = (m.flags & GOW3_PRESENT_FLAGS_KNOWN & ~GOW3_PRESENT_FLAG_FIFO) |
+                      (S.fifo ? GOW3_PRESENT_FLAG_FIFO : 0); /* actual pacing mode */
             stop = gow3_present_send(fd, &a, -1) != 0;
             break;
         }
@@ -471,6 +531,7 @@ static void serve(int fd) {
             drop_buffers(); /* clears the FIFO queue too: its frames belong to the old set */
             S.generation = m.generation;
             S.count = m.count <= GOW3_PRESENT_MAX_BUFFERS ? m.count : 0;
+            set_fifo(S.requested_fifo);
             break;
         case GOW3_PRESENT_BUFFER: {
             AHardwareBuffer* b = NULL;
@@ -523,6 +584,20 @@ static void* server_thread(void* unused) {
 }
 
 /* ---- JNI ---- */
+
+JNIEXPORT void JNICALL Java_ro_cobrabm_fexdroid_Gow3Present_nativeSetFramePacing(
+        JNIEnv* env, jclass cls, jint target, jint refresh) {
+    (void)env; (void)cls;
+    if (target < 1 || refresh < 1) return;
+    pthread_mutex_lock(&S.lock);
+    S.pacing.target = (unsigned)target;
+    S.pacing.display = (unsigned)refresh;
+    set_fifo(S.requested_fifo);
+    LOGI("FPS_PACING target=%u display_hz=%u bounded=%d", S.pacing.target,
+         S.pacing.display, gow3_pacing_bounded(&S.pacing, S.count));
+    pthread_mutex_unlock(&S.lock);
+}
+
 
 JNIEXPORT void JNICALL Java_ro_cobrabm_fexdroid_Gow3Present_nativeSetFullscreen(
         JNIEnv* env, jclass cls, jboolean enabled) {

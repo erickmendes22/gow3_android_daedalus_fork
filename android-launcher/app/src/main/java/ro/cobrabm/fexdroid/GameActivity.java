@@ -161,6 +161,7 @@ public final class GameActivity extends Activity {
         try {
             if (Build.VERSION.SDK_INT < 30) throw new java.io.IOException("Bionic runtime requires Android 11 or newer");
             Gow3Present.initialize(this);
+            updatePresentationRate();
             String result=Gow3Present.start(holder,BASE+"/present.sock","1".equals(setting("android_fullscreen")));
             if (!result.startsWith("bridge running:")) throw new java.io.IOException(result);
             if (!displayOnly && game==null && !startingX) {
@@ -833,8 +834,15 @@ public final class GameActivity extends Activity {
         startRuntime(h);
     }
 
+    private void updatePresentationRate() {
+        int target=Integer.parseInt(FpsSelection.selected(setting("fps_limit"),setting("engine_fps")));
+        int refresh=Math.max(1,Math.round(getWindowManager().getDefaultDisplay().getRefreshRate()));
+        Gow3Present.updateFramePacing(target,refresh);
+    }
+
     private void pollFrames() {
         if (destroyed) return;
+        if (bionicRuntime()) updatePresentationRate();
         if (!hadError && (bionicRuntime() ? Gow3Present.framesIfLoaded() : DisplayBridge.directFrames())>0) status.setVisibility(View.GONE);
         main.postDelayed(this::pollFrames,1000);
     }

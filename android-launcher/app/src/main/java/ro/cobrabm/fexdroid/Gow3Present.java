@@ -23,7 +23,15 @@ public final class Gow3Present {
     private static native void nativeSetSurface(Surface surface);
     private static native long nativeFrames();
     private static native void nativeSetFullscreen(boolean enabled);
+    private static native void nativeSetFramePacing(int target, int refresh);
     private static native void nativeShutdown();
+
+    private static int lastTarget, lastRefresh;
+    public static synchronized void updateFramePacing(int target, int refresh) {
+        if (!initialized || target<1 || refresh<1 || (lastTarget==target && lastRefresh==refresh)) return;
+        nativeSetFramePacing(target,refresh);
+        lastTarget=target; lastRefresh=refresh;
+    }
 
     private static SurfaceHolder.Callback callback;
     private static SurfaceHolder attached;
