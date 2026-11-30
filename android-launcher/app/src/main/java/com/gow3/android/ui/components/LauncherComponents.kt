@@ -33,8 +33,8 @@ internal object LauncherColors {
     val surface = Color(0xD8200C13)
     val navSurface = Color(0xFF32151A)
     val textPrimary = Color(0xFFE8DFC9)
-    val textMuted = Color(0xFF8E9097)
-    val gold = Color(0xFFED653D)
+    val textMuted = Color(0xFFC0B1AF)
+    val gold = Color(0xFFDAB071)
     val crimson = Color(0xFFB8172B)
 }
 
@@ -71,7 +71,7 @@ internal fun ScreenColumn(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 36.dp),
+            .padding(horizontal = 20.dp, vertical = 20.dp),
         horizontalAlignment = horizontalAlignment,
         verticalArrangement = Arrangement.spacedBy(12.dp),
         content = content,

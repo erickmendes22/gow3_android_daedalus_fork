@@ -230,14 +230,14 @@
     <string name="param_option_8x">8×</string>
     <string name="param_option_16x">16×</string>
     <string name="gpu_driver_title">VULKAN DRIVER</string>
-    <string name="gpu_driver_auto">Automatic (Turnip on Adreno; PanVK on compatible Mali; system otherwise)</string>
+    <string name="gpu_driver_auto">Automatic</string>
     <string name="gpu_driver_system">System driver</string>
     <string name="gpu_driver_bundled">Turnip Gen8 V38 Patched (Adreno 8xx)</string>
     <string name="gpu_driver_import">Import driver ZIP</string>
     <string name="gpu_driver_importing">Importing driver…</string>
-    <string name="gpu_driver_hint">Import an Android ARM64 AdrenoTools driver ZIP. Imported drivers are selected automatically. Changes apply the next time the game starts.</string>
+    <string name="gpu_driver_hint">Import a compatible Android ARM64 Vulkan driver ZIP containing meta.json. Changes apply on the next game launch.</string>
     <string name="gpu_driver_error">Driver selection failed</string>
-    <string name="gpu_driver_invalid">Could not import or select this driver. Choose a valid Android AdrenoTools ZIP containing meta.json and its driver library.</string>
+    <string name="gpu_driver_invalid">Could not import or select the driver. Use a valid Android ARM64 ZIP containing meta.json and its Vulkan library.</string>
     <string name="gpu_driver_wrong_abi">This driver is not an Android ARM64 shared library. Windows and Linux drivers are not supported.</string>
     <string name="gpu_driver_newer_android">This driver requires a newer Android version.</string>
     <string name="gpu_driver_missing">Selected driver unavailable. Import it again or choose another driver.</string>
@@ -319,7 +319,7 @@
     <string name="settings_hud_section">HUD &amp; CONTROLS</string>
     <string name="settings_hud_label">HUD — FPS / GPU / CPU</string>
     <string name="settings_hud_save_failed">Could not save HUD settings.</string>
-    <string name="settings_driver_section">OPTIONS</string>
+    <string name="settings_driver_section">VULKAN DRIVER</string>
     <string name="settings_saves_section">SAVES &amp; LOGS</string>
     <string name="settings_framegen_import_ok">Lossless.dll imported successfully.</string>
     <string name="settings_framegen_import_failed">Import failed: select a valid, non-empty Lossless.dll.</string>
@@ -351,8 +351,8 @@
     <!-- Optional direct launch and mobile controls -->
     <string name="settings_gameplay_section">GAMEPLAY</string>
     <string name="settings_direct_game_title">Launch directly into the game</string>
-    <string name="settings_direct_game_desc">Skip the launcher on startup when the game folder is ready.</string>
-    <string name="settings_mobile_controller_title">On-screen mobile controller</string>
+    <string name="settings_direct_game_desc">Open the game automatically after validating or compiling the ARM64 code.</string>
+    <string name="settings_mobile_controller_title">On-screen controller</string>
     <string name="settings_mobile_controller_desc">Optional virtual PlayStation buttons. Physical gamepads still work.</string>
     <string name="settings_controller_labels_title">Button captions</string>
     <string name="settings_controller_labels_desc">Show the physical button IDs below action icons for combos and QTEs.</string>
@@ -360,7 +360,7 @@
     <string name="controller_circle">CIRCLE</string>
     <string name="controller_cross">CROSS</string>
     <string name="controller_square">SQUARE</string>
-    <string name="settings_fullscreen_title">Fullscreen (fill display)</string>
+    <string name="settings_fullscreen_title">Fullscreen</string>
     <string name="settings_fullscreen_desc">Off: centered 16:9. On: stretch to fill without cropping. Android system bars stay hidden in both modes.</string>
     <string name="gpu_driver_mali_notice">Compatible Mali CSF (Android 15+): Mali runtime with PanVK. Exynos and unsupported GPUs use system Vulkan. Turnip is only for Adreno.</string>
     <string name="home_swap_rb">Swap red and blue (R/B)</string>
@@ -379,4 +379,10 @@
     <string name="aot_failed">ARM64 compilation failed. Export logs for diagnosis.</string>
     <string name="aot_unsupported">This device does not have a compatible ARMv8.2 CPU.</string>
     <string name="gpu_driver_panvk_next">PanVK 26.3.1 (Mali)</string>
+    <string name="controller_style_title">Controller style</string>
+    <string name="controller_style_desc">Actions uses game-specific icons. Classic uses a traditional PlayStation layout. Each style saves its own positions.</string>
+    <string name="controller_style_actions">Actions</string>
+    <string name="controller_style_classic">Classic</string>
+    <string name="about_license_missing">License notices are unavailable in this build.</string>
+    <string name="popup_close">Close</string>
 </resources>

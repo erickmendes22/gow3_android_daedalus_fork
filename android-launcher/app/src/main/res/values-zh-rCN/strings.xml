@@ -173,4 +173,10 @@
     <string name="aot_failed">ARM64 编译失败。请导出日志。</string>
     <string name="aot_unsupported">此设备的 CPU 不支持所需的 ARMv8.2。</string>
     <string name="gpu_driver_panvk_next">PanVK 26.3.1 (Mali)</string>
+    <string name="controller_style_title">控制器样式</string>
+    <string name="controller_style_desc">动作模式使用游戏专属图标；经典模式使用传统 PlayStation 布局。两种模式分别保存位置。</string>
+    <string name="controller_style_actions">动作</string>
+    <string name="controller_style_classic">经典</string>
+    <string name="about_license_missing">此版本未包含许可证声明。</string>
+    <string name="popup_close">关闭</string>
 </resources>

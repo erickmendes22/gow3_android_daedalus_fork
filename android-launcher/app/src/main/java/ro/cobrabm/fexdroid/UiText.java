@@ -140,9 +140,28 @@ final class UiText {
         PT.put("Your HP refills to full every frame", "A vida é restaurada a cada quadro");
         PT.put("These are patches to the game: Apply restarts it (unsaved progress is lost).", "Aplicar os patches reinicia o jogo; o progresso não salvo será perdido.");
         PT.put("Open game menu", "Abrir menu do jogo");
+        PT.put("Controller style", "Estilo do controle");
+        PT.put("Actions", "Ações");
+        PT.put("Classic", "Clássico");
+        PT.put("Frame generation (Bloodframe)", "Geração de quadros (Bloodframe)");
+        PT.put("Performance HUD — position / FPS / GPU / CPU", "HUD de desempenho — posição / FPS / GPU / CPU");
+        PT.put("GSR2 spatial filter (no temporal)", "Filtro espacial GSR2 (sem reconstrução temporal)");
+        PT.put("MSAA 1x", "MSAA 1x");
+        PT.put("OK", "OK");
+        PT.put("Enter text", "Digite o texto");
+        PT.put("No FPS limit", "Sem limite de FPS");
+        PT.put("Restoring controller layout", "Restaurando o layout do controle");
+        PT.put("x (native)", "x (nativo)");
+        PT.put("Start the game before capturing GSR2.", "Inicie o jogo antes de capturar o GSR2.");
+        PT.put("Online/offline screen shown", "Tela online/offline exibida");
+        PT.put("Options", "Opções");
+        PT.put("No mods installed", "Nenhum mod instalado");
+        PT.put("Runtime installation failed", "Falha na instalação do runtime");
     }
     static boolean portuguese(Context context) {
-        return "pt".equals(context.getSharedPreferences("gow3", Context.MODE_PRIVATE).getString("language", "en"));
+        String language=context.getSharedPreferences("gow3", Context.MODE_PRIVATE).getString("language", "system");
+        return "pt".equals(language) || ("system".equals(language) &&
+            "pt".equals(android.content.res.Resources.getSystem().getConfiguration().getLocales().get(0).getLanguage()));
     }
     static String gameLanguage(Context context) {
         if (!portuguese(context)) return "1";
@@ -158,8 +177,15 @@ final class UiText {
             if (text.equals(entry.getKey().toUpperCase(Locale.ROOT)))
                 return entry.getValue().toUpperCase(new Locale("pt", "BR"));
         }
-        // Dynamic subtitles retain their numbers and version identifiers.
-        for (String key : new String[]{"God of War III for Android", "No upscaling", "no FPS limit", " FPS limit", "Sharpness: "})
+        // Translate individual summary segments (e.g. "On · Left / Top")
+        // without changing their dynamic values, paths or version numbers.
+        if (text.contains(" · ") || text.contains(" / ")) {
+            String separator=text.contains(" · ")?" · ":" / ";
+            String[] parts=text.split(java.util.regex.Pattern.quote(separator),-1);
+            for(int i=0;i<parts.length;i++) parts[i]=get(context,parts[i]);
+            return String.join(separator,parts);
+        }
+        for (String key : new String[]{"God of War III for Android", "No upscaling", "no FPS limit", " FPS limit", "Sharpness: ", "x (native)"})
             text = text.replace(key, PT.get(key));
         return text;
     }

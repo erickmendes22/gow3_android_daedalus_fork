@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -121,7 +124,8 @@ private fun BottomNavigation(selectedTab: LauncherTab, onTabSelected: (LauncherT
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(LauncherColors.backgroundBottom),
+            .background(LauncherColors.backgroundBottom)
+            .navigationBarsPadding(),
         contentAlignment = Alignment.Center,
     ) {
         Row(
@@ -129,16 +133,16 @@ private fun BottomNavigation(selectedTab: LauncherTab, onTabSelected: (LauncherT
                 .widthIn(max = 480.dp)
                 .background(LauncherColors.backgroundBottom)
                 .padding(horizontal = 20.dp, vertical = 12.dp)
-                .clip(RoundedCornerShape(28.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(LauncherColors.navSurface)
-                .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = 0.35f)), RoundedCornerShape(28.dp))
+                .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = 0.35f)), RoundedCornerShape(16.dp))
                 .padding(4.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
-            NavItem(LauncherTab.HOME, selectedTab == LauncherTab.HOME, stringResource(R.string.nav_home), "⌂", onTabSelected)
-            NavItem(LauncherTab.MODS, selectedTab == LauncherTab.MODS, stringResource(R.string.nav_mods), "⚙", onTabSelected)
-            NavItem(LauncherTab.SETTINGS, selectedTab == LauncherTab.SETTINGS, stringResource(R.string.nav_settings), "☷", onTabSelected)
-            NavItem(LauncherTab.ABOUT, selectedTab == LauncherTab.ABOUT, stringResource(R.string.nav_about), "ⓘ", onTabSelected)
+            NavItem(LauncherTab.HOME, selectedTab == LauncherTab.HOME, stringResource(R.string.nav_home), R.drawable.ic_home, onTabSelected)
+            NavItem(LauncherTab.MODS, selectedTab == LauncherTab.MODS, stringResource(R.string.nav_mods), R.drawable.ic_tune, onTabSelected)
+            NavItem(LauncherTab.SETTINGS, selectedTab == LauncherTab.SETTINGS, stringResource(R.string.nav_settings), R.drawable.ic_settings, onTabSelected)
+            NavItem(LauncherTab.ABOUT, selectedTab == LauncherTab.ABOUT, stringResource(R.string.nav_about), R.drawable.ic_info, onTabSelected)
         }
     }
 
@@ -149,20 +153,21 @@ private fun RowScope.NavItem(
     tab: LauncherTab,
     selected: Boolean,
     label: String,
-    icon: String,
+    icon: Int,
     onTabSelected: (LauncherTab) -> Unit,
 ) {
     Column(
         modifier = Modifier
             .weight(1f)
-            .height(48.dp)
-            .clip(RoundedCornerShape(26.dp))
+            .height(52.dp)
+            .clip(RoundedCornerShape(12.dp))
             .background(if (selected) LauncherColors.crimson else Color.Transparent)
             .clickable { onTabSelected(tab) },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(icon, color = if (selected) LauncherColors.textPrimary else LauncherColors.textMuted, fontSize = 17.sp, lineHeight = 17.sp)
-        Text(label, color = if (selected) LauncherColors.textPrimary else LauncherColors.textMuted, fontSize = 9.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, letterSpacing = 0.3.sp, maxLines = 1)
+        Image(painterResource(icon), contentDescription = null, modifier = Modifier.size(22.dp),
+            colorFilter = ColorFilter.tint(if (selected) LauncherColors.textPrimary else LauncherColors.gold))
+        Text(label, color = if (selected) LauncherColors.textPrimary else LauncherColors.textMuted, fontSize = 10.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, letterSpacing = 0.3.sp, maxLines = 1)
     }
 }

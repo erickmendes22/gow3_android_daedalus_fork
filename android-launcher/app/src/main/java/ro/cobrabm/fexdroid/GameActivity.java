@@ -95,6 +95,12 @@ public final class GameActivity extends Activity {
     private EditText imeField;
     private AlertDialog imeDialog;
 
+    @Override protected void attachBaseContext(android.content.Context base) {
+        android.content.res.Configuration config=new android.content.res.Configuration(base.getResources().getConfiguration());
+        config.setLocale(UiText.portuguese(base)?new java.util.Locale("pt","BR"):java.util.Locale.ENGLISH);
+        super.attachBaseContext(base.createConfigurationContext(config));
+    }
+
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         FILES=getFilesDir().getAbsolutePath();
@@ -248,7 +254,7 @@ public final class GameActivity extends Activity {
 
         handle=new View(this);
         GradientDrawable grip=new GradientDrawable(); grip.setColor(0x80c6ad76); grip.setCornerRadius(dp(4));
-        handle.setBackground(grip); handle.setContentDescription("Open game menu");
+        handle.setBackground(grip); handle.setContentDescription(UiText.get(this,"Open game menu"));
         screen.addView(handle,frame(dp(4),dp(44),Gravity.LEFT|Gravity.CENTER_VERTICAL));
         handle.setOnClickListener(v -> openDrawer());
 
@@ -258,7 +264,7 @@ public final class GameActivity extends Activity {
 
         drawer=new LinearLayout(this); drawer.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable panel=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[]{0xff1b1d24,0xff121318});
+            new int[]{0xff32151a,0xff180c12});
         drawer.setBackground(panel);
         drawer.setElevation(dp(16)); drawer.setVisibility(View.GONE);
         drawerItems=new LinearLayout(this); drawerItems.setOrientation(LinearLayout.VERTICAL);
@@ -273,7 +279,10 @@ public final class GameActivity extends Activity {
         body.addView(edge,new LinearLayout.LayoutParams(dp(1),-1));
         drawer.addView(body,new LinearLayout.LayoutParams(-1,0,1));
 
-        TextView hint=text("Swipe left or press A to return",12,0xff8e9097);
+        TextView title=text("GOD OF WAR III",20,0xffe8dfc9);
+        title.setTypeface(Typeface.SERIF,Typeface.BOLD); title.setLetterSpacing(0.06f);
+        title.setPadding(dp(10),dp(4),0,dp(6)); drawerItems.addView(title,new LinearLayout.LayoutParams(-1,-2));
+        TextView hint=text("Swipe left or press A to return",12,0xffc0b1af);
         hint.setPadding(dp(10),dp(2),0,dp(6));
         drawerItems.addView(hint,new LinearLayout.LayoutParams(-1,-2));
 

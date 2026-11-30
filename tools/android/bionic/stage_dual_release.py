@@ -94,6 +94,23 @@ def stage(snap,mali):
                     raise ValueError('Refuse replacing Snapdragon driver: '+name)
                 target.parent.mkdir(parents=True,exist_ok=True)
                 target.write_bytes(data)
+        # Expose the exact original notices before the runtime is extracted.
+        notices=[]
+        for label,source in (('snapdragon',a),('mali',b)):
+            with tarfile.open(fileobj=io.BytesIO(source.read('assets/runtime.payload')),mode='r:gz') as archive:
+                for member in archive:
+                    prefix='gow3port/licenses/'
+                    if not member.isfile() or not member.name.startswith(prefix):
+                        continue
+                    relative=Path(member.name[len(prefix):])
+                    if relative.is_absolute() or '..' in relative.parts:
+                        raise ValueError('Invalid license path')
+                    name=Path('release-notices')/label/relative
+                    target=assets/name
+                    target.parent.mkdir(parents=True,exist_ok=True)
+                    target.write_bytes(archive.extractfile(member).read())
+                    notices.append(name.as_posix())
+        (assets/'release-notices/index.txt').write_text('\n'.join(sorted(notices))+'\n',encoding='utf-8')
         for n in ('libbbrecomp.so','libgow3present.so'):
             (jni/n).write_bytes(a.read(LIB+n))
         (jni/'libgow3present_mali.so').write_bytes(b.read(LIB+'libgow3present.so'))
@@ -114,6 +131,19 @@ def verify(snap,mali,release):
             if n.startswith('assets/drivers/') and not n.endswith('/'):
                 if b.read(n)!=c.read(n):
                     raise ValueError('Mali driver asset differs: '+n)
+        expected_notices={}
+        for label,source in (('snapdragon',a),('mali',b)):
+            with tarfile.open(fileobj=io.BytesIO(source.read('assets/runtime.payload')),mode='r:gz') as archive:
+                for member in archive:
+                    if member.isfile() and member.name.startswith('gow3port/licenses/'):
+                        name='release-notices/'+label+'/'+member.name[len('gow3port/licenses/'):]
+                        expected_notices[name]=archive.extractfile(member).read()
+        actual_notices=c.read('assets/release-notices/index.txt').decode('utf-8').splitlines()
+        if sorted(expected_notices)!=actual_notices:
+            raise ValueError('Release notices index differs')
+        for name,data in expected_notices.items():
+            if c.read('assets/'+name)!=data:
+                raise ValueError('Original license notice changed: '+name)
         if len(c.namelist()) != len(set(c.namelist())):
             raise ValueError('Duplicate APK entries')
         if any(n.startswith('lib/') and 'fex' in Path(n).name.lower() for n in c.namelist()):

@@ -106,7 +106,7 @@ internal fun GeneralSettingsScreen(saves: SaveManager, logs: LogManager,
     }
     ScreenColumn {
         Text(stringResource(R.string.settings_title), color = LauncherColors.textPrimary,
-            fontWeight = FontWeight.Bold, fontSize = 22.sp)
+            fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 24.sp)
         Text(stringResource(R.string.settings_language_section), color = LauncherColors.gold, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         LanguageSetting(onChangeLanguage)
         Text(stringResource(R.string.settings_gameplay_section), color = LauncherColors.gold,

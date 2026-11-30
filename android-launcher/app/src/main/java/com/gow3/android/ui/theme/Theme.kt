@@ -1,58 +1,44 @@
 package com.gow3.android.ui.theme
 
-import android.app.Activity
-import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
+import com.gow3.android.ui.components.LauncherColors
 
-private val DarkColorScheme = darkColorScheme(
-    primary = Purple80,
-    secondary = PurpleGrey80,
-    tertiary = Pink80
+// Fixed Daedalus palette for all Compose controls, menus and dialogs.
+// Device wallpaper/light mode must never reintroduce stock Material purple.
+private val DaedalusColors = darkColorScheme(
+    primary = Color(0xFFD8B27C),
+    onPrimary = Color(0xFF271017),
+    primaryContainer = Color(0xFF8C1C2D),
+    onPrimaryContainer = Color(0xFFFFE9D5),
+    secondary = Color(0xFFE29C78),
+    onSecondary = Color(0xFF321016),
+    secondaryContainer = Color(0xFF4C2129),
+    onSecondaryContainer = LauncherColors.textPrimary,
+    tertiary = Color(0xFFD5B789),
+    background = LauncherColors.backgroundBottom,
+    onBackground = LauncherColors.textPrimary,
+    surface = Color(0xFF25131A),
+    onSurface = LauncherColors.textPrimary,
+    surfaceVariant = Color(0xFF3C252B),
+    onSurfaceVariant = Color(0xFFCCBEB7),
+    outline = Color(0xFF836557),
+    outlineVariant = Color(0xFF5C4140),
+    error = Color(0xFFFF918A),
+    onError = Color(0xFF410008),
+    inverseSurface = Color(0xFFE8DFC9),
+    inverseOnSurface = Color(0xFF26141B),
+    inversePrimary = Color(0xFF971B2B)
 )
 
-private val LightColorScheme = lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40
-
-    /* 其他可覆盖的默认颜色
-    background = Color(0xFFFFFBFE),
-    surface = Color(0xFFFFFBFE),
-    onPrimary = Color.White,
-    onSecondary = Color.White,
-    onTertiary = Color.White,
-    onBackground = Color(0xFF1C1B1F),
-    onSurface = Color(0xFF1C1B1F),
-    */
-)
-
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun Gow3LauncherTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    // 动态颜色在 Android 12+ 上可用
-    dynamicColor: Boolean = true,
+    darkTheme: Boolean = true,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
-    }
-
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        content = content
-    )
+    MaterialTheme(colorScheme = DaedalusColors, typography = Typography, content = content)
 }
