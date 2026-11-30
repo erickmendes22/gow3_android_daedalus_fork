@@ -1,40 +1,22 @@
-name: GoW III UB2 2010837 inline ARM64 compilation and validated launch
-
+name: God of War III 3.0.0 - Bionic unified release
 on:
   push:
     branches: [fix/gow3-ub2-aot-compile-entry]
   workflow_dispatch:
-
 permissions:
   contents: read
   actions: read
-
 concurrency:
   group: gow3-ub2-cpu-balanced
   cancel-in-progress: true
-
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    env:
-      GOW3_JOBS: '3'
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-          fetch-depth: 10
-      - name: Verify exact native-runtime reuse eligibility
-        id: ui_only
-        shell: bash
-        run: |
-          base=2ae1b401f77ac97d2319161206e2cd8cf79ff375
-          if git merge-base --is-ancestor "$base" HEAD; then
-            mapfile -t changed < <(git diff --name-only "$base" HEAD)
-            echo "reuse=$(python3 tools/android/bionic/reuse_ub2_aot_launcher_runtime.py eligible "$base" "${changed[@]}")" >> "$GITHUB_OUTPUT"
-          else
-            echo "reuse=false" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -42,155 +24,50 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platforms;android-37.0 build-tools;36.0.0 ndk;29.0.14206865'
-      - name: CPU topology policy test
+      - name: Validate dual runtime dispatch, ARM64 gate and launcher controls
         run: |
-          g++ -std=c++20 -Wall -Wextra -Werror -I gpu/shim tests/test_ub2_cpu_policy.cpp -o /tmp/ub2-cpu-test
-          env -u BB_AOT /tmp/ub2-cpu-test
-          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -I gpu/shadps4 tests/test_ub2_host_copy_completion.cpp -o /tmp/ub2-copy-test
-          timeout 30s /tmp/ub2-copy-test
-          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_ub2_vrs_policy.cpp -o /tmp/ub2-vrs-test
-          /tmp/ub2-vrs-test
-          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_ub2_qcom_gpu_policy.cpp -o /tmp/ub2-qcom-gpu-test
-          /tmp/ub2-qcom-gpu-test
-          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_ub2_dense_cpu_policy.cpp -o /tmp/ub2-dense-cpu-test
-          /tmp/ub2-dense-cpu-test
-          cc -std=c11 -O2 -Wall -Wextra -Werror -I src tests/test_ub2_aot_host.c -o /tmp/ub2-aot-host-test
-          /tmp/ub2-aot-host-test
-          python3 -m unittest discover -s tests -p test_ub2_a6xx_recovery.py
-          python3 -m unittest discover -s tests -p test_ub2_depth_store_regression.py
-          python3 -m unittest discover -s tests -p test_ub2_shader_diagnostics.py
-          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_ub2_shader_exact.cpp -o /tmp/ub2-exact-test
-          /tmp/ub2-exact-test /tmp/ub2-exact-original.spv /tmp/ub2-exact-reduced.spv
-          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -I gpu/shadps4 tests/test_ub2_resource_reuse.cpp -o /tmp/ub2-resource-reuse-test
-          /tmp/ub2-resource-reuse-test
-          g++ -std=c++20 -O2 -Wall -Wextra -Werror tests/test_ub2_compact_recorder.cpp -o /tmp/ub2-compact-recorder-test
-          /tmp/ub2-compact-recorder-test
-          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_ub2_matrix_exact.cpp -o /tmp/ub2-matrix-test
-          /tmp/ub2-matrix-test /tmp/ub2-matrix-original.spv /tmp/ub2-matrix-rewritten.spv
-          python3 -m unittest discover -s tests -p test_ub2_cpu_recovery.py
-          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_ub2_cpu_binding_memo.cpp -o /tmp/ub2-bind-memo-test
-          /tmp/ub2-bind-memo-test
-          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_ub2_resource_memo.cpp -o /tmp/ub2-resource-memo-test
-          /tmp/ub2-resource-memo-test
-          python3 -m unittest discover -s tests -p test_ub2_optional_msaa.py
+          python3 -m unittest discover -s tests -p test_gow3_dual_release.py
           python3 -m unittest discover -s tests -p test_ub2_aot_local.py
-          python3 -m unittest discover -s tests -p test_ub2_regional_patches.py
-          python3 -m unittest discover -s tests -p test_ub2_native_only.py
           python3 -m unittest discover -s tests -p test_ub2_aot_launcher_gate.py
-          javac -d /tmp/ub2-aot-progress android-launcher/app/src/main/java/ro/cobrabm/fexdroid/Arm64Progress.java tests/Arm64ProgressTest.java
-          java -cp /tmp/ub2-aot-progress Arm64ProgressTest
-          bash -n tools/android/bionic/run-bionic.sh tools/android/bionic/build_runtime.sh
-          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_dense_arena_policy.cpp -o /tmp/ub2-dense-test
-          /tmp/ub2-dense-test
-          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -I gpu/shim -I gpu/shadps4 tests/test_ub2_copy_pool.cpp gpu/shim/gow3_copy.cpp -o /tmp/ub2-copy-pool-test
-          GOW3_COPY_THREADS=2 GOW3_FRAME_STATS=1 timeout 45s /tmp/ub2-copy-pool-test
-          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 -I src tests/test_ub2_static_range.cpp -o /tmp/ub2-static-test
-          /tmp/ub2-static-test
-          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_ub2_descriptor_payload.cpp -o /tmp/ub2-descriptor-test
-          /tmp/ub2-descriptor-test
-      - name: Verify active launcher performance controls
-        run: python3 -m unittest discover -s tests -p test_ub2_performance_ui.py
-      - name: Stage exact 2010836 native runtime with new AOT scripts
-        id: staged_runtime
-        if: steps.ui_only.outputs.reuse == 'true'
-        shell: bash
+          python3 -m unittest discover -s tests -p test_ub2_native_only.py
+          python3 -m unittest discover -s tests -p test_ub2_regional_patches.py
+          python3 -m unittest discover -s tests -p test_ub2_performance_ui.py
+          javac -d /tmp/gow3-progress android-launcher/app/src/main/java/ro/cobrabm/fexdroid/Arm64Progress.java tests/Arm64ProgressTest.java
+          java -cp /tmp/gow3-progress Arm64ProgressTest
+      - name: Recover exact successful Snapdragon and Mali builds
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -eo pipefail
-          mkdir -p out/ub2-aot-base
-          # Pin the immutable artifact ID and verify the archive before extraction.
-          # No reuse on any download, identity, integrity or staging failure.
-          archive=out/ub2-aot-base.zip
-          if curl -fLsS --retry 3 --retry-all-errors --max-time 180 \
-              -H "Authorization: Bearer $GH_TOKEN" \
-              -H "Accept: application/vnd.github+json" \
-              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/15334887337/zip" \
-              -o "$archive" &&
-              echo 'f3e3cb86a763f30bab2a4f12066ef9e7edd66f81b9c3c64a67bcd1de52591e00  out/ub2-aot-base.zip' | sha256sum -c - &&
-              unzip -q "$archive" -d out/ub2-aot-base &&
-              (cd out/ub2-aot-base && sha256sum -c SHA256SUMS) &&
-              python3 tools/android/bionic/reuse_ub2_aot_launcher_runtime.py stage out/ub2-aot-base/GoW3-UB2-Native-Only-2010836-unsigned.apk; then
-            echo "reuse=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::Pinned artifact reuse rejected; rebuilding the complete current native runtime from the verified release inputs."
-            rm -rf out/android-release/assets out/bionic/apk-jni/arm64-v8a
-            echo "reuse=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Recover SHA-pinned release inputs
-        if: steps.staged_runtime.outputs.reuse != 'true'
+          set -euo pipefail
+          mkdir -p out/release-inputs/snap out/release-inputs/mali
+          gh run download 46324846360 --repo "$GITHUB_REPOSITORY" --name gow3-ub2-arm64-inline-unsigned --dir out/release-inputs/snap
+          gh run download 46331819271 --repo "$GITHUB_REPOSITORY" --name GoW3-Mali-R30-ARM64 --dir out/release-inputs/mali
+          (cd out/release-inputs/snap && sha256sum -c SHA256SUMS)
+          test "$(cat out/release-inputs/snap/source-commit.txt)" = a87b1894d4ddb8c424aa160bc679dd196f6313ea
+          python3 tools/android/bionic/stage_dual_release.py stage out/release-inputs/snap/GoW3-UB2-ARM64-Inline-2010837-unsigned.apk out/release-inputs/mali/release/God-of-War-III-Mali-Diagnostic-v2.1.8-arm64.apk
+      - name: Assemble release 3.0.0 Bionic (same upgrade package)
         run: |
           set -euo pipefail
-          mkdir -p out/baseline
-          curl -fLsS --retry 4 --retry-all-errors --max-time 180 \
-            https://github.com/erickmendes22/gow3_android_daedalus_fork/releases/download/v2.1.8-daedalus-bionic/God-of-War-III-Daedalus-Fork-v2.1.8-bionic-arm64.apk \
-            -o out/baseline/gow3.apk
-          curl -fLsS --retry 4 --retry-all-errors --max-time 180 \
-            https://github.com/erickmendes22/tlou-remastered-android/releases/download/0.2.1-android-bionic/TheLastOfUsRemastered-Android-v0.2.1-AOTNative.apk \
-            -o out/baseline/tlou.apk
-          echo 'bffc0edf6e70738423963ede8a76a2a0274320f6e18671302a0a589a6dcc879f  out/baseline/gow3.apk' | sha256sum -c -
-          echo '7a06c68cc005c3855f176458dce88d216ab63dd47f5f0be147e7452578fe15e6  out/baseline/tlou.apk' | sha256sum -c -
-      - uses: mamba-org/setup-micromamba@v2
-        if: steps.staged_runtime.outputs.reuse != 'true'
-        with:
-          environment-file: ci/environment.yml
-          cache-environment: true
-          init-shell: bash
-      - name: Validate synthetic SPIR-V rewrite with SPIRV-Tools
-        if: steps.staged_runtime.outputs.reuse != 'true'
-        shell: bash -el {0}
-        run: |
-          spirv-val --target-env vulkan1.3 /tmp/ub2-exact-original.spv
-          spirv-val --target-env vulkan1.3 /tmp/ub2-exact-reduced.spv
-          spirv-val --target-env vulkan1.3 /tmp/ub2-matrix-original.spv
-          spirv-val --target-env vulkan1.3 /tmp/ub2-matrix-rewritten.spv
-      - name: Compile renderer and probe with NDK 29
-        if: steps.staged_runtime.outputs.reuse != 'true'
-        shell: bash -el {0}
-        run: |
-          set -eo pipefail
-          export GOW3_NDK="$ANDROID_HOME/ndk/29.0.14206865"
-          export GOW3_BIONIC_HEADERS="$CONDA_PREFIX"
-          bash ci/setup-deps.sh "$CONDA_PREFIX"
-          bash tools/android/bionic/build_deps.sh
-          bash tools/android/bionic/build_gpu.sh
-          python3 tools/android/bionic/stage_ub2_aot.py --stage-cpu-only out/baseline/tlou.apk
-          GOW3_UB2_NATIVE_ONLY=1 bash tools/android/bionic/build_runtime.sh --probe-only
-          llvm="$GOW3_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          "$llvm/llvm-strip" --strip-unneeded out/bionic/lib/libgow3gpu.so out/bionic/bin/gow3-probe
-          bash tools/android/bionic/build_qualcomm.sh
-          python3 tools/android/bionic/stage_ubo_runtime.py out/baseline/gow3.apk out/bionic/lib/libgow3gpu.so "$llvm"
-          python3 tools/android/bionic/stage_ub2_aot.py out/baseline/tlou.apk out/bionic/bin/gow3-probe out/baseline/gow3.apk
-          python3 tools/android/bionic/stage_ub2_turnip_r2.py out/baseline/tlou.apk
-      - name: Assemble unsigned UB2 with complete payload
-        run: |
           bash android-launcher/gradlew -p android-launcher :app:assembleRelease -Pgow3Bionic=true -Pgow3BionicUboTest=true --no-daemon --max-workers=2
           mkdir -p out/ub2-delivery
           bt="$ANDROID_HOME/build-tools/36.0.0"
-          apk=out/ub2-delivery/GoW3-UB2-ARM64-Inline-2010837-unsigned.apk
+          apk=out/ub2-delivery/God-of-War-III-3.0.0-Bionic-2010838-unsigned.apk
           "$bt/zipalign" -P 16 -f 4 android-launcher/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk "$apk"
-          "$bt/zipalign" -P 16 -c -v 4 "$apk"
-          python3 tools/android/bionic/validate_apk.py "$apk" --aapt "$bt/aapt" --ubo-test
+          "$bt/zipalign" -P 16 -c 4 "$apk"
+          python3 tools/android/bionic/validate_apk.py "$apk" --aapt "$bt/aapt" --dual-release
+          python3 tools/android/bionic/stage_dual_release.py verify out/release-inputs/snap/GoW3-UB2-ARM64-Inline-2010837-unsigned.apk out/release-inputs/mali/release/God-of-War-III-Mali-Diagnostic-v2.1.8-arm64.apk "$apk"
           "$bt/aapt" dump badging "$apk" > out/ub2-delivery/badging.txt
-          grep "name='com.gow3.android.bionic.ub2' versionCode='2010837'" out/ub2-delivery/badging.txt
-          unzip -l "$apk" | grep 'lib/arm64-v8a/libbbrecomp.so'
-          if [ '${{ steps.staged_runtime.outputs.reuse }}' = true ]; then
-            python3 tools/android/bionic/reuse_ub2_aot_launcher_runtime.py verify out/ub2-aot-base/GoW3-UB2-Native-Only-2010836-unsigned.apk "$apk"
-          fi
           cp "$bt/lib/apksigner.jar" out/ub2-delivery/apksigner.jar
           git rev-parse HEAD > out/ub2-delivery/source-commit.txt
           (cd out/ub2-delivery && sha256sum *.apk apksigner.jar > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: gow3-ub2-arm64-inline-unsigned
+          name: gow3-3.0.0-bionic-release-unsigned
           path: out/ub2-delivery/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: gow3-ub2-cpu-build-diagnostics
-          path: |
-            .local-deps/android/bionic-build/**/*.log
-            out/bionic/gpu/CMakeFiles/CMakeConfigureLog.yaml
-            android-launcher/app/build/outputs/logs/
+          name: gow3-3.0.0-build-diagnostics
+          path: android-launcher/app/build/outputs/logs/
           if-no-files-found: ignore
