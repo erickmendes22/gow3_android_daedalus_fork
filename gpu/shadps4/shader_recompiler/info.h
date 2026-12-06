@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cstdlib>
 #include <span>
 #include <vector>
 #include <boost/container/static_vector.hpp>
@@ -260,5 +261,41 @@ struct Info : InfoPersistent {
     bool Deserialize(Serialization::Archive& ar);
 };
 DECLARE_ENUM_FLAG_OPERATORS(Info::ReadConstType);
+
+/// Read-only guest buffers of vertex and fragment shaders are declared as uniform buffers
+/// instead of storage buffers. Turnip then uploads small ones to the const file once per draw
+/// (loops read registers instead of issuing isam fetches) and reads larger ones with ldc. Whether a
+/// buffer is uniform depends only on Info (shared by all permutations), so the emitter, the
+/// descriptor set layout and the binding code always agree; its declared length depends on the
+/// bound size and is part of the stage specialization (BufferSpecialization::ubo_size_log2).
+/// GOW3_UBO: 0 = off, 1 = vertex stage, 2 = vertex and fragment stages (default).
+inline int UniformBufferLevel() {
+    static const int level = [] {
+        const char* env = std::getenv("GOW3_UBO");
+        return env && env[0] >= '0' && env[0] <= '2' ? env[0] - '0' : 2;
+    }();
+    return level;
+}
+
+/// Largest declared uniform buffer (Vulkan guarantees maxUniformBufferRange >= 16384; Turnip
+/// reports 65536).
+constexpr u32 MaxUniformBufferBytes = 65536;
+
+/// log2 of the declared size for a bound size. Only two classes: 4 KiB for the usual small
+/// constant blocks and 64 KiB for anything larger. Finer classes made one program compile a new,
+/// otherwise identical variant every time a buffer crossed a power of two.
+inline u32 UniformBufferSizeLog2(u64 size) {
+    return size <= 4096 ? 12 : 16;
+}
+
+inline bool UseUniformBuffer(const Info& info, const BufferResource& desc) {
+    constexpr auto allowed = IR::Type::U32 | IR::Type::F32;
+    const int level = UniformBufferLevel();
+    const bool stage_ok = (level >= 1 && info.sw_stage == SwStage::Vertex) ||
+                          (level >= 2 && info.sw_stage == SwStage::Fragment);
+    return stage_ok &&
+           desc.buffer_type == BufferType::Guest && !desc.is_written && !desc.is_formatted &&
+           desc.used_types != IR::Type::Void && False(desc.used_types & ~allowed);
+}
 
 } // namespace Shader
