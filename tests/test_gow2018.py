@@ -9,7 +9,7 @@ class Profile(unittest.TestCase):
     def test_options(self):
         for fps,mode,low,fog,shadows in itertools.product(('30','60'),('native','720p','540p','360p'),('0','1'),('0','1'),('all','sun','off')):
             writes=list(g.plan(fps,mode,low,fog,shadows))
-            self.assertEqual(len(writes), 1+3*int(fog)+(shadows!='all')+(fps=='60')+8*(mode!='native')+2*int(low))
+            self.assertEqual(len(writes), 1+3*int(fog)+(shadows!='all')+(fps=='60')+8*(mode!='native')+2*int(low)+4*(mode=='720p'))
             self.assertEqual(writes[0],(0xcd70d,struct.pack('<Q',0xfaaaa00000),struct.pack('<Q',0x4f80000000)))
             used=set()
             for at,old,new in writes:

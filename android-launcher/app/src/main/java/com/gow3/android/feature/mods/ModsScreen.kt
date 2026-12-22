@@ -76,6 +76,16 @@ internal fun ModsScreen() {
         }
         Text(tr("Aplica VRS só aos pares de shaders selecionados. Se as cores mudarem, desative e reinicie o jogo.",
             "Uses VRS only on selected shader pairs. Disable and restart if colors change."),color=colors.textMuted)
+        Toggle(tr("Ampliar VRS seletivo", "Expand selective VRS"),ini["gow2018_expand56"] == "1") {
+            save(mapOf("gow2018_expand56" to if(it) "1" else "0"))
+        }
+        Text(tr("Requer VRS seletivo. Desligue para voltar ao perfil R55. Reinicie o jogo.",
+            "Requires selective VRS. Disable to restore the R55 profile. Restart the game."),color=colors.textMuted)
+        Toggle(tr("Testar formatos padrão em 720p", "Test default formats at 720p"),ini["gow2018_compat_views56"] == "1") {
+            save(mapOf("gow2018_compat_views56" to if(it) "1" else "0"))
+        }
+        Text(tr("Desativa as listas especiais de formatos da Turnip sem mudar a resolução. Reinicie o jogo.",
+            "Disables the extra Turnip format lists without changing resolution. Restart the game."),color=colors.textMuted)
         Toggle(tr("Medir tempo da GPU por passe","Measure GPU time per pass"),ini["gow2018_gpu_timing"] != "0") {
             save(mapOf("gow2018_gpu_timing" to if(it) "1" else "0"))
         }

@@ -41,6 +41,11 @@ def plan(fps, resolution, low, fog="0", shadows="all"):
         for at in (0xe6667,0xe667b):
             yield at,word(1080),word(h)
         yield 0xe66de,b'\xbf'+word(1920),b'\xbf'+word(w)
+        if resolution == '720p':
+            # CUSA07408 01.35 fixed-size mirror and opaque refraction pairs.
+            # Change only width and height, preserving format, flags and names.
+            for at in (0x10097e0, 0x1009800, 0x1009820, 0x1009840):
+                yield at, struct.pack('<II',1920,1080), struct.pack('<II',w,h)
     if fog == '1':
         for at,original in [(0x34cf43,'e8c8b2feff'),(0x34d08f,'e87cb1feff'),(0x34d1d0,'e83bb0feff')]:
             yield at,bytes.fromhex(original),bytes.fromhex('0f1f440000')

@@ -1,0 +1,131 @@
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include <algorithm>
++#include <cstdlib>
+ #include <atomic>
+ #include <cstdio>
+ #include <chrono>
+@@ -438,7 +439,30 @@
+         (ps_hash == 0xf4fcbb5a && vs_hash == 0x719ac81d) ||
+         (ps_hash == 0xf6531655 && vs_hash == 0x41a05242) ||
+         (ps_hash == 0xffa1cb1e && vs_hash == 0x719ac81d);
+-    const bool matching = selected_pair && key.num_color_attachments == 5 &&
++    static const bool expand56 = [] {
++        const auto* setting = std::getenv("GOW2018_EXPAND56");
++        return setting && setting[0]=='1';
++    }();
++    const bool extra56 = expand56 && (
++        (ps_hash == 0x1001f50a && vs_hash == 0xcc6f5cb7) ||
++        (ps_hash == 0x3fc2e8e7 && vs_hash == 0x8478bf93) ||
++        (ps_hash == 0x5cadb8bf && vs_hash == 0x682fe85e) ||
++        (ps_hash == 0x7141ab56 && vs_hash == 0x2213b4ba) ||
++        (ps_hash == 0x74ee7cd0 && vs_hash == 0x682fe85e) ||
++        (ps_hash == 0x9ba4b2a3 && vs_hash == 0xeb1b83a0) ||
++        (ps_hash == 0xa8f70e3b && vs_hash == 0x5f895df0) ||
++        (ps_hash == 0xa9edd531 && vs_hash == 0x682fe85e) ||
++        (ps_hash == 0xa9edd531 && vs_hash == 0x8478bf93) ||
++        (ps_hash == 0xa9edd531 && vs_hash == 0xa5dbcb6d) ||
++        (ps_hash == 0xac0cf907 && vs_hash == 0x5f895df0) ||
++        (ps_hash == 0xb8657b56 && vs_hash == 0x5f895df0) ||
++        (ps_hash == 0xbd0dd279 && vs_hash == 0x5f895df0) ||
++        (ps_hash == 0xc8c22d99 && vs_hash == 0x3fe585d4) ||
++        (ps_hash == 0xd9b13d6c && vs_hash == 0x2213b4ba) ||
++        (ps_hash == 0xf03d9e45 && vs_hash == 0x3fe585d4) ||
++        (ps_hash == 0xf4fcbb5a && vs_hash == 0x5f895df0) ||
++        (ps_hash == 0xffa1cb1e && vs_hash == 0x5f895df0));
++    const bool matching = (selected_pair || extra56) && key.num_color_attachments == 5 &&
+         pipeline_rendering_ci.depthAttachmentFormat == vk::Format::eD32SfloatS8Uint &&
+         color_formats[0] == vk::Format::eR8G8B8A8Unorm &&
+         color_formats[1] == vk::Format::eA2B10G10R10UnormPack32 &&
+@@ -474,7 +498,7 @@
+ 
+     const auto binary_directory = Common::FS::GetUserPath(Common::FS::PathType::CacheDir) /
+         Common::ElfInfo::Instance().GameSerial() /
+-        (coarse ? "pipeline-binaries-pairs55-2x2" : "pipeline-binaries");
++        (coarse ? "pipeline-binaries-pairs56-2x2" : "pipeline-binaries");
+     auto [pipeline_result, pipe] =
+         CreateCachedGraphicsPipeline(device, pipeline_cache, pipeline_info, key,
+                                      instance.GetPipelineBinaryGlobalKey(), binary_directory);
+@@ -487,8 +511,8 @@
+         pipe = std::move(retry_pipe);
+     } else if (coarse) {
+         static std::atomic<unsigned> reported{};
+-        if (reported.fetch_add(1, std::memory_order_relaxed) < 16)
+-            std::fprintf(stderr, "GOW55 VRS 2x2 selective ps=%llx\n", (unsigned long long)ps_hash);
++        if (reported.fetch_add(1, std::memory_order_relaxed) < 128)
++            std::fprintf(stderr, "GOW56 VRS ps=%llx vs=%llx expanded=%d\n", (unsigned long long)ps_hash, (unsigned long long)vs_hash, int(extra56));
+     }
+     ASSERT_MSG(pipeline_result == vk::Result::eSuccess, "Failed to create graphics pipeline: {}",
+                vk::to_string(pipeline_result));
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
+@@ -71,7 +71,18 @@
+                 (unsigned long long)gow_z, (unsigned long long)gow_saved_ib);
+         return;
+     }
++    // Only keep bindings across an immediate end/begin on this command buffer.
++    // Outside commands and submissions still clear both via the normal path.
++    const bool adjacent56 = is_rendering &&
++        (new_state.num_color_attachments == 0 || new_state.num_color_attachments == 5) &&
++        new_state.num_color_attachments == render_state.num_color_attachments;
++    const auto pipeline56 = gow_bound;
++    const auto index56 = gow_index;
+     EndRendering();
++    if (adjacent56) {
++        gow_bound = pipeline56;
++        gow_index = index56;
++    }
+     is_rendering = true;
+     render_state = new_state;
+ 
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
+@@ -879,7 +879,7 @@
+         if (eligible) {
+             gow_cs_reused += reused;
+             if (++gow_cs_seen == 1024) {
+-                std::fprintf(stderr, "GOW45 cs396 calls=1024 bindsSaved=%u\n", gow_cs_reused);
++                std::fprintf(stderr, "GOW56 direct buffer compute calls=1024 bindsSaved=%u\n", gow_cs_reused);
+                 gow_cs_seen = gow_cs_reused = 0;
+             }
+         }
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -1742,7 +1742,8 @@
+     }
+     const auto predicate_state = predication.CapturePredicate();
+     const bool bind_compute = scheduler.NeedGowCompute(handle,
+-        cs.pgm_hash == 0x3961879c && bound_images.empty() && !probe17.trace && !FrameCapture::Active());
++        (cs.pgm_hash == 0x3961879c || cs.pgm_hash == 0x4939957c ||
++         cs.pgm_hash == 0xe691125b) && bound_images.empty() && !probe17.trace && !FrameCapture::Active());
+     auto* detail49 = GpuProfiler::Detail();
+     if (detail49) detail49->Open({cs.pgm_hash,0,0,Gow49::Compute,0,0,
+         u32(cs_program.num_thread_x.full),u32(cs_program.num_thread_y.full),u32(cs_program.num_thread_z.full),
+@@ -2830,6 +2831,24 @@
+                          : CachedImageDescEntry(tsharp, image_desc);
+             // GOW3_SCENE_DEBUG: proxied scene targets this binding reads at the native size, and why.
+             const auto debug_native = [&](const VideoCore::Image& image) {
++                // Sample metadata only. Never read guest memory or stall a queue.
++                static const bool trace56 = std::getenv("GOW2018_WORK55") != nullptr;
++                if (trace56 && stage.sw_stage == Shader::SwStage::Compute &&
++                    (stage.pgm_hash == 0xf6282446 || stage.pgm_hash == 0x42ba6f62 ||
++                     stage.pgm_hash == 0xafdbc1fc || stage.pgm_hash == 0x5aaf6262)) {
++                    static thread_local unsigned samples56[4][32]{};
++                    const unsigned id56 = stage.pgm_hash == 0xf6282446 ? 0 :
++                        stage.pgm_hash == 0x42ba6f62 ? 1 : stage.pgm_hash == 0xafdbc1fc ? 2 : 3;
++                    const auto seq56 = ++samples56[id56][image_index & 31u];
++                    if (seq56 <= 2 || (seq56 & 2047u) == 0) {
++                        std::fprintf(stderr, "GOW56 image cs=%llx slot=%u guest=%ux%u pitch=%u cached=%ux%u pitch=%u fmt=%u native=%d write=%d\n",
++                            (unsigned long long)stage.pgm_hash, unsigned(image_index),
++                            unsigned(tsharp.width+1), unsigned(tsharp.height+1), unsigned(tsharp.pitch+1),
++                            unsigned(image.info.size.width), unsigned(image.info.size.height),
++                            unsigned(image.info.pitch), unsigned(image.info.pixel_format),
++                            int(image_desc.needs_native), int(image_desc.is_written));
++                    }
++                }
+                 if (!scene_debug_frame || proxy_candidate || !image.scene_proxy) return;
+                 std::printf("Scene native read: %s %016llx %s %ux%u needs_native %d written %d "
+                             "bindings %u mip_fallback %d\n",
