@@ -81,6 +81,11 @@ internal fun ModsScreen() {
         }
         Text(tr("Requer VRS seletivo. Desligue para voltar ao perfil R55. Reinicie o jogo.",
             "Requires selective VRS. Disable to restore the R55 profile. Restart the game."),color=colors.textMuted)
+        Toggle(tr("Verificar layout das texturas em 720p", "Check 720p texture layouts"),ini["gow2018_layout57"] != "0") {
+            save(mapOf("gow2018_layout57" to if(it) "1" else "0"))
+        }
+        Text(tr("Evita reutilizar imagens com organização de memória diferente. Reinicie o jogo.",
+            "Avoid reusing images with different memory layouts. Restart the game."),color=colors.textMuted)
         Toggle(tr("Testar formatos padrão em 720p", "Test default formats at 720p"),ini["gow2018_compat_views56"] == "1") {
             save(mapOf("gow2018_compat_views56" to if(it) "1" else "0"))
         }

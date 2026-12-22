@@ -1,0 +1,216 @@
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+@@ -38,6 +38,7 @@
+ #include "video_core/renderer_vulkan/vk_scheduler.h"
+ #include "video_core/renderer_vulkan/vk_shader_util.h"
+ #include "gow47_spv.h"
++#include "gow57_schedule.h"
+ #include "gow49_capture.h"
+ 
+ namespace Vulkan {
+@@ -662,9 +663,10 @@
+         if (patch && EmulatorSettings.IsPatchShaders()) {
+             Gow49::Remember(build->info.pgm_hash, build->permutation, *patch);
+             build->module = CompileSPV(*patch, instance.GetDevice());
+-        } else if (Gow47::Target(build->info.pgm_hash) < Gow47::targets.size()) {
++        } else if (Gow47::Target(build->info.pgm_hash) < Gow47::targets.size() || Gow57::candidate(build->info.pgm_hash)) {
+             std::vector<u32> optimized(spv.begin(), spv.end());
+             Gow47::Prepare(optimized, build->info.pgm_hash, build->permutation);
++            Gow57::prepare(optimized, build->info.pgm_hash);
+             Gow49::Remember(build->info.pgm_hash, build->permutation, optimized);
+             build->module = CompileSPV(optimized, instance.GetDevice());
+         } else {
+@@ -1303,9 +1305,10 @@
+         Gow49::Remember(info.pgm_hash, perm_idx, *patch);
+         module = CompileSPV(*patch, instance.GetDevice());
+     } else {
+-        if (Gow47::Target(info.pgm_hash) < Gow47::targets.size()) {
++        if (Gow47::Target(info.pgm_hash) < Gow47::targets.size() || Gow57::candidate(info.pgm_hash)) {
+             std::vector<u32> optimized(spv.begin(), spv.end());
+             Gow47::Prepare(optimized, info.pgm_hash, perm_idx);
++            Gow57::prepare(optimized, info.pgm_hash);
+             Gow49::Remember(info.pgm_hash, perm_idx, optimized);
+             module = CompileSPV(optimized, instance.GetDevice());
+         } else {
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
+@@ -30,6 +30,7 @@
+ #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
+ #include "video_core/renderer_vulkan/vk_shader_util.h"
+ #include "gow47_spv.h"
++#include "gow57_schedule.h"
+ #include "gow49_capture.h"
+ #include "video_core/renderer_vulkan/vk_warmup_inbox.h"
+ 
+@@ -857,6 +858,7 @@
+     }
+ 
+     Gow47::Prepare(spv, program->info.pgm_hash, perm_idx);
++    Gow57::prepare(spv, program->info.pgm_hash);
+     Gow49::Remember(program->info.pgm_hash, perm_idx, spv);
+     // Permutation hash depends on shader variation index. To prevent collisions, we need insert it
+     // at the exact position rather than append
+@@ -1176,6 +1178,7 @@
+                     if (!spv.empty()) {
+                         const auto module_started = std::chrono::steady_clock::now();
+                         Gow47::Prepare(spv, stage->program->info.pgm_hash, stage->perm_idx);
++                        Gow57::prepare(spv, stage->program->info.pgm_hash);
+                         Gow49::Remember(stage->program->info.pgm_hash, stage->perm_idx, spv);
+                         stage->module = CompileSPV(spv, stage->device);
+                         module_time = ElapsedNs(module_started);
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include <algorithm>
+ #include <cstdlib>
++#include "gow57_schedule.h"
+ #include <atomic>
+ #include <cstdio>
+ #include <chrono>
+@@ -443,7 +444,11 @@
+         const auto* setting = std::getenv("GOW2018_EXPAND56");
+         return setting && setting[0]=='1';
+     }();
+-    const bool extra56 = expand56 && (
++    // Low-coverage pairs: no more than 126 FS invocations/frame in the R55 entry.
++    const bool tiny57 = (ps_hash == 0xac0cf907 && vs_hash == 0x5f895df0) ||
++                        (ps_hash == 0xd9b13d6c && vs_hash == 0x2213b4ba) ||
++                        (ps_hash == 0xa9edd531 && (vs_hash == 0xa5dbcb6d || vs_hash == 0x8478bf93));
++    const bool extra56 = expand56 && !tiny57 && (
+         (ps_hash == 0x1001f50a && vs_hash == 0xcc6f5cb7) ||
+         (ps_hash == 0x3fc2e8e7 && vs_hash == 0x8478bf93) ||
+         (ps_hash == 0x5cadb8bf && vs_hash == 0x682fe85e) ||
+@@ -498,7 +503,8 @@
+ 
+     const auto binary_directory = Common::FS::GetUserPath(Common::FS::PathType::CacheDir) /
+         Common::ElfInfo::Instance().GameSerial() /
+-        (coarse ? "pipeline-binaries-pairs56-2x2" : "pipeline-binaries");
++        (Gow57::enabled() ? (coarse ? "pipeline-binaries-r57-coarse" : "pipeline-binaries-r57") :
++         (coarse ? "pipeline-binaries-pairs56-2x2" : "pipeline-binaries"));
+     auto [pipeline_result, pipe] =
+         CreateCachedGraphicsPipeline(device, pipeline_cache, pipeline_info, key,
+                                      instance.GetPipelineBinaryGlobalKey(), binary_directory);
+--- a/gpu/shadps4/video_core/buffer_cache/region_manager.h
++++ b/gpu/shadps4/video_core/buffer_cache/region_manager.h
+@@ -4,6 +4,7 @@
+ #pragma once
+ 
+ #include <array>
++#include "gow57_stream.h"
+ #include <chrono>
+ #include <cstdlib>
+ 
+@@ -122,6 +123,13 @@
+                     if (window == 64 * TRACKER_BYTES_PER_PAGE) {
+                         // The default 256 KiB fault window is exactly one aligned word.
+                         cpu.IncludeUnmarkedWord(start_page, gpu, writeable);
++                        if (stream57.length(start_page, 64, NUM_PAGES_PER_REGION) == 128) {
++                            // Never extend through a GPU-owned or HDR-tracked word.
++                            const auto next = first + 64;
++                            if (!gpu.AnyInRange(next,next+64) && !light.AnyInRange(next,next+64) &&
++                                !light_live.AnyInRange(next,next+64))
++                                cpu.IncludeUnmarkedWord(next, gpu, writeable);
++                        }
+                     } else {
+                         RegionBits neighbours(~(gpu | writeable), first,
+                                               first + window / TRACKER_BYTES_PER_PAGE);
+@@ -307,6 +315,7 @@
+     }
+ 
+     std::array<u8, NUM_PAGES_PER_REGION> write_faults{};
++    Gow57::Stream stream57{};
+     RegionBits hot{};
+     u32 num_hot = 0;
+     std::chrono::steady_clock::time_point hot_since{};
+--- a/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
++++ b/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
+@@ -2,6 +2,9 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include <xxhash.h>
++#include <atomic>
++#include <cstdio>
++#include <cstdlib>
+ #include "video_core/amdgpu/liverpool.h"
+ 
+ #include "gow3_toggles.h"
+@@ -25,6 +28,25 @@
+ #include "video_core/texture_cache/tile_manager.h"
+ 
+ namespace VideoCore {
++static bool AcceptLayout57(const ImageInfo& request, const ImageInfo& cached) {
++    static const bool strict = std::getenv("GOW2018_LAYOUT57") != nullptr;
++    if (!strict || request.guest_address != cached.guest_address ||
++        request.guest_size != cached.guest_size || request.size != cached.size ||
++        request.resources.levels != 1 || cached.resources.levels != 1 ||
++        request.resources.layers != 1 || cached.resources.layers != 1 ||
++        request.props.is_block || cached.props.is_block || request.props.is_depth || cached.props.is_depth ||
++        !((request.size.width == 1280 && request.size.height == 720) ||
++          (request.size.width == 640 && request.size.height == 360) ||
++          (request.size.width == 160 && request.size.height == 90))) return true;
++    if (request.pitch == cached.pitch && request.tile_mode == cached.tile_mode) return true;
++    static std::atomic<unsigned> hits{};
++    const unsigned n=hits.fetch_add(1,std::memory_order_relaxed);
++    if(n<24 || n%2048==0)
++        std::fprintf(stderr,"GOW57 alias rejected %ux%u pitch=%u/%u tile=%u/%u count=%u\n",
++            unsigned(request.size.width),unsigned(request.size.height),unsigned(request.pitch),
++            unsigned(cached.pitch),unsigned(request.tile_mode),unsigned(cached.tile_mode),n+1);
++    return false;
++}
+ 
+ static constexpr u64 PageShift = 12;
+ static constexpr u64 NumFramesBeforeRemoval = 32;
+@@ -734,6 +756,8 @@
+ 
+     // Equal address
+     if (image_info.guest_address == cache_image.info.guest_address) {
++        if (!AcceptLayout57(image_info,cache_image.info))
++            return {merged_image_id,-1,-1};
+         const u32 lhs_block_size = image_info.num_bits * image_info.num_samples;
+         const u32 rhs_block_size = cache_image.info.num_bits * cache_image.info.num_samples;
+         // gow3: the top rows of a cached image with the same layout. God of War III reads its
+@@ -1044,7 +1068,8 @@
+         cached.format == info.pixel_format && cached.type == info.type &&
+         cached.exact_fmt == exact_fmt && cached.binding == desc.type &&
+         cached.needs_native == desc.needs_native && cached.levels == info.resources.levels && cached.layers == info.resources.layers &&
+-        !Gow3Toggle::Disabled(Gow3Toggle::FindImageCache)) {
++        !Gow3Toggle::Disabled(Gow3Toggle::FindImageCache) && cached.image_id &&
++        AcceptLayout57(info,slot_images[cached.image_id].info)) {
+         Image& image = slot_images[cached.image_id];
+         if (image.backing && image.backing->image.image_ci.pNext) image.EnsureView54(desc.view_info.format);
+         image.tick_accessed_last = scheduler.CurrentTick();
+@@ -1083,6 +1108,7 @@
+         if (exact_fmt && info.pixel_format != cache_image.info.pixel_format) {
+             continue;
+         }
++        if (!AcceptLayout57(info,cache_image.info)) continue;
+         image_id = cache_id;
+     }
+ 
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -2835,13 +2835,19 @@
+                 static const bool trace56 = std::getenv("GOW2018_WORK55") != nullptr;
+                 if (trace56 && stage.sw_stage == Shader::SwStage::Compute &&
+                     (stage.pgm_hash == 0xf6282446 || stage.pgm_hash == 0x42ba6f62 ||
+-                     stage.pgm_hash == 0xafdbc1fc || stage.pgm_hash == 0x5aaf6262)) {
+-                    static thread_local unsigned samples56[4][32]{};
++                     stage.pgm_hash == 0xafdbc1fc || stage.pgm_hash == 0x5aaf6262 ||
++                     stage.pgm_hash == 0x3e77df02 || stage.pgm_hash == 0x113c68c5 ||
++                     stage.pgm_hash == 0xc6d0b871 || stage.pgm_hash == 0xd127d058 ||
++                     stage.pgm_hash == 0x7605787f || stage.pgm_hash == 0x2b5ba6df)) {
++                    static thread_local unsigned samples56[10][32]{};
+                     const unsigned id56 = stage.pgm_hash == 0xf6282446 ? 0 :
+-                        stage.pgm_hash == 0x42ba6f62 ? 1 : stage.pgm_hash == 0xafdbc1fc ? 2 : 3;
++                        stage.pgm_hash == 0x42ba6f62 ? 1 : stage.pgm_hash == 0xafdbc1fc ? 2 : stage.pgm_hash == 0x5aaf6262 ? 3 :
++                        stage.pgm_hash == 0x3e77df02 ? 4 : stage.pgm_hash == 0x113c68c5 ? 5 :
++                        stage.pgm_hash == 0xc6d0b871 ? 6 : stage.pgm_hash == 0xd127d058 ? 7 :
++                        stage.pgm_hash == 0x7605787f ? 8 : 9;
+                     const auto seq56 = ++samples56[id56][image_index & 31u];
+                     if (seq56 <= 2 || (seq56 & 2047u) == 0) {
+-                        std::fprintf(stderr, "GOW56 image cs=%llx slot=%u guest=%ux%u pitch=%u cached=%ux%u pitch=%u fmt=%u native=%d write=%d\n",
++                        std::fprintf(stderr, "GOW57 image cs=%llx slot=%u guest=%ux%u pitch=%u cached=%ux%u pitch=%u fmt=%u native=%d write=%d\n",
+                             (unsigned long long)stage.pgm_hash, unsigned(image_index),
+                             unsigned(tsharp.width+1), unsigned(tsharp.height+1), unsigned(tsharp.pitch+1),
+                             unsigned(image.info.size.width), unsigned(image.info.size.height),

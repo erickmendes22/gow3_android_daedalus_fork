@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <cstdint>
+#include <vector>
+namespace Gow57 {
+using W=uint32_t;
+inline bool movable(W op,W mode) {
+    if ((mode&65536) && (op==61 || op==12 || (op>=86 && op<=98)))return true;
+    return op==65 || op==79 || op==80 || op==81 || op==82 || op==83 ||
+        (op>=109 && op<=116) || op==124 || (op>=126 && op<=148) ||
+        (op>=154 && op<=191) || (op>=194 && op<=205);
+}
+// Stable dependency ordering inside a single straight-line run. All memory
+// operations retain relative order except plain loads in selected runs. Control flow and derivatives stay fixed.
+inline bool ordered(const W* p,W mode) {
+    if ((mode&262144u) && (*p&65535)==61 && (*p>>16)==4)return false;
+    return !movable(*p&65535,0);
+}
+inline bool order(std::vector<W>& code,W mode) {
+    if (!mode || code.size()<6 || code[0]!=0x07230203 || !code[3] || code[3]>1048576) return false;
+    std::vector<W> level(code[3],0),tmp;
+    struct Item { W offset, depth, key; };
+    std::vector<Item> items;
+    const W limit=(mode&524288u)?2u+((mode>>4)&7):(8u<<((mode>>4)&7));
+    bool changed=false;
+    for (W i=5;i<code.size();) {
+        W n=code[i]>>16;
+        if (!n || n>code.size()-i) return false;
+        if (!movable(code[i]&65535,mode)) { i+=n; continue; }
+        const W start=i;
+        const auto fence=[&](W pos){
+            if(!(mode&262144u))return false;
+            W op=code[pos]&65535;
+            return op==12 || (op>=87 && op<=98) || (op==61 && (code[pos]>>16)!=4);
+        };
+        if(fence(i)){ i+=n;continue; }
+        items.clear(); W last=0;
+        while(i<code.size() && movable(code[i]&65535,mode) && !fence(i) && items.size()<limit) {
+            n=code[i]>>16;
+            if(n<4 || n>code.size()-i || code[i+2]>=level.size())return false;
+            W depth=1;
+            for(W j=3;j<n;j++){
+                W id=code[i+j];
+                if(id<level.size())depth=std::max(depth,1+level[id]);
+            }
+            // Preserve order of every load, image operation and extended instruction.
+            if(ordered(&code[i],mode)){depth=std::max(depth,last+1);last=depth;}
+            level[code[i+2]]=depth;
+            W key=(mode&2)?(code[i]&65535):0;
+            if (mode&4)key=code[i+2]*((mode>>7)*2u+0x9e3779b9u);
+            items.push_back({i,depth,key}); i+=n;
+        }
+        for(auto m:items)level[code[m.offset+2]]=0;
+        if(items.size()<2)continue;
+        if(mode&131072u) {
+            W next=0;
+            for(auto it=items.rbegin();it!=items.rend();++it){
+                W at=it->offset, rank=level[code[at+2]]+1;
+                if(ordered(&code[at],mode)){rank=std::max(rank,next+1);next=rank;}
+                it->depth=~rank;
+                for(W j=3;j<(code[at]>>16);++j) {
+                    W id=code[at+j];
+                    if(id<level.size())level[id]=std::max(level[id],rank);
+                }
+            }
+            for(W j=start;j<i;++j)if(code[j]<level.size())level[code[j]]=0;
+        }
+        std::sort(items.begin(),items.end(),[mode](Item a,Item b){
+            if(a.depth!=b.depth)return a.depth<b.depth;
+            if(a.key!=b.key)return (mode&8)?a.key>b.key:a.key<b.key;
+            return (mode&1)?a.offset>b.offset:a.offset<b.offset;
+        });
+        tmp.clear();
+        for(auto m:items){
+            const auto first=code.begin()+m.offset;
+            tmp.insert(tmp.end(),first,first+(*first>>16));
+        }
+        if(!std::equal(tmp.begin(),tmp.end(),code.begin()+start)){
+            std::copy(tmp.begin(),tmp.end(),code.begin()+start);changed=true;
+        }
+    }
+    return changed;
+}
+}
+
+namespace Gow57 {
+inline bool enabled() {
+    static const bool active=std::getenv("GOW2018_SCHEDULE57")!=nullptr;
+    return active;
+}
+struct Entry { W shader, words, signature, mode; };
+inline constexpr Entry entries[]={
+        {0x03ef4724, 1437, 0x9d765e03u, 1},
+        {0x0636fecd, 7712, 0xa58980c3u, 12},
+        {0x08da5de0, 1479, 0xe6770af3u, 458785},
+        {0x0c0821f3, 4483, 0x6fb15f00u, 589873},
+        {0x1001f50a, 3692, 0x04c3a7aau, 196672},
+        {0x10a9fbe3, 2207, 0xad20cfcfu, 65537},
+        {0x1ec2004d, 2635, 0xbb67e7f3u, 65548},
+        {0x22304504, 18480, 0x6b4fe312u, 196650},
+        {0x2b5ba6df, 6434, 0x62e111a3u, 131106},
+        {0x347e86aa, 2461, 0xb4e6ad08u, 1},
+        {0x39db1181, 25052, 0x92dce186u, 4},
+        {0x3a10cf77, 1437, 0xe2be2d29u, 1},
+        {0x3fc2e8e7, 7487, 0x67b6c4f0u, 458796},
+        {0x40883607, 3951, 0x41ba4d92u, 196620},
+        {0x42ba6f62, 9834, 0x27a2207cu, 10},
+        {0x47a2553a, 4483, 0xc0f94eecu, 721020},
+        {0x5741fa66, 1437, 0xb9c17f8fu, 1},
+        {0x5cadb8bf, 8040, 0x4ae3c968u, 983164},
+        {0x6dfae2f0, 4560, 0x1bbd68f3u, 65537},
+        {0x700eff7f, 2493, 0x7cd386b6u, 524289},
+        {0x7141ab56, 3727, 0x763741afu, 65600},
+        {0x74ee7cd0, 8394, 0xcff2f9dfu, 2},
+        {0x7605787f, 5724, 0x164c67b2u, 2},
+        {0x77a8eb18, 8009, 0x56d6d079u, 327682},
+        {0x788c8697, 16943, 0x8e07227eu, 458768},
+        {0x86d83dbb, 2393, 0x55b6b6eeu, 1},
+        {0x8e52e8f0, 5077, 0x6159529au, 458801},
+        {0x9775f639, 7193, 0xb36c00abu, 589946},
+        {0x9ba4b2a3, 3692, 0x8ca8a656u, 196673},
+        {0xa78f6982, 7187, 0xf533e3a1u, 196672},
+        {0xa8f70e3b, 3680, 0xaddbe0b3u, 852012},
+        {0xa9edd531, 8416, 0x0dd1ac2eu, 196626},
+        {0xad7f16ea, 3843, 0x93a4af48u, 458764},
+        {0xaf0f9b88, 2264, 0x585f36a4u, 1},
+        {0xb15f7fbe, 20984, 0x354a477bu, 720915},
+        {0xbbad6a08, 31126, 0x196ef232u, 60},
+        {0xbd0dd279, 3852, 0xe2bd689cu, 983100},
+        {0xbe9dcbe1, 4005, 0x18a3ab2bu, 196676},
+        {0xc34f87d7, 4001, 0x82732a32u, 983089},
+        {0xc3f80bc5, 3576, 0xe35449d5u, 458804},
+        {0xc6d0b871, 9274, 0xd0cfdbefu, 196684},
+        {0xc8c22d99, 15660, 0xddd26d14u, 65568},
+        {0xd127d058, 6515, 0xf13113fau, 524362},
+        {0xd4eee789, 7412, 0xb5fedaf4u, 65612},
+        {0xe55d6ae0, 5800, 0x8964560eu, 196624},
+        {0xe691125b, 6068, 0x46be1ed2u, 131136},
+        {0xe691125b, 6068, 0x9f70bd96u, 131136},
+        {0xe691125b, 6068, 0xea52478eu, 131136},
+        {0xf4fcbb5a, 4695, 0x5b105de4u, 131073},
+        {0xf50915d7, 4171, 0x950d15bcu, 196641},
+        {0xf5eeee1e, 2863, 0x17509b6au, 1},
+        {0xf6282446, 7207, 0x5a873358u, 196612},
+        {0xf6531655, 4495, 0xf0c1e669u, 65563},
+        {0xf7b9ea89, 2863, 0x47f87b1cu, 1},
+        {0xffa1cb1e, 3593, 0x03bb8d13u, 65568},
+};
+inline bool candidate(uint64_t id) {
+    if(!enabled())return false;
+    for(auto entry:entries)if(entry.shader==id)return true;
+    return false;
+}
+inline void prepare(std::vector<W>& code,uint64_t id) {
+    if(!candidate(id))return;
+    W signature=2166136261u;
+    for(auto w:code)signature=(signature^w)*16777619u;
+    for(auto entry:entries) {
+        if(entry.shader!=id || entry.words!=code.size() || entry.signature!=signature)continue;
+        auto copy=code;
+        if(order(copy,entry.mode)){
+            code.swap(copy);
+            std::fprintf(stderr,"GOW57 schedule shader=%08x mode=%u words=%zu\n",entry.shader,entry.mode,code.size());
+        }
+        return;
+    }
+    static std::atomic<unsigned> misses{};
+    if(misses.fetch_add(1,std::memory_order_relaxed)<32)
+        std::fprintf(stderr,"GOW57 original shader=%08x words=%zu\n",W(id),code.size());
+}
+}

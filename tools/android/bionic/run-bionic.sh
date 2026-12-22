@@ -105,7 +105,7 @@ if [ "$(setting gow2018_test_pipe)" = 0 ]; then export GOW3_DRAW_PIPE=0; fi
 [ -r "$runtime/parallel/libgow3gpu.so" ] || { echo 'Missing graphics runtime' >&2; exit 2; }
 export LD_LIBRARY_PATH="$runtime/parallel:$LD_LIBRARY_PATH"
 echo "GOW2018 readback: mode=$GOW3_READBACKS linearImages=$GOW3_READBACK_LINEAR asyncFault=$GOW2018_ASYNC_FAULT prefetch=$GOW2018_PREFETCH balanced=$GOW2018_BALANCED lightMask=$GOW2018_LIGHT_MASK hdrPipeline=$GOW2018_HDR_PIPELINE"
-echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH parallel=$GOW3_DRAW_PIPE extraKiB=192 inline=1 renderer=R56"
+echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH parallel=$GOW3_DRAW_PIPE extraKiB=192 inline=1 renderer=R57"
 export GOW2018_FILTER_GEOMETRY=1 GOW3_DEFERRED_READBACK=1 GOW2018_WAIT_SITES=1
 if [ "$(setting gow2018_filter_geometry)" = 0 ]; then export GOW2018_FILTER_GEOMETRY=0; fi
 
@@ -145,6 +145,15 @@ if [ "${1:-game}" = game ] && [ "$(setting gow2018_spv_export)" = 1 ]; then
 fi
 export GOW2018_CAPTURE_DIR="${GOW2018_CAPTURE_DIR:-$files/diagnostics/logs/gpu-capture}"
 if [ "${1:-game}" = game ]; then
+    unset GOW2018_SCHEDULE57 GOW2018_LAYOUT57
+    if [ "${driver_key:-}" = "56166d0d906f9540df2781685a5d73123d921626f573e4b149423773eb9cd974" ]; then
+        export GOW2018_SCHEDULE57=1
+    fi
+    render57=$(setting render_resolution)
+    if [ "${render57:-720p}" = 720p ] && [ "$(setting gow2018_layout57)" != 0 ]; then
+        export GOW2018_LAYOUT57=1
+    fi
+    echo "GOW57 schedule=${GOW2018_SCHEDULE57:-0} layout=${GOW2018_LAYOUT57:-0}"
     export GOW2018_EXPAND56=0
     if [ "$(setting gow2018_compat_views56)" = 1 ]; then unset GOW2018_UBWC54; fi
     export GOW2018_SELECTIVE_VRS55=0
