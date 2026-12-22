@@ -47,6 +47,7 @@ def main():
         shutil.copy2(ROOT/'tools/android/config/gow3-default.ini',base/'gow3.default.ini')
         shutil.copy2(base/'gow3.default.ini',base/'gow3.ini')
         shutil.copy2(ROOT/'tools/android/bionic/run-bionic.sh',base/'run-bionic.sh')
+        (base/'run-bionic.sh').chmod(0o755)
         fex = ROOT/'tools/android/config/gow3-fex-compatible.json'
         if fex.is_file():shutil.copy2(fex,stage/'home/gow3port/.fex-emu/bb-probe.json')
         notices = base/'licenses'
