@@ -150,12 +150,54 @@ inline constexpr Entry entries[]={
         {0xf7b9ea89, 2863, 0x47f87b1cu, 1},
         {0xffa1cb1e, 3593, 0x03bb8d13u, 65568},
 };
+// The tiled list compactor uses local IDs 0..8 as class counter owners.
+// With two valid rows the original swizzle excludes IDs 0..3. Keep the
+// interior mapping and enumerate only that partial group in row order.
+inline bool tiles58(uint64_t id) {
+    return id == 0x417fd8da && std::getenv("GOW2018_TILES58") != nullptr;
+}
+inline bool remap58(std::vector<W>& code) {
+    if (code.size() != 4799 || code[3] != 752) return false;
+    W hash = 2166136261u;
+    for (W word : code) hash = (hash ^ word) * 16777619u;
+    if (hash != 0x0b5c826au) return false;
+    // This exact module has u32 type 10, bool type 3, lane 186,
+    // group origin (202,207), tile height 221 and constants 2,3,7.
+    // Rename only the two swizzled sums. All uses, including bounds
+    // tests and linear indices, see the same selected coordinates.
+    constexpr W add = (5u << 16) | 128u;
+    constexpr W select = (6u << 16) | 169u;
+    if (code[1429] != add || code[1434] != add ||
+        code[1431] != 222 || code[1436] != 223) return false;
+    code[1431] = 752;
+    code[1436] = 753;
+    code.insert(code.begin() + 1439, {
+        add, 10, 754, 207, 195,
+        (5u << 16) | 170u, 3, 755, 754, 221, // baseY + 2 == tile height
+        (5u << 16) | 199u, 10, 756, 186, 284, // lane & 7
+        (5u << 16) | 194u, 10, 757, 186, 197, // lane >> 3
+        add, 10, 758, 202, 756,
+        add, 10, 759, 207, 757,
+        select, 10, 222, 755, 758, 752,
+        select, 10, 223, 755, 759, 753
+    });
+    code[3] = 760;
+    return true;
+}
+
 inline bool candidate(uint64_t id) {
+    if (tiles58(id)) return true;
     if(!enabled())return false;
     for(auto entry:entries)if(entry.shader==id)return true;
     return false;
 }
 inline void prepare(std::vector<W>& code,uint64_t id) {
+    if (tiles58(id)) {
+        const bool patched = remap58(code);
+        std::fprintf(stderr, "GOW58 tile list shader=%08x remapped=%d words=%zu\n",
+                     W(id), int(patched), code.size());
+        return;
+    }
     if(!candidate(id))return;
     W signature=2166136261u;
     for(auto w:code)signature=(signature^w)*16777619u;
