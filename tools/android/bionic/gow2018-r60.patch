@@ -1,0 +1,84 @@
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -1396,7 +1396,6 @@
+             });
+         }
+     }
+-    pipeline->BindResources(set_writes, push_data);
+     // gow3: jitter geometry drawn with the scene depth, not full-screen passes (a shifted
+     // full-screen quad leaves an edge column unwritten).
+     draw_jitter = {};
+@@ -1410,6 +1409,9 @@
+     const auto zpass_query = predication.PrepareDrawQuery();
+     const auto predicate_state = predication.CapturePredicate();
+     scheduler.BeginRendering(state);
++    // R60: BeginRendering may invalidate R59F's descriptor/push cache.
++    // Bind after that transition so the first draw seeds the correct scope.
++    pipeline->BindResources(set_writes, push_data);
+ 
+     const auto& vs_info = pipeline->GetStage(Shader::SwStage::Vertex);
+     const auto& fetch_shader = pipeline->GetFetchShader();
+@@ -1626,7 +1628,6 @@
+     push_data.xoffset *= target_scale[0];
+     push_data.yscale *= target_scale[1];
+     push_data.yoffset *= target_scale[1];
+-    pipeline->BindResources(set_writes, push_data);
+     draw_jitter = {};
+     if (upscaler->Enabled() && db_desc.first && db_desc.first == camera_motion->Depth()) {
+         draw_jitter = upscaler->Jitter();
+@@ -1642,6 +1643,9 @@
+     const auto zpass_query = predication.PrepareDrawQuery();
+     const auto predicate_state = predication.CapturePredicate();
+     scheduler.BeginRendering(state);
++    // R60: BeginRendering may invalidate R59F's descriptor/push cache.
++    // Bind after that transition so the first draw seeds the correct scope.
++    pipeline->BindResources(set_writes, push_data);
+ 
+     ASSERT(stride == (is_indexed ? sizeof(VkDrawIndexedIndirectCommand)
+                                  : sizeof(VkDrawIndirectCommand)));
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.cpp
+@@ -2,6 +2,8 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include <span>
++#include <cstdio>
++#include <cstdlib>
+ 
+ #include <boost/container/small_vector.hpp>
+ #include <boost/container/static_vector.hpp>
+@@ -91,7 +93,34 @@
+         }
+         if(!eligible59)break;
+     }
++    // Opt-in trace: distinguish eligibility from equality, without relaxing either.
++    static const bool trace60=[] {
++        const char* flag=std::getenv("GOW60_DESC_TRACE");
++        return flag && flag[0]=='1';
++    }();
++    unsigned reason60=0;
++    if (trace60 && !IsCompute()) {
++        if (!uses_push_descriptors) reason60=1;
++        else if (!scheduler.CanRepeatDesc59()) reason60=2;
++        else if (set_writes.empty()) reason60=3;
++        else if (!eligible59) reason60=4;
++        else if (!dc59.valid) reason60=5;
++        else if (!dc59.size) reason60=6;
++        else if (dc59.last!=layout) reason60=7;
++        else if (dc59.size!=dc59.used) reason60=8;
++        else reason60=9; // equal shape; exact memcmp decides.
++    }
+     bool same59=dc59.same(layout,eligible59);
++    if (trace60 && !IsCompute()) {
++        static thread_local unsigned counts60[10]{}, calls60=0;
++        ++counts60[same59 ? 0 : reason60];
++        if (++calls60%4096==0) {
++            std::fprintf(stderr,"GOW60_DESC total=%u hit=%u noPush=%u scope=%u empty=%u "
++                "unsupported=%u overflow=%u first=%u layout=%u words=%u data=%u\n",
++                calls60,counts60[0],counts60[1],counts60[2],counts60[3],counts60[4],
++                counts60[5],counts60[6],counts60[7],counts60[8],counts60[9]);
++        }
++    }
+     if (auto* p=GpuProfiler::Get(); p && p->Records(&scheduler) && p->Sampling() && !IsCompute()) {
+         auto& row=p->Row59();
+         ++row.descCalls;row.descIdentical+=same59;

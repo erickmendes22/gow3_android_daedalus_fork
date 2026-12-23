@@ -51,6 +51,9 @@ if [ "${1:-game}" = game ] && [ "$turnip" = custom ]; then
        grep -aFq 'GOW55 UCHE' "$custom"; then
         profile59=1
         echo 'GOW59F companion profile detected'
+        if grep -aFq 'GOW60 compiler mode=' "$custom"; then
+            echo 'GOW60 companion portable compiler detected'
+        fi
     fi
     # Keep the old layout with any other imported ZIP for paired device tests.
     if [ "$driver_key" = "b04b4a7c161f7aeb4e2cc4c942ca00235cce4c5f47bac0aa58e2f6b46c308297" ] || [ "$driver_key" = "56166d0d906f9540df2781685a5d73123d921626f573e4b149423773eb9cd974" ] || [ "$profile59" = 1 ]; then
@@ -105,6 +108,7 @@ if [ "$(setting gow2018_filter_alpha)" = 0 ]; then export GOW2018_FILTER_ALPHA=0
 if [ "$(setting gow2018_filter_add)" = 0 ]; then export GOW2018_FILTER_ADD=0; fi
 export GOW2018_BATCH_BUFFERS=1
 export GOW3_READBACK_LINEAR=0 GOW3_READBACKS=0 GOW2018_ASYNC_FAULT=0 GOW2018_BALANCED=0
+export GOW60_DESC_TRACE=1
 export GOW2018_LIGHT_MASK=1 GOW2018_HDR_PIPELINE=1 GOW2018_PREFETCH=0
 if [ "$(setting gow2018_readback_mode)" = 3 ]; then
     export GOW3_READBACKS=1 GOW2018_BALANCED=1 GOW2018_LIGHT_MASK=0 GOW2018_HDR_PIPELINE=0
@@ -116,7 +120,7 @@ if [ "$(setting gow2018_test_pipe)" = 0 ]; then export GOW3_DRAW_PIPE=0; fi
 [ -r "$runtime/parallel/libgow3gpu.so" ] || { echo 'Missing graphics runtime' >&2; exit 2; }
 export LD_LIBRARY_PATH="$runtime/parallel:$LD_LIBRARY_PATH"
 echo "GOW2018 readback: mode=$GOW3_READBACKS linearImages=$GOW3_READBACK_LINEAR asyncFault=$GOW2018_ASYNC_FAULT prefetch=$GOW2018_PREFETCH balanced=$GOW2018_BALANCED lightMask=$GOW2018_LIGHT_MASK hdrPipeline=$GOW2018_HDR_PIPELINE"
-echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH parallel=$GOW3_DRAW_PIPE extraKiB=192 inline=1 renderer=R59F"
+echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH parallel=$GOW3_DRAW_PIPE extraKiB=192 inline=1 renderer=R60"
 export GOW2018_FILTER_GEOMETRY=1 GOW3_DEFERRED_READBACK=1 GOW2018_WAIT_SITES=1
 if [ "$(setting gow2018_filter_geometry)" = 0 ]; then export GOW2018_FILTER_GEOMETRY=0; fi
 
