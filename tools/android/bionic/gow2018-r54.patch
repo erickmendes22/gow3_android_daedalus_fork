@@ -214,18 +214,13 @@
      const auto us = lightUs.exchange(0);
 --- a/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
 +++ b/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
-@@ -397,7 +397,10 @@
-             return;
-         }
-     }
+@@ -397,2 +397,5 @@
 -    if (early && !fault) early->epoch.fetch_add(1, std::memory_order_release);
 +    if (early && !fault) {
 +        early->epoch.fetch_add(1, std::memory_order_release);
 +        GowGraphicsLog::invalid54.fetch_add(1, std::memory_order_relaxed);
 +    }
      static const u64 window = [] {
-         const char* env = std::getenv("GOW3_FAULT_WINDOW");
-         const u64 kib = env ? std::strtoull(env, nullptr, 10) : 256;
 @@ -422,6 +425,7 @@
          }
      }, fuse ? window : 0, lighting);
