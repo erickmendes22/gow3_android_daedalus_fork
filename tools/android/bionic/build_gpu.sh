@@ -44,37 +44,37 @@ cp "$build/libgow3gpu.so" "$out/lib/"
 # optional parallel renderer and restore the checkout even on build failure.
 (
     variant=tools/android/bionic/gow2018-parallel.patch
-    git apply --check "$variant"
-    git apply "$variant"
-    trap 'git apply -R "$variant"' EXIT
+    git apply --recount --check "$variant"
+    git apply --recount "$variant"
+    trap 'git apply --recount -R "$variant"' EXIT
     extra=tools/android/bionic/gow2018-r54.patch
     git apply --check "$extra"
     git apply "$extra"
-    trap 'git apply -R "$extra"; git apply -R "$variant"' EXIT
+    trap 'git apply -R "$extra"; git apply --recount -R "$variant"' EXIT
     work=tools/android/bionic/gow2018-r55.patch
     git apply --check "$work"
     git apply "$work"
-    trap 'git apply -R "$work"; git apply -R "$extra"; git apply -R "$variant"' EXIT
+    trap 'git apply -R "$work"; git apply -R "$extra"; git apply --recount -R "$variant"' EXIT
     next=tools/android/bionic/gow2018-r56.patch
     git apply --check "$next"
     git apply "$next"
-    trap 'git apply -R "$next"; git apply -R "$work"; git apply -R "$extra"; git apply -R "$variant"' EXIT
+    trap 'git apply -R "$next"; git apply -R "$work"; git apply -R "$extra"; git apply --recount -R "$variant"' EXIT
     final57=tools/android/bionic/gow2018-r57.patch
     git apply --check "$final57"
     git apply "$final57"
-    trap 'git apply -R "$final57"; git apply -R "$next"; git apply -R "$work"; git apply -R "$extra"; git apply -R "$variant"' EXIT
+    trap 'git apply -R "$final57"; git apply -R "$next"; git apply -R "$work"; git apply -R "$extra"; git apply --recount -R "$variant"' EXIT
     r59=tools/android/bionic/gow2018-r59.patch
     git apply --check "$r59"
     git apply "$r59"
-    trap 'git apply -R "$r59"; git apply -R "$final57"; git apply -R "$next"; git apply -R "$work"; git apply -R "$extra"; git apply -R "$variant"' EXIT
+    trap 'git apply -R "$r59"; git apply -R "$final57"; git apply -R "$next"; git apply -R "$work"; git apply -R "$extra"; git apply --recount -R "$variant"' EXIT
     r60=tools/android/bionic/gow2018-r60.patch
     git apply --check "$r60"
     git apply "$r60"
-    trap 'git apply -R "$r60"; git apply -R "$r59"; git apply -R "$final57"; git apply -R "$next"; git apply -R "$work"; git apply -R "$extra"; git apply -R "$variant"' EXIT
+    trap 'git apply -R "$r60"; git apply -R "$r59"; git apply -R "$final57"; git apply -R "$next"; git apply -R "$work"; git apply -R "$extra"; git apply --recount -R "$variant"' EXIT
     r61=tools/android/bionic/gow2018-r61.patch
     git apply --check "$r61"
     git apply "$r61"
-    trap 'git apply -R "$r61"; git apply -R "$r60"; git apply -R "$r59"; git apply -R "$final57"; git apply -R "$next"; git apply -R "$work"; git apply -R "$extra"; git apply -R "$variant"' EXIT
+    trap 'git apply -R "$r61"; git apply -R "$r60"; git apply -R "$r59"; git apply -R "$final57"; git apply -R "$next"; git apply -R "$work"; git apply -R "$extra"; git apply --recount -R "$variant"' EXIT
     cmake --build "$build" --target gow3gpu --parallel "${GOW3_JOBS:-2}" -- -k 0
     mkdir -p "$out/parallel"
     cp "$build/libgow3gpu.so" "$out/parallel/"
