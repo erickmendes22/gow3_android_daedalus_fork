@@ -34,6 +34,7 @@ internal fun ModsScreen() {
         if (!failed) ini = ini + changes
     }
 
+    val fps = ini["fps_limit"] ?: "60"
     val shadows = ini["gow2018_shadows"] ?: "sun"
     val fogOff = ini["gow2018_fog_off"] != "0"
     val low = ini["gow2018_low"] == "1"
