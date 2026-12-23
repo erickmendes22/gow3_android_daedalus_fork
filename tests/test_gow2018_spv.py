@@ -41,13 +41,15 @@ int main(){
                 for shader in ("before.spv","after.spv"):
                     subprocess.run([validator,"--target-env","vulkan1.1",shader],cwd=d,check=True)
 
-    def test_export_is_opt_in(self):
+    def test_export_option_is_removed_from_launcher_runner(self):
         root = pathlib.Path(__file__).resolve().parents[1]
         src = (root / "tools/android/bionic/run-bionic.sh").read_text()
         section = src[src.index("unset GOW2018_SPV_DIR"):src.index("export GOW2018_CAPTURE_DIR=")]
+        self.assertNotIn("setting gow2018_spv_export", section)
+        self.assertNotIn("export GOW2018_SPV_DIR=", section)
         script = 'set -eu\nsetting() { echo "$pref"; }\n' + section
         with tempfile.TemporaryDirectory() as d:
             marker = pathlib.Path(d) / "diagnostics/r49-shaders/include"
             for mode,pref in [("game",""),("game","1"),("game","0"),("game","1"),("vulkan","1")]:
                 subprocess.run(["sh","-c",script,"test",mode],check=True,env={"files":d,"pref":pref})
-                self.assertEqual(marker.exists(),mode=="game" and pref=="1")
+                self.assertFalse(marker.exists())

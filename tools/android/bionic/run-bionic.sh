@@ -2,6 +2,8 @@
 # Experimental Android/Bionic runtime. No Debian, X server or Linux loader.
 set -eu
 files=${FXD_FILES:?FXD_FILES must identify the app private files directory}
+action=${1:-game}
+case "$action" in game|precompile|vulkan) ;; *) echo "Invalid Bionic action: $action" >&2; exit 2 ;; esac
 base="$files/gow3port"
 runtime="$base/arm64"
 python="$runtime/python/bin/python3.13"
@@ -42,7 +44,7 @@ echo "Bionic Vulkan selection: $turnip${GOW3_VULKAN_DRIVER:+ ($GOW3_VULKAN_DRIVE
 profile59=0
 # Keep cache recovery separate from game data, saves and readback selection.
 # Only run before the game, never on the launcher's Vulkan capability probe.
-if [ "${1:-game}" = game ] && [ "$turnip" = custom ]; then
+if { [ "$action" = game ] || [ "$action" = precompile ]; } && [ "$turnip" = custom ]; then
     driver_dir=${custom%/*}
     driver_key=${driver_dir##*/}
     if grep -aFq 'GOW59F compiler total=' "$custom" &&
@@ -69,7 +71,7 @@ if [ "${1:-game}" = game ] && [ "$turnip" = custom ]; then
     case "$driver_key" in
         ''|*[!0-9a-fA-F]*) driver_key= ;;
     esac
-    if [ "${#driver_key}" = 64 ]; then
+    if [ "$action" = game ] && [ "${#driver_key}" = 64 ]; then
         previous="$files/diagnostics/logs/previous-game.log"
         gpu_root="$files/gpu-recovery/$driver_key"
         level=0
@@ -108,12 +110,15 @@ export GOW3_IME_FILE="$base/ime.request" GOW3_AUDIO_FIFO="$base/audio.fifo"
 export GOW3_PRESENT_SOCKET="$base/present.sock"
 export GOW2018_SHADER_TABLES=1
 export GOW3_BACKGROUND_WARMUP=0
-if [ "$(setting gow2018_pipeline_precompile)" = 1 ]; then
-    export GOW3_PARALLEL_WARMUP=1
-    echo 'GOW2018 pipeline precompile: parallel warm-up of saved pipelines before gameplay'
+if [ "$action" = precompile ]; then
+    export GOW3_PARALLEL_WARMUP=1 GOW3_PIPELINE_BINARIES=0
+    export GOW3_PRECOMPILE_ONLY=1 GOW3_PRECOMPILE_RESULT="$files/diagnostics/pipeline-precompile.result"
+    mkdir -p "$files/diagnostics"
+    rm -f "$GOW3_PRECOMPILE_RESULT" "$GOW3_PRECOMPILE_RESULT.tmp"
+    echo 'GOW2018 offline pipeline compilation: saved pipelines only; guest eboot will not run'
 else
-    export GOW3_PARALLEL_WARMUP=0
-    echo 'GOW2018 pipeline precompile: serial warm-up before gameplay'
+    export GOW3_PARALLEL_WARMUP=1
+    echo 'GOW2018 pipeline warm-up: parallel and always enabled'
 fi
 export GOW2018_FILTER_ALPHA=1 GOW2018_FILTER_ADD=1
 if [ "$(setting gow2018_filter_alpha)" = 0 ]; then export GOW2018_FILTER_ALPHA=0; fi
@@ -127,11 +132,12 @@ if [ "$(setting gow2018_readback_mode)" = 3 ]; then
 fi
 export GOW2018_CONST1K=0 GOW2018_UPLOAD=0 GOW2018_BATCH4=0 GOW2018_LABELS=0 GOW2018_IB=0 GOW2018_URGENT=0
 export GOW2018_INLINE_CONSTANTS=1 GOW3_DRAW_PIPE=1
-if [ "$(setting gow2018_test_pipe)" = 0 ]; then export GOW3_DRAW_PIPE=0; fi
+export GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-512}"
 [ -r "$runtime/parallel/libgow3gpu.so" ] || { echo 'Missing graphics runtime' >&2; exit 2; }
 export LD_LIBRARY_PATH="$runtime/parallel:$LD_LIBRARY_PATH"
 echo "GOW2018 readback: mode=$GOW3_READBACKS linearImages=$GOW3_READBACK_LINEAR asyncFault=$GOW2018_ASYNC_FAULT prefetch=$GOW2018_PREFETCH balanced=$GOW2018_BALANCED lightMask=$GOW2018_LIGHT_MASK hdrPipeline=$GOW2018_HDR_PIPELINE"
-echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH parallel=$GOW3_DRAW_PIPE extraKiB=192 inline=1 renderer=R62"
+echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE extraKiB=192 inline=1 renderer=R67"
+echo "GOW2018 CPU memory fault window: ${GOW3_FAULT_WINDOW} KiB"
 export GOW2018_FILTER_GEOMETRY=1 GOW3_DEFERRED_READBACK=1 GOW2018_WAIT_SITES=1
 if [ "$(setting gow2018_filter_geometry)" = 0 ]; then export GOW2018_FILTER_GEOMETRY=0; fi
 
@@ -151,26 +157,15 @@ fi
 echo "GOW2018 profile: turnip=$use_tu shaderTables=$GOW2018_SHADER_TABLES readbacks=$GOW3_READBACKS TU_DEBUG=${TU_DEBUG:-unset} orderedSplit=0"
 # Preserve the validated R42 path even when a stale DMA preference exists.
 export GOW3_DIRECT_MEMORY_ACCESS=0 GOW2018_MATERIAL_VRS=0 GOW3_GPU_PROFILE=0
-if [ "${1:-game}" = game ]; then
+if [ "$action" = game ]; then
     if [ "$(setting gow2018_gpu_timing)" != 0 ]; then export GOW3_GPU_PROFILE=1; fi
 fi
 echo "GOW2018 GPU tracking: timing=$GOW3_GPU_PROFILE materialVrs=$GOW2018_MATERIAL_VRS dma=$GOW3_DIRECT_MEMORY_ACCESS"
 export GOW3_COPY_GPU_BUFFERS=1
 unset GOW2018_SPV_DIR
 rm -f "$files/diagnostics/r49-shaders/include"
-if [ "${1:-game}" = game ] && [ "$(setting gow2018_spv_export)" = 1 ]; then
-    export GOW2018_SPV_DIR="$files/diagnostics/r49-shaders"
-    if mkdir -p "$GOW2018_SPV_DIR"; then
-        rm -f "$GOW2018_SPV_DIR"/*.spv "$GOW2018_SPV_DIR"/window-*.csv "$GOW2018_SPV_DIR"/*.tmp
-        : > "$GOW2018_SPV_DIR/include"
-        export GOW3_GPU_PROFILE=1
-        echo "GOW49 dynamic shader capture enabled, paired GPU timestamps"
-    else
-        unset GOW2018_SPV_DIR
-    fi
-fi
 export GOW2018_CAPTURE_DIR="${GOW2018_CAPTURE_DIR:-$files/diagnostics/logs/gpu-capture}"
-if [ "${1:-game}" = game ]; then
+if [ "$action" = game ] || [ "$action" = precompile ]; then
     unset GOW2018_SCHEDULE57 GOW2018_LAYOUT57
     if [ "${driver_key:-}" = "56166d0d906f9540df2781685a5d73123d921626f573e4b149423773eb9cd974" ] || [ "$profile59" = 1 ]; then
         export GOW2018_SCHEDULE57=1
@@ -181,12 +176,11 @@ if [ "${1:-game}" = game ]; then
         export GOW2018_TILES58=1
     fi
     echo "GOW58 tiles=${GOW2018_TILES58:-0}"
-    if [ "${render57:-720p}" = 720p ] && [ "$(setting gow2018_layout57)" != 0 ]; then
+    if [ "${render57:-720p}" = 720p ]; then
         export GOW2018_LAYOUT57=1
     fi
     echo "GOW57 schedule=${GOW2018_SCHEDULE57:-0} layout=${GOW2018_LAYOUT57:-0}"
     export GOW2018_EXPAND56=0
-    if [ "$(setting gow2018_compat_views56)" = 1 ]; then unset GOW2018_UBWC54; fi
     export GOW2018_SELECTIVE_VRS55=0
     if [ "$use_tu" = 1 ] && [ "$(setting gow2018_selective_vrs55)" = 1 ]; then
         export GOW2018_SELECTIVE_VRS55=1
@@ -203,7 +197,7 @@ if [ "${1:-game}" = game ]; then
 fi
 rm -f "$GOW2018_CAPTURE_DIR/request"
 probe="$runtime/bin/gow3-probe"
-case ${1:-game} in vulkan) exec "$probe" --vulkan-only ;; esac
+case "$action" in vulkan) exec "$probe" --vulkan-only ;; esac
 out="$base/out"
 mkdir -p "$out"
 # GOW3_GAME_DIR: the game's folder (eboot.bin, sce_module, sce_sys). Default: gow3port/game.

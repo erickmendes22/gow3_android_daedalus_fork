@@ -2,6 +2,7 @@
 // see runtime_memory.c), to find which one changes rendering without restarting.
 #pragma once
 #include <atomic>
+#include <array>
 #include <csetjmp>
 #include <chrono>
 #include <cstdint>
@@ -95,7 +96,8 @@ inline std::atomic<std::uint64_t> gpu_frames{0};
 /// Wall time spent in operations suspected of stalls (ns, all threads).
 inline std::atomic<std::uint64_t> t_resident{0}, t_protect{0}, t_image_create{0}, t_refresh{0},
     t_staging{0}, t_host_wait{0}, t_copy{0}, copy_bytes{0}, t_read_faults{0}, read_faults{0},
-    t_write_faults{0}, t_copy_cpu{0}, copy_sys_us{0}, copy_minflt{0}, t_gc{0}, t_readback_wait{0};
+    t_write_faults{0}, write_signal_faults{0}, t_copy_cpu{0}, copy_sys_us{0}, copy_minflt{0},
+    t_gc{0}, t_readback_wait{0};
 /// Diagnostics are collected only with GOW3_FRAME_STATS=1.
 inline const bool enabled = [] {
     const char* env = std::getenv("GOW3_FRAME_STATS");
@@ -135,6 +137,13 @@ struct WaitTimer {
 /// GPU thread rusage, refreshed after each graphics submission.
 inline std::atomic<std::uint64_t> gpu_sys_us{0}, gpu_user_us{0}, gpu_invol_switches{0},
     gpu_vol_switches{0}, gpu_minor_faults{0};
+/// CPU time of the GPU command thread, attributed to the CPU active at each submission sample.
+/// This is sampled residency, not system-wide per-core utilization.
+inline std::array<std::atomic<std::uint64_t>, 64> gpu_core_ns{};
+inline std::atomic<std::uint64_t> gpu_core_samples{0}, gpu_core_unmapped_ns{0};
+/// Sampled (1/256) duration and byte count for direct small constant copies.
+inline std::atomic<std::uint64_t> inline_copy_calls{0}, inline_copy_sampled_ns{0},
+    inline_copy_sampled_bytes{0}, inline_copy_samples{0};
 /// Protection faults (signals) taken by the GPU thread itself.
 inline std::atomic<std::uint64_t> gpu_signal_faults{0};
 /// Protection changes: calls and pages, those removing write access (TLB shootdowns) apart.

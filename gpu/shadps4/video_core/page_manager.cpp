@@ -76,6 +76,7 @@ struct PageManager::Impl {
             Gow3Stats::gpu_signal_faults.fetch_add(1, std::memory_order_relaxed);
         }
         if (Common::IsWriteError(context)) {
+            Gow3Stats::write_signal_faults.fetch_add(1, std::memory_order_relaxed);
             Gow3Stats::Timer timer{Gow3Stats::t_write_faults};
             return rasterizer->OnWriteFault(addr, is_gpu_thread);
         } else {

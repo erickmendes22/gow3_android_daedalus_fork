@@ -30,6 +30,7 @@
 #include <cmath>
 #include <csetjmp>
 #include <cstring>
+#include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
@@ -163,7 +164,8 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
     Gow3Overlay::Init(instance, swapchain.GetSurfaceFormat().format, num_images);
 
     const bool binary_cache = EmulatorSettingsImpl::Flag("GOW3_PIPELINE_BINARIES", true) &&
-                              EmulatorSettings.IsPipelineCacheEnabled();
+                              EmulatorSettings.IsPipelineCacheEnabled() &&
+                              !std::getenv("GOW3_PRECOMPILE_ONLY");
     const bool capture_only = EmulatorSettingsImpl::Flag("GOW3_PIPELINE_BINARY_ISOLATED", false) &&
                               EmulatorSettingsImpl::Flag("GOW3_PIPELINE_CAPTURE_ONLY", false);
     if (UseOnDemandPipelines(binary_cache, instance.GetPipelineBinaryGlobalKey().keySize != 0,
@@ -176,14 +178,15 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
     // progress). Otherwise rebuilding them takes up to minutes before the first game frame:
     // show what is happening instead of a black window.
     const char* background_warmup = std::getenv("GOW3_BACKGROUND_WARMUP");
-    if ((!background_warmup || *background_warmup != '0') &&
+    if (!std::getenv("GOW3_PRECOMPILE_ONLY") &&
+        (!background_warmup || *background_warmup != '0') &&
         rasterizer->GetPipelineCache().StartBackgroundWarmUp()) {
         return;
     }
     Gow3Overlay::SetLoading(true, 0, 0);
     PresentLoadingFrame();
     auto last = std::chrono::steady_clock::now();
-    rasterizer->GetPipelineCache().WarmUp([&](u32 done, u32 total) {
+    const auto warmup_result = rasterizer->GetPipelineCache().WarmUp([&](u32 done, u32 total) {
         const auto now = std::chrono::steady_clock::now();
         if (now - last < std::chrono::milliseconds(250)) {
             return;
@@ -193,6 +196,35 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
         PresentLoadingFrame();
     });
     Gow3Overlay::SetLoading(false, 0, 0);
+
+    // Offline cache preparation starts the Vulkan renderer and rebuilds only persisted pipeline
+    // keys. The runner exits from here, before the probe enters the guest eboot. Sync is required
+    // so the driver's compiled pipeline cache is persisted before the short-lived process ends.
+    if (std::getenv("GOW3_PRECOMPILE_ONLY")) {
+        auto& cache = rasterizer->GetPipelineCache();
+        cache.Sync();
+        const bool complete = warmup_result.profile_compatible && warmup_result.total > 0 &&
+                              warmup_result.loaded == warmup_result.total;
+        const char* status = !warmup_result.profile_compatible || warmup_result.total == 0
+                                 ? "empty-or-incompatible"
+                                 : (complete ? "complete" : "partial");
+        if (const char* result_path = std::getenv("GOW3_PRECOMPILE_RESULT")) {
+            const std::string path{result_path};
+            const std::string temporary = path + ".tmp";
+            std::ofstream report{temporary, std::ios::trunc};
+            if (report) {
+                report << "status=" << status << '\n'
+                       << "loaded=" << warmup_result.loaded << '\n'
+                       << "total=" << warmup_result.total << '\n';
+                report.close();
+                std::rename(temporary.c_str(), path.c_str());
+            }
+        }
+        std::printf("GOW2018 offline pipeline compilation: status=%s loaded=%u total=%u guest=not-entered\n",
+                    status, warmup_result.loaded, warmup_result.total);
+        std::fflush(nullptr);
+        std::_Exit(complete ? 0 : 5);
+    }
 
 }
 

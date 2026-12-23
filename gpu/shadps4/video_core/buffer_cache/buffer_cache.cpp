@@ -257,7 +257,12 @@ void BufferCache::InvalidateMemory(VAddr device_addr, u64 size, bool assume_lock
     if (early && !fault) early->epoch.fetch_add(1, std::memory_order_release);
     static const u64 window = [] {
         const char* env = std::getenv("GOW3_FAULT_WINDOW");
-        const u64 kib = env ? std::strtoull(env, nullptr, 10) : 256;
+        // The R65 critical-scene trace showed long protection work across largely
+        // sequential streaming pages. A 512 KiB window halves protection-fault
+        // boundaries versus 256 KiB while adding at most one 512 KiB window of dirty
+        // coverage per discontiguous run. The launcher keeps this overridable
+        // for A/B validation on other scenes/devices.
+        const u64 kib = env ? std::strtoull(env, nullptr, 10) : 512;
         return std::bit_ceil(std::clamp<u64>(kib, 4, 1024)) * 1024;
     }();
     const bool extend = fault && window > TRACKER_BYTES_PER_PAGE &&
@@ -300,7 +305,21 @@ void BufferCache::SmallGuestCopy(const Gow3Copy::Item& item) {
     static const bool direct = EmulatorSettingsImpl::Flag("GOW2018_INLINE_CONSTANTS", false);
     if (direct && item.size <= 256 &&
         item.extra == reinterpret_cast<u64>(static_cast<Buffer*>(&stream_buffer))) {
+        static thread_local u32 sample_count = 0;
+        const bool sample = Gow3Stats::enabled && ((++sample_count & 255u) == 0);
+        const auto start = sample ? std::chrono::steady_clock::now()
+                                  : std::chrono::steady_clock::time_point{};
         item.run(item);
+        Gow3Stats::inline_copy_calls.fetch_add(1, std::memory_order_relaxed);
+        if (sample) {
+            const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now() - start).count();
+            Gow3Stats::inline_copy_sampled_ns.fetch_add(static_cast<u64>(elapsed) * 256,
+                                                         std::memory_order_relaxed);
+            Gow3Stats::inline_copy_sampled_bytes.fetch_add(item.size * 256,
+                                                            std::memory_order_relaxed);
+            Gow3Stats::inline_copy_samples.fetch_add(1, std::memory_order_relaxed);
+        }
         GowGraphicsLog::inlineCopies.fetch_add(1, std::memory_order_relaxed);
         return;
     }

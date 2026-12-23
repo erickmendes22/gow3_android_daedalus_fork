@@ -10,6 +10,7 @@
 
     <!-- 导航 -->
     <string name="nav_home">HOME</string>
+    <string name="nav_settings">SETTINGS</string>
     <string name="nav_about">ABOUT</string>
 
     <!-- Home 页 -->

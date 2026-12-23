@@ -87,7 +87,7 @@ index 58249c4..d2ad66b 100644
 +                reinterpret_cast<const unsigned char*>(&push_data)+push61.offset);
          });
      }
- 
+
 -    // Full consecutive push updates only. The actual descriptors, not the
 -    // guest resource addresses or an unchecked hash, determine equality.
 -    auto& dc59=scheduler.Descriptor59();
@@ -224,7 +224,7 @@ index 58249c4..d2ad66b 100644
      }
 -    if(same59)return;
 +    if(omitted61 && active_writes.empty())return;
- 
+
      // Bind descriptor set.
      if (set_writes.empty()) {
 @@ -137,14 +151,14 @@ void Pipeline::BindResources(DescriptorWrites& set_writes,
@@ -267,10 +267,10 @@ index 00ca80c..8b74994 100644
  #include "shader_recompiler/runtime_info.h"
  #include "video_core/renderer_vulkan/vk_common.h"
 +#include "video_core/renderer_vulkan/gow61_desc.h"
- 
+
  #include <boost/container/small_vector.hpp>
 +#include <vector>
- 
+
  namespace Shader {
  struct Info;
 @@ -71,6 +73,7 @@ protected:
@@ -286,7 +286,7 @@ index 4c9b327..d8a3968 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
 @@ -21,7 +21,7 @@
- 
+
  #include "gow3_toggles.h"
  #include "gow59_push.h"
 -#include "gow59_desc.h"

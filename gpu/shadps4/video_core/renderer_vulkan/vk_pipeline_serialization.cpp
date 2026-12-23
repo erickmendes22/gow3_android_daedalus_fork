@@ -909,9 +909,10 @@ bool PipelineCache::CheckCacheProfile() {
     return true;
 }
 
-void PipelineCache::WarmUp(const std::function<void(u32, u32)>& progress) {
+PipelineCache::WarmUpResult PipelineCache::WarmUp(
+    const std::function<void(u32, u32)>& progress) {
     if (!CheckCacheProfile()) {
-        return;
+        return {};
     }
 
     u32 num_pipelines{};
@@ -995,6 +996,7 @@ void PipelineCache::WarmUp(const std::function<void(u32, u32)>& progress) {
     }
 
     Storage::DataBase::Instance().FinishPreload();
+    return {num_pipelines, num_total_pipelines, true};
 }
 
 void PipelineCache::StartOnDemand() {

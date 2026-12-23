@@ -65,7 +65,7 @@ public final class GameActivity extends Activity {
     private volatile Process xvfb, game;
     private volatile int shmid=-1;
     private volatile boolean destroyed;
-    private boolean drawerOpen, displayOnly, startingX, hadError, swipeConsumed;
+    private boolean drawerOpen, displayOnly, precompileOnly, startingX, hadError, swipeConsumed;
     private float touchX, touchY;
     private boolean edgeGesture, imeOpen, imePolling;
     private final AtomicBoolean imeAnswered=new AtomicBoolean();
@@ -86,11 +86,14 @@ public final class GameActivity extends Activity {
             attrs.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             getWindow().setAttributes(attrs);
         }
-        displayOnly="x".equals(getIntent().getStringExtra("action"));
+        String action=getIntent().getStringExtra("action");
+        precompileOnly="precompile".equals(action);
+        displayOnly="x".equals(action) || precompileOnly;
         pad=new PadBridge(new File(BASE,"android-pad.state"));
         pad.setSwapFaceButtons(getSharedPreferences("gow3",MODE_PRIVATE).getBoolean("swap_square_triangle",false));
         audio=new AudioBridge(new File(BASE,"audio.fifo"));
         buildScreen();
+        if (precompileOnly) status.setText(UiText.get(this,"Preparing the saved shader pipeline cache offline…"));
         immersive();
     }
 
@@ -136,7 +139,10 @@ public final class GameActivity extends Activity {
             String result=Gow3Present.start(holder,BASE+"/present.sock","1".equals(setting("android_fullscreen")));
             Diagnostics.record(this,result);
             if (!result.startsWith("bridge running:")) throw new java.io.IOException(result);
-            if (!displayOnly && game==null && !startingX) {
+            if (precompileOnly && game==null && !startingX) {
+                startingX=true;
+                worker.execute(() -> startPipelinePrecompile());
+            } else if (!displayOnly && game==null && !startingX) {
                 startingX=true;
                 worker.execute(() -> {
                     Diagnostics.record(this,"Starting audio");
@@ -822,6 +828,64 @@ public final class GameActivity extends Activity {
                 }
             },"God of War (2018)-log"); log.setDaemon(true); log.start();
         } catch (Exception ex) { error(ex.toString()); }
+    }
+    /** Rebuilds the device-local saved Vulkan pipelines before any guest EBOOT code is entered. */
+    private void startPipelinePrecompile() {
+        if (destroyed) return;
+        if (!bionicRuntime()) { error("Offline pipeline compilation requires the Bionic runtime."); return; }
+        hadError=false;
+        File resultFile=new File(FILES,"diagnostics/pipeline-precompile.result");
+        resultFile.delete();
+        try {
+            File session=Diagnostics.nextRun(this);
+            Diagnostics.record(this,"Offline pipeline compilation requested. The guest EBOOT will not run.");
+            Process launched=process("/system/bin/sh",BASE+"/run-bionic.sh","precompile");
+            game=launched;
+            Thread log=new Thread(() -> {
+                try (BufferedReader r=new BufferedReader(new InputStreamReader(launched.getInputStream()));
+                     PrintWriter out=new PrintWriter(session)) {
+                    String line;
+                    while ((line=r.readLine())!=null) { out.println(line); out.flush(); }
+                    int code=launched.waitFor();
+                    String report=readPrecompileReport(resultFile);
+                    Diagnostics.record(this,"Offline pipeline compilation exit="+code+" "+report);
+                    if (game==launched) {
+                        game=null;
+                        startingX=false;
+                        if (code==0) {
+                            String done=report.isEmpty() ? "Offline shader cache compilation finished." : report;
+                            main.post(() -> { if (!destroyed) { status.setText(UiText.get(this,done)); status.setVisibility(View.VISIBLE); } });
+                        } else {
+                            String message=report.isEmpty()
+                                ? "Offline pipeline compilation failed. See the latest runtime log."
+                                : report;
+                            error(message);
+                        }
+                    }
+                } catch (Exception ex) {
+                    if (!destroyed && game==launched) error(ex.toString());
+                }
+            },"God of War (2018)-offline-precompile-log");
+            log.setDaemon(true);
+            log.start();
+        } catch (Exception ex) {
+            startingX=false;
+            error(ex.toString());
+        }
+    }
+    private String readPrecompileReport(File resultFile) {
+        try (BufferedReader reader=new BufferedReader(new java.io.FileReader(resultFile))) {
+            String state="", loaded="0", total="0";
+            for (String line; (line=reader.readLine())!=null;) {
+                if (line.startsWith("status=")) state=line.substring(7);
+                else if (line.startsWith("loaded=")) loaded=line.substring(7);
+                else if (line.startsWith("total=")) total=line.substring(6);
+            }
+            if ("complete".equals(state)) return "Offline pipeline cache ready: "+loaded+"/"+total+"; gameplay was not launched.";
+            if ("partial".equals(state)) return "Offline pipeline cache incomplete: "+loaded+"/"+total+" pipelines loaded. See the latest runtime log.";
+            if ("empty-or-incompatible".equals(state)) return "No compatible saved pipeline cache was found. Offline compilation needs a cache collected by an earlier run.";
+            return "Offline pipeline compilation did not produce a valid result. See the latest runtime log.";
+        } catch (Exception ignored) { return ""; }
     }
     private void error(String message) {
         Diagnostics.record(this,"ERROR "+message);

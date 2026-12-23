@@ -86,6 +86,43 @@ class LogArchiveTest {
     }
 
     @Test
+    fun `graphics summary ranks valid shader timings and estimates measured resolution cut`() {
+        val dir = tempDir()
+        val logs = makeLogs(dir)
+        File(logs, "android-game.log").writeText(
+            "GOW2018 profile: test\n" +
+                "GOW2018 CPU memory fault window: 512 KiB\n" +
+                "GOW2018 buffers: id=45 fusedFaults=22770\n" +
+                "Stall: 50.0 ms frame; waits: readback 0.0 ms\n" +
+                "       ms in: resident 0.0, protect 51.0, image create 0.0\n" +
+                "       GPU thread page faults 0 (process 14), protection faults 0; protect calls 236 (25052 pages)\n"
+        )
+        val work = File(logs, "work55").apply { mkdirs() }
+        val header = "frame,start_mono_us,kind,ps_or_cs,vs,targets,width,height,local_x,local_y,local_z,calls,zero_ticks,ns,stats_valid,ia_vertices,ia_primitives,vs_invocations,fs_invocations,cs_invocations,zero_work,groups,invalid_group_calls,direct_requested_groups,ns_per_vs,ns_per_fs,ns_per_cs,ns_per_group,zero_work_ns,work_without_ticks,timed_vs,timed_fs,timed_cs,timed_groups,vs_draw_ns,fs_draw_ns,cs_dispatch_ns"
+        File(work, "work55-0.csv").writeText(
+            "$header\n" +
+                "1,1,draw,00000000000000aa,0000000000000001,5,1280,720,0,0,0,10,0,4000000,1,1000,500,1000,100000,0,0,,,,0,40,0,,0,0,1000,100000,0,,0,4000000,0\n" +
+                "1,1,dispatch,00000000000000cc,0000000000000000,0,1280,720,8,8,1,2,0,800000,1,0,0,0,0,4096,0,64,0,64,,,,12500,0,0,0,0,4096,64,0,0,800000\n" +
+                "2,2,draw,00000000000000aa,0000000000000001,5,1280,720,0,0,0,8,0,2000000,1,900,450,900,50000,0,0,,,,0,40,0,,0,0,900,50000,0,,0,2000000,0\n" +
+                "2,2,draw,00000000000000bb,0000000000000002,1,640,360,0,0,0,1,0,900000,0,1,1,1,1000,0,0,,,,0,900,0,,0,0,1,1000,0,,0,900000,0\n"
+        )
+        File(logs, "graphics-summary.txt").writeText("stale summary\n")
+        val zip = File(dir, "summary.zip")
+        LogArchive.pack(logs, zip)
+        val entries = zipEntries(zip)
+        val summary = entries.getValue("logs/graphics-summary.txt")
+        assertTrue(summary.contains("Work55 per-shader timing | validFrames=2 validRows=3 invalidRows=1"))
+        assertTrue(summary.contains("00000000000000aa"))
+        assertTrue(summary.contains("Synthetic scene 720p->540p fragment estimate"))
+        assertTrue(summary.contains("cumulative=2.63ms/2 frames"))
+        assertTrue(summary.contains("Synthetic CPU fault-window estimate"))
+        assertTrue(summary.contains("configured=512 KiB; fused protection-window hits=22770 across 1 buffer reports"))
+        assertTrue(summary.contains("conservative saved=2.16ms/stall"))
+        assertTrue(summary.contains("extra dirty coverage=0KiB"))
+        assertFalse(summary.contains("stale summary"))
+    }
+
+    @Test
     fun `stamp uses the yyyyMMdd-HHmmss layout`() {
         assertTrue(LogArchive.stamp().matches(Regex("""\d{8}-\d{6}""")))
     }

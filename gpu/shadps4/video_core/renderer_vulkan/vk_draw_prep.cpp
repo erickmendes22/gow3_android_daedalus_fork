@@ -216,8 +216,13 @@ DrawPreparation::DrawPreparation(PipelineCache& pipeline_cache_)
     for (u32 i = 0; i < worker_count; ++i) {
         workers.emplace_back([this, i](std::stop_token stop) { WorkerLoop(stop, i); });
     }
-    std::printf("GPU: draw preparation workers: %u (+1 scanner, %u hardware threads)\n",
-                worker_count, Gow3Threads::Available());
+    if (worker_count) {
+        std::printf("GPU: draw preparation workers: %u + scanner (%u hardware threads)\n",
+                    worker_count, Gow3Threads::Available());
+    } else {
+        std::printf("GPU: speculative draw preparation disabled (%u hardware threads)\n",
+                    Gow3Threads::Available());
+    }
 }
 
 DrawPreparation::~DrawPreparation() {

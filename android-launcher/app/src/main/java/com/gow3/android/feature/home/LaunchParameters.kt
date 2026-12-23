@@ -38,16 +38,12 @@ import com.gow3.android.data.LaunchParams
 import com.gow3.android.ui.components.LauncherColors
 
 @Composable
-internal fun LaunchParameters(
+internal fun GameFoldersCard(
     gameDir: String?,
     updateDir: String?,
-    ini: Map<String, String>,
-    save: (String, String) -> Unit,
     onChooseGameFolder: () -> Unit,
     onChooseUpdateFolder: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val groups = LaunchParams.all.groupBy { it.groupRes }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -57,7 +53,7 @@ internal fun LaunchParameters(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text(stringResource(R.string.launch_parameters_title), color = LauncherColors.gold, fontFamily = FontFamily.Serif, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+        Text(stringResource(R.string.launch_parameters_group_game), color = LauncherColors.gold, fontFamily = FontFamily.Serif, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Text(stringResource(R.string.launch_parameters_group_game), color = LauncherColors.gold, fontFamily = FontFamily.Serif, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
             Row(
@@ -105,6 +101,23 @@ internal fun LaunchParameters(
             )
             Text(stringResource(R.string.update_folder_description), color = LauncherColors.textMuted, fontSize = 10.sp)
         }
+    }
+}
+
+@Composable
+internal fun LaunchSettings(ini: Map<String, String>, save: (String, String) -> Unit) {
+    val context = LocalContext.current
+    val groups = LaunchParams.all.groupBy { it.groupRes }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(LauncherColors.surface)
+            .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = 0.5f)), RoundedCornerShape(14.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(stringResource(R.string.launch_parameters_title), color = LauncherColors.gold, fontFamily = FontFamily.Serif, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
         groups.forEach { (titleRes, params) ->
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text(context.getString(titleRes), color = LauncherColors.gold, fontFamily = FontFamily.Serif, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)

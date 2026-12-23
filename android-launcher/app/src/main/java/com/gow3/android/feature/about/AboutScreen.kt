@@ -48,7 +48,6 @@ import com.gow3.android.ui.components.ScreenColumn
 internal fun AboutScreen(
     saves: SaveManager,
     logs: LogManager,
-    onChangeLanguage: (String) -> Unit,
 ) {
     val context = LocalContext.current
     var hasSaves by remember { mutableStateOf(SaveArchive.hasSaves(saves.savedataDir())) }
@@ -134,7 +133,6 @@ internal fun AboutScreen(
             Text(stringResource(R.string.about_third_party_licenses), color = LauncherColors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             Text("›", color = LauncherColors.gold, fontSize = 24.sp)
         }
-        LanguageSetting(onChangeLanguage)
     }
 }
 

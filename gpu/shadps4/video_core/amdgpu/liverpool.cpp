@@ -1477,6 +1477,29 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
             Gow3Stats::gpu_vol_switches.store(usage.ru_nvcsw, std::memory_order_relaxed);
             Gow3Stats::gpu_minor_faults.store(usage.ru_minflt, std::memory_order_relaxed);
         }
+#ifdef __ANDROID__
+        // Attribute command-thread CPU time to the CPU observed at each submission boundary.
+        // This is a low-rate residency sample, not a claim about total core utilization.
+        if (Gow3Stats::enabled) {
+            static thread_local std::uint64_t last_cpu_ns = 0;
+            timespec sample{};
+            if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &sample) == 0) {
+                const std::uint64_t now_ns = std::uint64_t(sample.tv_sec) * 1000000000ull +
+                                             std::uint64_t(sample.tv_nsec);
+                const int core = sched_getcpu();
+                if (last_cpu_ns && now_ns >= last_cpu_ns) {
+                    const std::uint64_t delta = now_ns - last_cpu_ns;
+                    if (core >= 0 && core < static_cast<int>(Gow3Stats::gpu_core_ns.size())) {
+                        Gow3Stats::gpu_core_ns[core].fetch_add(delta, std::memory_order_relaxed);
+                    } else {
+                        Gow3Stats::gpu_core_unmapped_ns.fetch_add(delta, std::memory_order_relaxed);
+                    }
+                    Gow3Stats::gpu_core_samples.fetch_add(1, std::memory_order_relaxed);
+                }
+                last_cpu_ns = now_ns;
+            }
+        }
+#endif
 #endif
     }
 

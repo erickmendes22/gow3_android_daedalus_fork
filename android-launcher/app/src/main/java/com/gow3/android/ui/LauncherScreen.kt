@@ -40,9 +40,10 @@ import com.gow3.android.data.SaveManager
 import com.gow3.android.feature.about.AboutScreen
 import com.gow3.android.feature.home.HomeScreen
 import com.gow3.android.feature.mods.ModsScreen
+import com.gow3.android.feature.settings.SettingsScreen
 import com.gow3.android.ui.components.LauncherColors
 
-private enum class LauncherTab { HOME, MODS, ABOUT }
+private enum class LauncherTab { HOME, MODS, SETTINGS, ABOUT }
 
 @Composable
 internal fun LauncherScreen(
@@ -57,6 +58,7 @@ internal fun LauncherScreen(
     saves: SaveManager,
     logs: LogManager,
     onChangeLanguage: (String) -> Unit,
+    onPrecompilePipelines: () -> Unit,
 ) {
     var selectedTab by remember { mutableIntStateOf(LauncherTab.HOME.ordinal) }
     val tab = LauncherTab.entries[selectedTab]
@@ -76,9 +78,10 @@ internal fun LauncherScreen(
                     .background(Brush.radialGradient(listOf(LauncherColors.backgroundTop, LauncherColors.backgroundBottom), radius = 950f)),
             )
             when (tab) {
-                LauncherTab.HOME -> HomeScreen(onStartGame, onChooseGameFolder, onChooseUpdateFolder, onInstallBasePkg, onInstallUpdatePkg, pkgInstallBusy, pkgInstallMessage, pkgGeneration, onChangeLanguage, logs)
+                LauncherTab.HOME -> HomeScreen(onStartGame, onChooseGameFolder, onChooseUpdateFolder, onInstallBasePkg, onInstallUpdatePkg, pkgInstallBusy, pkgInstallMessage, pkgGeneration, logs)
                 LauncherTab.MODS -> ModsScreen()
-                LauncherTab.ABOUT -> AboutScreen(saves, logs, onChangeLanguage)
+                LauncherTab.SETTINGS -> SettingsScreen(onChangeLanguage, onPrecompilePipelines)
+                LauncherTab.ABOUT -> AboutScreen(saves, logs)
             }
         }
     }
@@ -105,6 +108,7 @@ private fun BottomNavigation(selectedTab: LauncherTab, onTabSelected: (LauncherT
         ) {
             NavItem(LauncherTab.HOME, selectedTab == LauncherTab.HOME, stringResource(R.string.nav_home), "⌂", onTabSelected)
             NavItem(LauncherTab.MODS, selectedTab == LauncherTab.MODS, stringResource(R.string.nav_mods), "⚙", onTabSelected)
+            NavItem(LauncherTab.SETTINGS, selectedTab == LauncherTab.SETTINGS, stringResource(R.string.nav_settings), "☷", onTabSelected)
             NavItem(LauncherTab.ABOUT, selectedTab == LauncherTab.ABOUT, stringResource(R.string.nav_about), "ⓘ", onTabSelected)
         }
     }

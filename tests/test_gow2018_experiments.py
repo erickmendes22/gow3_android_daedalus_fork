@@ -17,6 +17,8 @@ class Experiments(unittest.TestCase):
         script = """set -eu
 runtime=$1
 shift
+action=$1
+shift
 setting() {
   case "$1" in
     gow2018_readback_mode) echo "$mode" ;;
@@ -40,7 +42,7 @@ done
             (variant / "libgow3gpu.so").touch()
             cases = list(itertools.product((0, 1, 2, 3, 4, 5, 9), (0, 1), (0, 1),
                                            (0, 1), (0, 1), (0, 1, 3, 14, 15), (0, 1, "missing")))
-            for action in ("game", "vulkan"):
+            for action in ("game", "precompile", "vulkan"):
                 out = subprocess.check_output(["sh", "-c", script, "test", temp, action],
                                               text=True, input="".join(" ".join(map(str, c))+"\n" for c in cases))
                 results = [x.split()[1:] for x in out.splitlines() if x.startswith("result ")]
@@ -49,7 +51,7 @@ done
                     mode, pipe, vrs, profile, tu, old, legacy = case
                     b = int(mode == 3)
                     game = int(action == "game")
-                    expected = [0, 0, 0, pipe, 0, 0, 0, b, 0, b, b, b, 1-b, 1-b, 0, game*profile, 0]
+                    expected = [0, 0, 0, 1, 0, 0, 0, b, 0, b, b, b, 1-b, 1-b, 0, game*profile, 0]
                     self.assertEqual(result, [str(variant), *map(str, expected)], case)
 
     def test_turnip_depth_preference(self):

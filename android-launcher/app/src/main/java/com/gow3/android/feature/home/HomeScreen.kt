@@ -1,7 +1,6 @@
 package com.gow3.android.feature.home
 
 import android.content.Context
-import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,8 +35,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.gow3.android.R
-import com.gow3.android.data.Gow3Ini
-import com.gow3.android.feature.about.LanguageSetting
 import com.gow3.android.ui.components.LauncherColors
 import com.gow3.android.ui.components.ScreenColumn
 import java.io.File
@@ -52,12 +49,10 @@ internal fun HomeScreen(
     pkgInstallBusy: Boolean,
     pkgInstallMessage: String?,
     pkgGeneration: Int,
-    onChangeLanguage: (String) -> Unit,
     logs: com.gow3.android.data.LogManager,
 ) {
     val context = LocalContext.current
 
-    var iniValues by remember { mutableStateOf(loadIni(context)) }
     var gameDir by remember(pkgGeneration) { mutableStateOf(currentGameDir(context)) }
     var updateDir by remember(pkgGeneration) { mutableStateOf(currentUpdateDir(context)) }
 
@@ -65,7 +60,6 @@ internal fun HomeScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                iniValues = loadIni(context)
                 gameDir = currentGameDir(context)
                 updateDir = currentUpdateDir(context)
             }
@@ -74,20 +68,13 @@ internal fun HomeScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    fun save(key: String, value: String) {
-        if (Gow3Ini.write(gow3IniFile(context), mapOf(key to value))) {
-            iniValues = iniValues + (key to value)
-        } else {
-            Toast.makeText(context, context.getString(R.string.settings_save_failed), Toast.LENGTH_SHORT).show()
-        }
-    }
-
     ScreenColumn(horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(10.dp))
         androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.gow2018_mark), null, Modifier.height(66.dp))
         Text(stringResource(R.string.gow2018_title), color = LauncherColors.textPrimary, fontFamily = FontFamily.Serif, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
         Text("CUSA07408   /   01.35", color = LauncherColors.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium, letterSpacing = 2.sp)
-        Text("ANDROID   ·   ARM64   /   0.1.0 R59", color = LauncherColors.gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "unknown"
+        Text("ANDROID   ·   ARM64   /   $version", color = LauncherColors.gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(28.dp))
         LaunchButton(onStartGame)
         Spacer(Modifier.height(12.dp))
@@ -111,7 +98,7 @@ internal fun HomeScreen(
             PkgAction(stringResource(R.string.log_export), { logs.exportFromGame() }, true, Modifier.weight(1f))
         }
         Spacer(Modifier.height(20.dp))
-        LaunchParameters(gameDir, updateDir, iniValues, ::save, onChooseGameFolder, onChooseUpdateFolder)
+        GameFoldersCard(gameDir, updateDir, onChooseGameFolder, onChooseUpdateFolder)
         GpuDriverCard()
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -121,8 +108,6 @@ internal fun HomeScreen(
         if (pkgInstallMessage != null) {
             Text(pkgInstallMessage, color = LauncherColors.textMuted, fontSize = 12.sp)
         }
-        Spacer(Modifier.height(16.dp))
-        LanguageSetting(onChangeLanguage)
         Spacer(Modifier.height(16.dp))
         Spacer(Modifier.height(24.dp))
     }
@@ -142,14 +127,6 @@ private fun PkgAction(label: String, action: () -> Unit, enabled: Boolean, modif
             .clickable(enabled = enabled, onClick = action)
             .padding(horizontal = 10.dp, vertical = 15.dp),
     )
-}
-
-/** launcher 的 gow3.ini 路径，即游戏、run-gow3.sh 和 GameActivity 读取的同一个文件。 */
-private fun gow3IniFile(context: Context): File = File(context.filesDir, "gow3port/gow3.ini")
-
-private fun loadIni(context: Context): Map<String, String> {
-    val config = gow3IniFile(context)
-    return Gow3Ini.read(java.io.File(config.parentFile, "gow3.default.ini")) + Gow3Ini.read(config)
 }
 
 private fun currentGameDir(context: Context): String? =

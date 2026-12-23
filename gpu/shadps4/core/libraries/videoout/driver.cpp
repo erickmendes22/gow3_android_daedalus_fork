@@ -516,6 +516,41 @@ void VideoOutDriver::Flip(const Request& req) {
                         Gow3Stats::tick_wait_ns.exchange(0) / (window * 1e7),
                         frames ? double(Gow3Stats::reduced_draws.exchange(0)) / frames : 0.0,
                         frames ? double(Gow3Stats::scene_draws.exchange(0)) / frames : 0.0);
+            static u64 last_write_fault_ns = 0, last_write_fault_count = 0;
+            const u64 write_fault_total = Gow3Stats::t_write_faults.load(std::memory_order_relaxed);
+            const u64 write_fault_ns = write_fault_total >= last_write_fault_ns
+                ? write_fault_total - last_write_fault_ns : 0;
+            const u64 write_fault_count_total = Gow3Stats::write_signal_faults.load(std::memory_order_relaxed);
+            const u64 write_fault_count = write_fault_count_total >= last_write_fault_count
+                ? write_fault_count_total - last_write_fault_count : 0;
+            last_write_fault_ns = write_fault_total;
+            last_write_fault_count = write_fault_count_total;
+            const u64 inline_calls = Gow3Stats::inline_copy_calls.exchange(0, std::memory_order_relaxed);
+            const u64 inline_ns = Gow3Stats::inline_copy_sampled_ns.exchange(0, std::memory_order_relaxed);
+            const u64 inline_bytes = Gow3Stats::inline_copy_sampled_bytes.exchange(0, std::memory_order_relaxed);
+            const u64 inline_samples = Gow3Stats::inline_copy_samples.exchange(0, std::memory_order_relaxed);
+            std::printf("GOW CPU hot paths: write-signal-faults=%llu handler-sum=%.2fms avg=%.2fus; inline-constant-copies=%llu sampled-wall=%.2fms estimated-bytes=%.2fMB samples=%llu\n",
+                static_cast<unsigned long long>(write_fault_count), write_fault_ns / 1e6,
+                write_fault_count ? double(write_fault_ns) / double(write_fault_count) / 1e3 : 0.0,
+                static_cast<unsigned long long>(inline_calls), inline_ns / 1e6,
+                inline_bytes / 1e6, static_cast<unsigned long long>(inline_samples));
+#ifdef __ANDROID__
+            if (Gow3Stats::enabled) {
+                char residency[1024]{};
+                size_t used = 0;
+                for (size_t core = 0; core < Gow3Stats::gpu_core_ns.size(); ++core) {
+                    const u64 ns = Gow3Stats::gpu_core_ns[core].exchange(0, std::memory_order_relaxed);
+                    if (!ns || used >= sizeof(residency)) continue;
+                    const int written = std::snprintf(residency + used, sizeof(residency) - used,
+                        "%s%zu=%.2fms", used ? " " : "", core, ns / 1e6);
+                    if (written > 0) used = std::min(sizeof(residency), used + size_t(written));
+                }
+                const u64 samples = Gow3Stats::gpu_core_samples.exchange(0, std::memory_order_relaxed);
+                const u64 unmapped = Gow3Stats::gpu_core_unmapped_ns.exchange(0, std::memory_order_relaxed);
+                std::printf("GOW CPU command-thread sampled core residency: %s samples=%llu unmapped=%.2fms; sampled CPU time, not system-wide core utilization\n",
+                    used ? residency : "no samples", static_cast<unsigned long long>(samples), unmapped / 1e6);
+            }
+#endif
             presenter->GetRasterizer().GetPipelineCache().ReportCompilerStats();
             Vulkan::WaitDiagnostics::Report();
             // Frame pacing: spread of the guest flip intervals (judder that the mean hides).

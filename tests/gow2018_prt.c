@@ -254,6 +254,9 @@ static const struct { uintptr_t offset; size_t size; } r63_requests[]={
     {0x25c6080000ULL,180224},
     {0x25c7840000ULL,98304},
     {0x25c9140000ULL,98304},
+    // R65 log: rejected because the exclusive guard ended at this tile's
+    // starting address (+0x4210000000).
+    {0x4210000000ULL,262144},
 };
 int main(void) {
     void *base=(void*)USER_MIN, *arena=(void*)0x1040000000ULL;

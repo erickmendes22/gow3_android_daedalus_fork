@@ -407,10 +407,11 @@ static void drop_range(uintptr_t start, uintptr_t end) {
 #define GOW_GUARD (UINT64_MAX-1)
 static uintptr_t guard_start, guard_end;
 static uintptr_t early_base, early_lo, early_hi;
-// R63: both crashes stream below the old +0x2600000000 guard.
-// Require every observed tile, including historical high streaming offsets.
+// R63: both crashes stream below the old +0x2600000000 guard. The latest
+// trace maps a 256 KiB tile starting exactly at +0x4210000000, so the
+// exclusive guard end must extend past that tile (not stop at its start).
 #define GOW_PRT_REQUIRED_LO UINT64_C(0x21b0000000)
-#define GOW_PRT_REQUIRED_HI UINT64_C(0x4210000000)
+#define GOW_PRT_REQUIRED_HI UINT64_C(0x4220000000)
 static int full_prt_window(uintptr_t lo, uintptr_t hi) {
     return lo<=GOW_PRT_REQUIRED_LO && hi>=GOW_PRT_REQUIRED_HI;
 }

@@ -26,6 +26,14 @@ class Profile(unittest.TestCase):
         with self.assertRaises(ValueError):
             g.verify(Path(__file__))
 
+    def test_low_load_mode_skips_compute_and_dof_passes(self):
+        writes = dict((at, new) for at, _old, new in
+                      g.plan('30', '540p', '0', '1', 'sun',
+                             'auto', '0', '0', '0'))
+        self.assertEqual(writes[0x315d68], bytes.fromhex('c605d138180200'))
+        self.assertEqual(writes[0x34749c], bytes.fromhex('31c090'))
+        self.assertEqual(writes[0x345b7d], bytes.fromhex('6690'))
+
     @unittest.skipUnless(os.getenv('GOW2018_GAME'),'requires local game and prepared directory')
     def test_actual_files(self):
         game=Path(os.environ['GOW2018_GAME'])
