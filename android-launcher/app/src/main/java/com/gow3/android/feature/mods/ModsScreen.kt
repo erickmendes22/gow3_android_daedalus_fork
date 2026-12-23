@@ -107,6 +107,11 @@ internal fun ModsScreen() {
         }
         Text(tr("Mede desenhos e despachos na GPU. Inclui tempos e shaders no ZIP de logs dos últimos 2 minutos. Pode reduzir o FPS. Reinicie o jogo para aplicar.",
             "Times draws and dispatches on the GPU. Includes timings and shaders from the last 2 minutes in the log ZIP. May reduce FPS. Restart to apply."),color=colors.textMuted)
+        Toggle(tr("Pré-compilar pipelines salvos antes do gameplay", "Precompile saved pipelines before gameplay"),ini["gow2018_pipeline_precompile"] == "1") {
+            save(mapOf("gow2018_pipeline_precompile" to if(it) "1" else "0"))
+        }
+        Text(tr("Compila em paralelo os pipelines que já estão no cache antes do primeiro quadro. Estados novos ainda compilam no primeiro uso. Usa CPU extra durante o carregamento; reinicie para aplicar.",
+            "Compiles cached pipelines in parallel before the first frame. New states still compile on first use. Uses extra CPU while loading; restart to apply."),color=colors.textMuted)
         Toggle(tr("Preparação paralela de desenhos", "Parallel draw preparation"), ini["gow2018_test_pipe"] != "0") {
             save(mapOf("gow2018_test_pipe" to if(it) "1" else "0"))
         }
