@@ -39,6 +39,7 @@ internal fun ModsScreen() {
     val low = ini["gow2018_low"] == "1"
     val reflections = ini["gow2018_reflections"] ?: "auto"
     val ao = ini["gow2018_ao"] != "0"
+    val dof = ini["gow2018_dof"] != "0"
     val ssr = ini["gow2018_ssr"] != "0"
     val aniso = ini["gow2018_aniso_cap"] ?: "0"
     val mip = ini["gow2018_mip_bias"] ?: "0"
@@ -160,6 +161,11 @@ internal fun ModsScreen() {
             Text(tr("SSAO desativado: SSR também usa o caminho desligado do jogo.",
                 "SSAO off: SSR also uses the game's disabled path."),color=colors.textMuted)
         }
+        Toggle(tr("Profundidade de campo (DOF) · experimental","Depth of field (DOF) · experimental"),dof) {
+            save(mapOf("gow2018_dof" to if(it) "1" else "0"))
+        }
+        Text(tr("Usa o caminho de câmera sem DOF; o passe de pós-processamento compartilhado continua ativo.",
+            "Uses the camera's no-DOF path; shared post-processing remains active."),color=colors.textMuted)
         Text(tr("Sombras","Shadows"),color=colors.gold)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
             for ((v,label) in listOf("all" to tr("Todas","All"),"sun" to tr("Só sol","Sun only"),"off" to tr("Sem","Off")))

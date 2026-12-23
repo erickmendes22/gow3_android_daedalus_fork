@@ -294,13 +294,15 @@ static void queue_hook(int kind, uintptr_t address, uint64_t size) {
 /* Runs queued GPU notifications; callers invoke it after dropping the lock. */
 static void flush_hooks(void) {
     for (;;) {
-        write_lock();
-        if (!pending_count) { write_unlock(); return; }
+        // No VMA mutation occurs here. Do not bump table_generation or
+        // invalidate GPU region caches for each streamed notification.
+        if (!exclusive_depth) pthread_rwlock_wrlock(&lock);
+        if (!pending_count) { if (!exclusive_depth) pthread_rwlock_unlock(&lock); return; }
         PendingHook h=pending[pending_head];
         pending_head=(pending_head+1)&(pending_capacity-1);
         --pending_count;
         GpuRange hook = h.kind==HOOK_MAP ? hook_map : h.kind==HOOK_UNMAP ? hook_unmap : hook_invalidate;
-        write_unlock();
+        if (!exclusive_depth) pthread_rwlock_unlock(&lock);
         if (hook) hook(h.address,h.size);
     }
 }
@@ -405,32 +407,28 @@ static void drop_range(uintptr_t start, uintptr_t end) {
 #define GOW_GUARD (UINT64_MAX-1)
 static uintptr_t guard_start, guard_end;
 static uintptr_t early_base, early_lo, early_hi;
-// Cover both the low R22/R26 streaming pages and R23's uppermost tile.
-// On Android a smaller hole often ends immediately next to a host mapping.
+// R63: both crashes stream below the old +0x2600000000 guard.
+// Require every observed tile, including historical high streaming offsets.
+#define GOW_PRT_REQUIRED_LO UINT64_C(0x21b0000000)
+#define GOW_PRT_REQUIRED_HI UINT64_C(0x4210000000)
 static int full_prt_window(uintptr_t lo, uintptr_t hi) {
-    return lo<=0x26a0000000ULL && hi>=0x4210000000ULL;
+    return lo<=GOW_PRT_REQUIRED_LO && hi>=GOW_PRT_REQUIRED_HI;
 }
 int runtime_memory_prt_ready(void) {
     return early_base && full_prt_window(early_lo,early_hi);
 }
 void runtime_memory_reserve(void) {
     if (early_base || guard_start) return;
-    // Keep 0x4f80000000 available for the independent fixed page.
-    // Try shorter windows before guest_cpu_init fragments the address space.
-    const uintptr_t ranges[][2]={{0x2400000000ULL,0x4400000000ULL},
-                                 {0x2600000000ULL,0x4300000000ULL},
-                                 {0x2600000000ULL,0x4210000000ULL},
-                                 {0x26a0000000ULL,0x4210000000ULL},
-                                 {0x2600000000ULL,0x4200000000ULL},
-                                 {0x2ff0000000ULL,0x4300000000ULL},
-                                 {0x2ff0000000ULL,0x4210000000ULL},
-                                 {0x3400000000ULL,0x4210000000ULL},
-                                 {0x35c0000000ULL,0x3f00000000ULL}};
+    // Reserve the entire active span before FEX or Vulkan can occupy it.
+    // Try a margin first, then the exact verified minimum; no incomplete
+    // fallback is accepted on Android. All pages are PROT_NONE/NORESERVE.
+    const uintptr_t ranges[][2]={{0x2000000000ULL,0x4400000000ULL},
+                                 {0x2100000000ULL,0x4300000000ULL},
+                                 {GOW_PRT_REQUIRED_LO, GOW_PRT_REQUIRED_HI}};
     for (unsigned w=0;w<sizeof(ranges)/sizeof(ranges[0]);w++) {
         const uintptr_t lo=ranges[w][0], hi=ranges[w][1];
         // Include every aligned start above the independent 64 KiB mapping.
-        const uintptr_t first=lo>=0x2ff0000000ULL ? GOW_PRT_BASE :
-            align_up(0x4f80010000ULL-lo,0x10000000ULL);
+        const uintptr_t first=align_up(0x4f80010000ULL-lo,0x10000000ULL);
         for (uintptr_t base=first;base+hi<=0x8000000000ULL;base+=0x10000000ULL) {
             void *want=(void*)(base+lo);
             void *got=mmap(want,hi-lo,PROT_NONE,MAP_PRIVATE|MAP_ANONYMOUS|
@@ -451,6 +449,9 @@ static uintptr_t reserve_prt(uint64_t size, uint64_t alignment) {
         // Prefer a complete window, then narrower ranges retaining both
         // +0x3818800000 and the high streaming pages before legacy fallbacks.
         {early_lo,early_hi},
+        {0x2000000000ULL,0x4400000000ULL},
+        {0x2100000000ULL,0x4300000000ULL},
+        {GOW_PRT_REQUIRED_LO,GOW_PRT_REQUIRED_HI},
         {0x2400000000ULL,0x4400000000ULL},
         {0x2600000000ULL,0x4300000000ULL},
         {0x26a0000000ULL,0x4210000000ULL},
@@ -489,6 +490,7 @@ static uintptr_t reserve_prt(uint64_t size, uint64_t alignment) {
         size_t span=windows[w].hi-windows[w].lo;
         for (uintptr_t at=w ? align_up(GOW_PRT_BASE,alignment) : early_base;
              at>=GOW_PRT_BASE && at<=0x8000000000ULL-windows[w].hi;at+=step) {
+            if (!w && at!=early_base) break;
             if (overlaps(at,at+size,0)) continue;
             uintptr_t start=at+windows[w].lo, end=start+span;
             if (start<=0x4f80000000ULL && end>0x4f80000000ULL) continue;
@@ -852,12 +854,68 @@ static ABI int32_t direct_memory_type(uint64_t phys, int *type, void **start, vo
     read_unlock();
     return ACCESS;
 }
+#ifndef _WIN32
+static uint64_t prt_batch_saved;
+static int prt_batch_run(BatchEntry *e, int count, int flags) {
+    if (count<2 || !(flags&MAP_FIXED_FLAG) || e->operation ||
+        !e->start || (uintptr_t)e->start%PAGE || !e->length ||
+        e->length%PAGE || e->offset%PAGE || ((uint8_t)e->prot&~0x37) ||
+        e->offset>=POOL_SIZE || e->length>POOL_SIZE-e->offset) return 0;
+    uintptr_t start=(uintptr_t)e->start;
+    if (start<guard_start || start>=guard_end || e->length>guard_end-start) return 0;
+    size_t vi=vma_index(start);
+    if (vi>=vma_count || vmas[vi].start>start ||
+        vmas[vi].kind!=KIND_RESERVED || vmas[vi].phys!=GOW_GUARD ||
+        e->length>vmas[vi].end-start) return 0;
+    // Require one physical allocation, any other arrangement uses old path.
+    uint64_t physical_end=0;
+    int type=-1;
+    for (int i=0;i<LIMIT;++i) if (blocks[i].used && e->offset>=blocks[i].start &&
+        e->offset-blocks[i].start<blocks[i].size) {
+        physical_end=blocks[i].start+blocks[i].size; type=blocks[i].type; break;
+    }
+    if (type<0 || e->length>physical_end-e->offset) return 0;
+    uint64_t total=e->length;
+    int n=1;
+    for (;n<count && n<64;++n) {
+        const BatchEntry *x=&e[n];
+        if (x->operation || x->prot!=e->prot || (uintptr_t)x->start!=start+total ||
+            x->offset!=e->offset+total || !x->length || x->length%PAGE ||
+            x->length>physical_end-e->offset-total ||
+            x->length>vmas[vi].end-start-total) break;
+        total+=x->length;
+    }
+    if (n<2) return 0;
+    // Reserve room first, preserving individual guest VMA and notification
+    // boundaries exactly. A failed mmap falls back to individual entries.
+    if (vma_capacity-vma_count<(size_t)n+2) return 0;
+    if (host_map(start,total,host_prot((uint8_t)e->prot),0,e->offset)) return 0;
+    drop_range(start,start+total);
+    for (int i=0;i<n;++i) {
+        uintptr_t at=(uintptr_t)e[i].start;
+        vma_insert(vma_index(at),(Vma){at,at+e[i].length,KIND_DIRECT,(uint8_t)e[i].prot,type,e[i].offset,{0}});
+        queue_hook(HOOK_MAP,at,e[i].length);
+    }
+    maps+=n;
+    prt_batch_saved+=n-1;
+    static uint64_t next_report=1;
+    if (prt_batch_saved>=next_report) {
+        printf("GOW63 PRT host maps omitted=%" PRIu64 "\n",prt_batch_saved);
+        next_report=prt_batch_saved+1024;
+    }
+    return n;
+}
+#endif
 static ABI int32_t batch_map2(BatchEntry *entries, int count, int *processed, int flags) {
     if (!entries || count<0) return INVALID;
     int32_t result=0; int done=0;
     write_lock();
     for (; done<count; ++done) {
         BatchEntry *e=&entries[done];
+#ifndef _WIN32
+        int joined=prt_batch_run(e,count-done,flags);
+        if (joined) { done+=joined-1; continue; }
+#endif
         switch (e->operation) {
         case 0: result=map_direct_locked(&e->start,e->length,(uint8_t)e->prot,flags,(int64_t)e->offset,0); break;
         case 1: result=unmap_locked((uintptr_t)e->start,e->length,1); break;

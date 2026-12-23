@@ -232,11 +232,12 @@ shadows=$(setting gow2018_shadows)
 reflections=$(setting gow2018_reflections)
 ssr=$(setting gow2018_ssr)
 ao=$(setting gow2018_ao)
+dof=$(setting gow2018_dof)
 aniso62=$(setting gow2018_aniso_cap)
 mip62=$(setting gow2018_mip_bias)
 export GOW62_ANISO_CAP="${aniso62:-0}" GOW62_MIP_BIAS="${mip62:-0}"
 echo "GOW62 texture settings anisotropy=$GOW62_ANISO_CAP mip=$GOW62_MIP_BIAS"
-"$python" "$base/scripts/gow2018.py" "$game" "$out" "${fps:-60}" "${resolution:-720p}" "${low:-0}" "${fog:-1}" "${shadows:-sun}" "${reflections:-auto}" "${ssr:-1}" "${ao:-1}"
+"$python" "$base/scripts/gow2018.py" "$game" "$out" "${fps:-60}" "${resolution:-720p}" "${low:-0}" "${fog:-1}" "${shadows:-sun}" "${reflections:-auto}" "${ssr:-1}" "${ao:-1}" "${dof:-1}"
 export GOW3_ANDROID_PORT=1 GOW3_UPSCALER=none GOW3_FSR1=0 GOW3_RCAS=0
 export GOW3_DMEM_MB=5056 GOW3_VBLANK_HZ=60 GOW3_ENGINE_FPS=60 GOW3_FPS_LIMIT="${fps:-60}"
 export GOW2018_IMPORT_LOG=1 GOW3_PRESENT_THREAD=1 GOW3_STALE_READBACK=0 GOW3_FRAME_STATS=1
@@ -249,10 +250,10 @@ while :; do
     "$probe" "$out/boot-linked.bin" --content-profile "$out/content.bin" --patches "$out/patches.bin" \
  --app0 "$game" --user "$base/user" --timeout "${GOW3_TIMEOUT:-0}" || status=$?
     if [ "$status" -ne 86 ]; then exit "$status"; fi
-    if [ "$attempt" -ge 16 ]; then
-        echo 'GOW2018: PRT guard unavailable after 16 layouts' >&2
+    if [ "$attempt" -ge 48 ]; then
+        echo 'GOW2018: PRT guard unavailable after 48 layouts' >&2
         exit 86
     fi
     attempt=$((attempt+1))
-    echo "GOW2018: PRT guard retry $attempt/16"
+    echo "GOW2018: PRT guard retry $attempt/48"
 done

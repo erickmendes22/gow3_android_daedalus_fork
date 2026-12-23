@@ -19,13 +19,13 @@ def verify(path):
     if digest != SHA:
         raise ValueError(f'Unsupported eboot SHA-256 {digest}. Expected CUSA07408 01.35')
 
-def plan(fps, resolution, low, fog="0", shadows="all", reflections="auto", ssr="1", ao="1"):
+def plan(fps, resolution, low, fog="0", shadows="all", reflections="auto", ssr="1", ao="1", dof="1"):
     if fps not in ('30', '60') or resolution not in (*MODES, 'native') or low not in ('0','1'):
         raise ValueError('Invalid GOW 2018 settings')
     if fog not in ('0','1') or shadows not in ('all','sun','off'):
         raise ValueError('Invalid fog or shadow mode')
-    if ssr not in ('0','1') or ao not in ('0','1'):
-        raise ValueError('Invalid AO or SSR mode')
+    if ssr not in ('0','1') or ao not in ('0','1') or dof not in ('0','1'):
+        raise ValueError('Invalid AO, SSR or DOF mode')
     if reflections not in ('auto', '540p', '360p'):
         raise ValueError('Invalid reflection resolution')
     # Only the 720p main-render mode has validated surface RVAs. The
@@ -72,6 +72,11 @@ def plan(fps, resolution, low, fog="0", shadows="all", reflections="auto", ssr="
     # the 3-byte load of the intensity, not surrounding camera settings.
     if ssr == '0' or ao == '0':
         yield 0x34749c, bytes.fromhex('8b4348'), bytes.fromhex('31c090')
+    # The SetDOF script API sets the camera's +0xad enable byte.
+    # Force only the rendering-side native zero-CoC-enable branch; camera
+    # scripting, focus distances and the shared post pass remain unchanged.
+    if dof == '0':
+        yield 0x345b7d, bytes.fromhex('7506'), bytes.fromhex('6690')
     if low == '1':
         yield 0x3111bc,b'\x01',b'\x00'
         yield 0x420e5d,bytes.fromhex('8b0559810702'),bytes.fromhex('b80000803f90')
@@ -106,11 +111,11 @@ def verify_link(boot,start):
     if op != b'\xff\x25' or len(targets)!=1 or names[targets[0]] != b'CBiu4mCE1DA#libSceVideoOut':
         raise ValueError('Expected sceVideoOutSetFlipRate')
 
-def build(game,out,fps,resolution,low,fog="0",shadows="all",reflections="auto", ssr="1", ao="1"):
+def build(game,out,fps,resolution,low,fog="0",shadows="all",reflections="auto", ssr="1", ao="1", dof="1"):
     target = out/'patches.bin'
     target.unlink(missing_ok=True)
     verify(game/'eboot.bin')
-    writes = list(plan(fps,resolution,low,fog,shadows,reflections,ssr,ao))
+    writes = list(plan(fps,resolution,low,fog,shadows,reflections,ssr,ao,dof))
     data = bytearray(struct.pack('<8sQQ',b'G3PATCH2',0,len(writes)))
     with (out/'boot-linked.bin').open('rb') as boot, (out/'eboot.elf').open('rb') as elf:
         magic,size,entry = struct.unpack('<8sQQ',boot.read(24))
@@ -125,6 +130,7 @@ def build(game,out,fps,resolution,low,fog="0",shadows="all",reflections="auto", 
                     raise ValueError(f'Original bytes mismatch at RVA {at:#x}')
             data.extend(struct.pack('<QQ',at,len(new))+new)
     print(f'GOW62 eboot reflections_requested={reflections} applied={reflections if resolution == "720p" else "auto"} main={resolution} AO={ao} SSR={ssr if ao == "1" else "0"}')
+    print(f'GOW63 eboot DOF_camera={dof}')
     print(f'Bachata S4 0.2.8 | 39-bit map=0x4f80000000 | fog_off={fog} shadows={shadows}')
     for at,old,new in writes:
         print(f'Validated RVA {at:#x} -> {new.hex()}')

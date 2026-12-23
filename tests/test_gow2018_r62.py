@@ -35,3 +35,10 @@ class R62(unittest.TestCase):
                 self.assertLessEqual(a[0]+len(a[2]),b[0])
         with self.assertRaises(ValueError):
             list(plan('60','720p','1','1','off','auto','2','1'))
+
+    def test_camera_dof(self):
+        plan=load().plan
+        a=list(plan('60','720p','1','1','off','auto','1','1','1'))
+        b=list(plan('60','720p','1','1','off','auto','1','1','0'))
+        self.assertEqual([r for r in b if r not in a],[(0x345b7d,b'\x75\x06',b'\x66\x90')])
+        self.assertEqual([r for r in b if r in a],a)
