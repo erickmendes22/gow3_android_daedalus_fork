@@ -71,6 +71,10 @@ cp "$build/libgow3gpu.so" "$out/lib/"
     git apply --check "$r60"
     git apply "$r60"
     trap 'git apply -R "$r60"; git apply -R "$r59"; git apply -R "$final57"; git apply -R "$next"; git apply -R "$work"; git apply -R "$extra"; git apply -R "$variant"' EXIT
+    r61=tools/android/bionic/gow2018-r61.patch
+    git apply --check "$r61"
+    git apply "$r61"
+    trap 'git apply -R "$r61"; git apply -R "$r60"; git apply -R "$r59"; git apply -R "$final57"; git apply -R "$next"; git apply -R "$work"; git apply -R "$extra"; git apply -R "$variant"' EXIT
     cmake --build "$build" --target gow3gpu --parallel "${GOW3_JOBS:-2}" -- -k 0
     mkdir -p "$out/parallel"
     cp "$build/libgow3gpu.so" "$out/parallel/"

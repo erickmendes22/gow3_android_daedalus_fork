@@ -1,0 +1,383 @@
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/gow59_push.h b/gpu/shadps4/video_core/renderer_vulkan/gow59_push.h
+index 4e6ab38..d482d6d 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/gow59_push.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/gow59_push.h
+@@ -8,6 +8,20 @@ template<class Layout> struct Push59 {
+     std::size_t size{};
+     unsigned char bytes[256]{};
+     void clear() {size=0;}
++    struct Delta { std::size_t offset{},size{}; };
++    Delta range(Layout layout,const void* src,std::size_t n,bool material) {
++        if(!material || !layout || !src || n==0 || n>sizeof(bytes) || n%4) {
++            clear();return {0,n};
++        }
++        std::size_t first=0,last_word=n;
++        if(size==n && last==layout) {
++            const auto* p=static_cast<const unsigned char*>(src);
++            while(first<n && std::memcmp(p+first,bytes+first,4)==0)first+=4;
++            while(last_word>first && std::memcmp(p+last_word-4,bytes+last_word-4,4)==0)last_word-=4;
++        }
++        std::memcpy(bytes,src,n);size=n;last=layout;
++        return {first,last_word-first};
++    }
+     bool repeated(Layout layout,const void* src,std::size_t n,bool material) {
+         if(!material || !layout || !src || n==0 || n>sizeof(bytes)) {clear();return false;}
+         if(size==n && last==layout && std::memcmp(src,bytes,n)==0)return true;
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+index 8ed9d98..85977ef 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+@@ -657,6 +657,16 @@ void GraphicsPipeline::BuildDescSetLayout(bool preloading) {
+         }
+     }
+     uses_push_descriptors = binding < instance.MaxPushDescriptors();
++    // Exact signature, not VkPipelineLayout handle identity. All graphics
++    // layouts here have one set and the same PushData range.
++    if (uses_push_descriptors && bindings.size() <= Desc61::MaxWrites) {
++        push_layout61.reserve(bindings.size());
++        for (const auto& b : bindings) {
++            if (b.pImmutableSamplers) { push_layout61.clear(); break; }
++            push_layout61.push_back({b.binding, static_cast<uint32_t>(b.descriptorType),
++                                     b.descriptorCount, static_cast<uint32_t>(b.stageFlags)});
++        }
++    }
+     const auto flags = uses_push_descriptors
+                            ? vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR
+                            : vk::DescriptorSetLayoutCreateFlagBits{};
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.cpp
+index 58249c4..d2ad66b 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.cpp
+@@ -32,102 +32,116 @@ void Pipeline::BindResources(DescriptorWrites& set_writes,
+         IsCompute() ? vk::PipelineBindPoint::eCompute : vk::PipelineBindPoint::eGraphics;
+     const auto stage_flags = IsCompute() ? vk::ShaderStageFlagBits::eCompute : AllGraphicsStageBits;
+     const vk::PipelineLayout layout = *pipeline_layout;
+-    // Same graphics stage mask, range, layout and exact object representation.
+-    // The descriptor update below still runs for every draw.
+-    bool skip59=scheduler.Repeated59(layout,&push_data,sizeof(push_data),IsCompute());
++    // One contiguous changed word range: no extra push calls. Same layout and
++    // scope only, and full updates on every compute/disabled profiling arm.
++    auto push61=scheduler.PushRange61(layout,&push_data,sizeof(push_data),IsCompute());
+     if (auto* p=GpuProfiler::Get(); p && p->Records(&scheduler) && p->Sampling() && !IsCompute()) {
+         auto& row=p->Row59();
+         ++row.pushCalls;
+-        row.identical+=skip59;
+-        skip59=skip59 && row.pushOn;
+-        row.pushSaved+=skip59;
++        row.identical+=push61.size==0;
++        if(!row.pushOn)push61={0,sizeof(push_data)};
++        row.pushSaved+=push61.size==0;
+     }
+-    if (!skip59) {
+-        scheduler.Record([layout, stage_flags, push_data](vk::CommandBuffer cmdbuf) {
+-            cmdbuf.pushConstants(layout, stage_flags, 0u, sizeof(push_data), &push_data);
++    if(!IsCompute()) {
++        static thread_local uint64_t calls=0,bytes=0,omitted=0,partial=0;
++        ++calls;bytes+=sizeof(push_data);omitted+=sizeof(push_data)-push61.size;
++        partial+=push61.size>0 && push61.size<sizeof(push_data);
++        if(calls%32768==0)
++            std::fprintf(stderr,"GOW61_PUSH calls=%llu bytes=%llu omitted=%llu partial=%llu\n",
++                (unsigned long long)calls,(unsigned long long)bytes,
++                (unsigned long long)omitted,(unsigned long long)partial);
++    }
++    if(push61.size) {
++        scheduler.Record([layout,stage_flags,push_data,push61](vk::CommandBuffer cmdbuf) {
++            cmdbuf.pushConstants(layout,stage_flags,static_cast<uint32_t>(push61.offset),
++                static_cast<uint32_t>(push61.size),
++                reinterpret_cast<const unsigned char*>(&push_data)+push61.offset);
+         });
+     }
+ 
+-    // Full consecutive push updates only. The actual descriptors, not the
+-    // guest resource addresses or an unchecked hash, determine equality.
+-    auto& dc59=scheduler.Descriptor59();
+-    dc59.begin();
+-    bool eligible59=uses_push_descriptors && !IsCompute() &&
+-        scheduler.CanRepeatDesc59() && !set_writes.empty();
+-    if(eligible59) for(const auto& w:set_writes) {
+-        if(w.pNext || !w.descriptorCount || w.descriptorCount>64){eligible59=false;break;}
+-        dc59.add(w.dstBinding);dc59.add(w.dstArrayElement);dc59.add(w.descriptorCount);
+-        dc59.add(static_cast<uint32_t>(w.descriptorType));
++    // Build exact per-binding payloads. A layout must be Vulkan-compatible,
++    // and every binding must be fully represented before omitting any write.
++    auto& dc61=scheduler.Descriptor61();
++    const std::span<const Binding61> defs{push_layout61};
++    static const bool enable61=[] {
++        const char* off=std::getenv("GOW61_DISABLE_DESC");
++        return !off || off[0]!='1';
++    }();
++    bool eligible61=dc61.begin(defs,enable61 && uses_push_descriptors && !IsCompute() &&
++        scheduler.CanRepeatDesc59() && set_writes.size()==defs.size());
++    unsigned index61=0;
++    if(eligible61) for(const auto& w:set_writes) {
++        if(w.pNext || !dc61.write(defs[index61++],w.dstBinding,
++            static_cast<uint32_t>(w.descriptorType),w.descriptorCount,w.dstArrayElement)){
++            eligible61=false;break;
++        }
+         switch(w.descriptorType) {
+         case vk::DescriptorType::eUniformBuffer:
+         case vk::DescriptorType::eStorageBuffer:
+-            if(!w.pBufferInfo){eligible59=false;break;}
++            if(!w.pBufferInfo){eligible61=false;break;}
+             for(unsigned j=0;j<w.descriptorCount;++j) {
+                 const auto& a=w.pBufferInfo[j];
+-                dc59.add(static_cast<VkBuffer>(a.buffer));dc59.add(a.offset);dc59.add(a.range);
++                dc61.add(static_cast<VkBuffer>(a.buffer));dc61.add(a.offset);dc61.add(a.range);
+             }
+             break;
+         case vk::DescriptorType::eCombinedImageSampler:
+         case vk::DescriptorType::eSampledImage:
+         case vk::DescriptorType::eStorageImage:
+         case vk::DescriptorType::eSampler:
+-            if(!w.pImageInfo){eligible59=false;break;}
++            if(!w.pImageInfo){eligible61=false;break;}
+             for(unsigned j=0;j<w.descriptorCount;++j) {
+                 const auto& a=w.pImageInfo[j];
+                 if(w.descriptorType==vk::DescriptorType::eSampler ||
+                    w.descriptorType==vk::DescriptorType::eCombinedImageSampler)
+-                    dc59.add(static_cast<VkSampler>(a.sampler));
++                    dc61.add(static_cast<VkSampler>(a.sampler));
+                 if(w.descriptorType!=vk::DescriptorType::eSampler) {
+-                    dc59.add(static_cast<VkImageView>(a.imageView));
+-                    dc59.add(static_cast<uint32_t>(a.imageLayout));
++                    dc61.add(static_cast<VkImageView>(a.imageView));
++                    dc61.add(static_cast<uint32_t>(a.imageLayout));
+                 }
+             }
+             break;
+         case vk::DescriptorType::eUniformTexelBuffer:
+         case vk::DescriptorType::eStorageTexelBuffer:
+-            if(!w.pTexelBufferView){eligible59=false;break;}
++            if(!w.pTexelBufferView){eligible61=false;break;}
+             for(unsigned j=0;j<w.descriptorCount;++j)
+-                dc59.add(static_cast<VkBufferView>(w.pTexelBufferView[j]));
++                dc61.add(static_cast<VkBufferView>(w.pTexelBufferView[j]));
+             break;
+-        default:eligible59=false;break;
+-        }
+-        if(!eligible59)break;
+-    }
+-    // Opt-in trace: distinguish eligibility from equality, without relaxing either.
+-    static const bool trace60=[] {
+-        const char* flag=std::getenv("GOW60_DESC_TRACE");
+-        return flag && flag[0]=='1';
+-    }();
+-    unsigned reason60=0;
+-    if (trace60 && !IsCompute()) {
+-        if (!uses_push_descriptors) reason60=1;
+-        else if (!scheduler.CanRepeatDesc59()) reason60=2;
+-        else if (set_writes.empty()) reason60=3;
+-        else if (!eligible59) reason60=4;
+-        else if (!dc59.valid) reason60=5;
+-        else if (!dc59.size) reason60=6;
+-        else if (dc59.last!=layout) reason60=7;
+-        else if (dc59.size!=dc59.used) reason60=8;
+-        else reason60=9; // equal shape; exact memcmp decides.
+-    }
+-    bool same59=dc59.same(layout,eligible59);
+-    if (trace60 && !IsCompute()) {
+-        static thread_local unsigned counts60[10]{}, calls60=0;
+-        ++counts60[same59 ? 0 : reason60];
+-        if (++calls60%4096==0) {
+-            std::fprintf(stderr,"GOW60_DESC total=%u hit=%u noPush=%u scope=%u empty=%u "
+-                "unsupported=%u overflow=%u first=%u layout=%u words=%u data=%u\n",
+-                calls60,counts60[0],counts60[1],counts60[2],counts60[3],counts60[4],
+-                counts60[5],counts60[6],counts60[7],counts60[8],counts60[9]);
++        default:eligible61=false;break;
+         }
++        if(!eligible61 || !dc61.valid)break;
++        dc61.end_write();
+     }
++    if(!eligible61)dc61.valid=false;
++    const auto delta61=dc61.finish(defs);
++    bool apply61=enable61;
+     if (auto* p=GpuProfiler::Get(); p && p->Records(&scheduler) && p->Sampling() && !IsCompute()) {
+         auto& row=p->Row59();
+-        ++row.descCalls;row.descIdentical+=same59;
+-        same59=same59 && row.pushOn;
+-        row.descSaved+=same59;
++        ++row.descCalls;
++        row.descIdentical+=delta61.comparable && delta61.omitted==set_writes.size();
++        apply61=apply61 && row.pushOn;
++        row.descSaved+=apply61 && delta61.comparable && delta61.omitted==set_writes.size();
++    }
++    boost::container::small_vector<vk::WriteDescriptorSet,16> changed61;
++    std::span<const vk::WriteDescriptorSet> active_writes{set_writes};
++    unsigned omitted61=0;
++    if(apply61 && delta61.comparable && delta61.omitted) {
++        changed61.reserve(set_writes.size()-delta61.omitted);
++        for(unsigned i=0;i<set_writes.size();++i)
++            if(delta61.mask & (uint64_t{1}<<i))changed61.push_back(set_writes[i]);
++        omitted61=delta61.omitted;
++        active_writes={changed61.data(),changed61.size()};
++    }
++    if (!IsCompute()) {
++        static thread_local uint64_t calls=0,partial=0,fullskip=0,omitted=0,writes=0,possible=0;
++        ++calls;writes+=set_writes.size();possible+=delta61.omitted;
++        omitted+=omitted61;partial+=omitted61 && !active_writes.empty();
++        fullskip+=omitted61 && active_writes.empty();
++        if(calls%32768==0)
++            std::fprintf(stderr,"GOW61_DESC calls=%llu writes=%llu possible=%llu omitted=%llu partial=%llu fullskip=%llu\n",
++                (unsigned long long)calls,(unsigned long long)writes,(unsigned long long)possible,
++                (unsigned long long)omitted,(unsigned long long)partial,(unsigned long long)fullskip);
+     }
+-    if(same59)return;
++    if(omitted61 && active_writes.empty())return;
+ 
+     // Bind descriptor set.
+     if (set_writes.empty()) {
+@@ -137,14 +151,14 @@ void Pipeline::BindResources(DescriptorWrites& set_writes,
+     if (uses_push_descriptors) {
+         if (!scheduler.IsRecordingDeferred()) {
+             scheduler.Record([&](vk::CommandBuffer cmdbuf) {
+-                cmdbuf.pushDescriptorSetKHR(bind_point, layout, 0, set_writes);
++                cmdbuf.pushDescriptorSetKHR(bind_point, layout, 0, active_writes);
+             });
+             return;
+         }
+         // Writes and the infos they point to are laid out in the recording chunk, with the
+         // pointers already aimed at those copies: the command only carries a span.
+-        size_t bytes = set_writes.size() * sizeof(vk::WriteDescriptorSet) + 64;
+-        for (const auto& write : set_writes) {
++        size_t bytes = active_writes.size() * sizeof(vk::WriteDescriptorSet) + 64;
++        for (const auto& write : active_writes) {
+             bytes += write.descriptorCount *
+                          (sizeof(vk::DescriptorBufferInfo) + sizeof(vk::DescriptorImageInfo) +
+                           sizeof(vk::BufferView)) +
+@@ -152,10 +166,10 @@ void Pipeline::BindResources(DescriptorWrites& set_writes,
+         }
+         scheduler.ReserveRecordData(bytes);
+         if (!scheduler.IsRecordingDeferred()) {
+-            scheduler.CommandBuffer().pushDescriptorSetKHR(bind_point, layout, 0, set_writes);
++            scheduler.CommandBuffer().pushDescriptorSetKHR(bind_point, layout, 0, active_writes);
+             return;
+         }
+-        const auto writes = scheduler.RecordData(std::span<const vk::WriteDescriptorSet>{set_writes});
++        const auto writes = scheduler.RecordData(active_writes);
+         auto* patched = const_cast<vk::WriteDescriptorSet*>(writes.data());
+         for (size_t i = 0; i < writes.size(); ++i) {
+             auto& write = patched[i];
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.h b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.h
+index 00ca80c..8b74994 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.h
+@@ -6,8 +6,10 @@
+ #include "shader_recompiler/profile.h"
+ #include "shader_recompiler/runtime_info.h"
+ #include "video_core/renderer_vulkan/vk_common.h"
++#include "video_core/renderer_vulkan/gow61_desc.h"
+ 
+ #include <boost/container/small_vector.hpp>
++#include <vector>
+ 
+ namespace Shader {
+ struct Info;
+@@ -71,6 +73,7 @@ protected:
+     vk::UniquePipelineLayout pipeline_layout;
+     vk::UniqueDescriptorSetLayout desc_layout;
+     std::array<const Shader::Info*, Shader::MaxStageTypes> stages{};
++    std::vector<Binding61> push_layout61;
+     bool uses_push_descriptors{};
+     bool is_compute;
+ };
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
+index 4c9b327..d8a3968 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
+@@ -21,7 +21,7 @@
+ 
+ #include "gow3_toggles.h"
+ #include "gow59_push.h"
+-#include "gow59_desc.h"
++#include "gow61_desc.h"
+ #include "common/assert.h"
+ #include "common/interval_set.h"
+ #include "common/unique_function.h"
+@@ -887,13 +887,13 @@ public:
+         }
+         return !reused;
+     }
+-    Desc59<vk::PipelineLayout>& Descriptor59() { return desc59; }
++    Desc61& Descriptor61() { return desc59; }
+     bool CanRepeatDesc59() const {
+         return is_rendering;
+     }
+-    bool Repeated59(vk::PipelineLayout layout, const void* bytes, std::size_t size, bool compute) {
++    auto PushRange61(vk::PipelineLayout layout, const void* bytes, std::size_t size, bool compute) {
+         const auto n=is_rendering ? render_state.num_color_attachments : 99;
+-        return push59.repeated(layout,bytes,size,!compute && is_rendering && (n==0 || n==5));
++        return push59.range(layout,bytes,size,!compute && is_rendering && (n==0 || n==5));
+     }
+     bool NeedGowBind(vk::Pipeline handle, vk::Pipeline square) {
+         if (!is_rendering || !handle) return true;
+@@ -1016,7 +1016,7 @@ private:
+     std::condition_variable_any priority_pending_ops_cv;
+     std::jthread priority_pending_ops_thread;
+     RenderState render_state;
+-    Desc59<vk::PipelineLayout> desc59{};
++    Desc61 desc59{};
+     Push59<vk::PipelineLayout> push59{};
+     bool is_rendering = false;
+     vk::Pipeline gow_bound{}, gow_compute{};
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/gow61_desc.h b/gpu/shadps4/video_core/renderer_vulkan/gow61_desc.h
+new file mode 100644
+index 0000000..c112e85
+--- /dev/null
++++ b/gpu/shadps4/video_core/renderer_vulkan/gow61_desc.h
+@@ -0,0 +1,56 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#pragma once
++#include <array>
++#include <cstdint>
++#include <cstring>
++#include <span>
++#include <type_traits>
++#include <algorithm>
++namespace Vulkan {
++// Exact compatible set 0 definition. The caller guarantees one graphics set,
++// fixed graphics push range, no immutable samplers, no other layout flags.
++using Binding61 = std::array<uint32_t,4>; // binding, type, count, stage mask
++struct Desc61 {
++    static constexpr unsigned MaxWrites=64, MaxWords=512;
++    std::array<Binding61,MaxWrites> old_layout{};
++    std::array<uint64_t,MaxWords> key{},trial{};
++    std::array<unsigned,MaxWrites+1> old_end{},end{};
++    unsigned old_count{},words{},count{};
++    bool valid{},compatible{};
++    void clear(){old_count=0;}
++    bool begin(std::span<const Binding61> defs,bool eligible) {
++        words=count=0;end[0]=0;
++        valid=eligible&&!defs.empty()&&defs.size()<=MaxWrites;
++        compatible=valid&&old_count==defs.size()&&std::equal(defs.begin(),defs.end(),old_layout.begin());
++        return valid;
++    }
++    template<class T> void add(T x) {
++        static_assert(sizeof(T)<=sizeof(uint64_t)&&std::is_trivially_copyable_v<T>);
++        if(!valid||words>=MaxWords){valid=false;return;}
++        uint64_t v=0;std::memcpy(&v,&x,sizeof(x));trial[words++]=v;
++    }
++    bool write(const Binding61& def,uint32_t binding,uint32_t type,uint32_t n,uint32_t array) {
++        if(!valid||count>=MaxWrites||array||!n||n>64||
++           def[0]!=binding||def[1]!=type||def[2]!=n){valid=false;return false;}
++        return true;
++    }
++    void end_write(){if(valid)end[++count]=words;}
++    struct Delta { uint64_t mask=~uint64_t{0}; unsigned omitted=0; bool comparable=false; };
++    Delta finish(std::span<const Binding61> defs) {
++        if(!valid||!count||count!=defs.size()){clear();return {};}
++        Delta d;
++        d.mask=0;d.comparable=compatible;
++        for(unsigned i=0;i<count;++i) {
++            const unsigned n=end[i+1]-end[i], old_n=old_end[i+1]-old_end[i];
++            const bool same=compatible&&n==old_n&&
++                std::memcmp(trial.data()+end[i],key.data()+old_end[i],n*sizeof(uint64_t))==0;
++            if(same)++d.omitted;else d.mask|=uint64_t{1}<<i;
++        }
++        std::copy_n(trial.begin(),words,key.begin());
++        std::copy_n(end.begin(),count+1,old_end.begin());
++        std::copy(defs.begin(),defs.end(),old_layout.begin());
++        old_count=count;
++        return d;
++    }
++};
++}
