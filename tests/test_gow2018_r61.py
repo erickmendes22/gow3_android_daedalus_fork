@@ -30,10 +30,15 @@ int main(){
         }
      return d.finish(defs);
   };
-  auto x=submit(a,200);assert(!x.comparable&&x.mask==7);
-  x=submit(b,201);assert(x.comparable&&x.mask==2&&x.omitted==2);
-  x=submit(b,201);assert(x.comparable&&x.mask==0&&x.omitted==3);
-  b[2][3]=1; x=submit(b,201); assert(!x.comparable&&x.mask==7);
+  auto x=submit(a,200);assert(!x.comparable&&x.mask==7&&x.saved_words==0);
+  assert(d.key[0]==100 && d.key[1]==200 && d.key[2]==102);
+  x=submit(b,201);assert(x.comparable&&x.mask==2&&x.omitted==2&&x.saved_words==2);
+  assert(d.key[0]==100 && d.key[1]==201 && d.key[2]==102);
+  x=submit(b,201);assert(x.comparable&&x.mask==0&&x.omitted==3&&x.saved_words==3);
+  assert(d.key[0]==100 && d.key[1]==201 && d.key[2]==102);
+  x=submit(b,203);assert(x.comparable&&x.mask==2&&x.omitted==2&&x.saved_words==2);
+  assert(d.key[0]==100 && d.key[1]==203 && d.key[2]==102);
+  b[2][3]=1; x=submit(b,201); assert(!x.comparable&&x.mask==7&&x.saved_words==0);
   d.clear();x=submit(b,201);assert(!x.comparable);
   x=submit(b,201,false);assert(!x.comparable);
   x=submit(b,202);assert(!x.comparable);
