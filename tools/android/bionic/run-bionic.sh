@@ -36,13 +36,24 @@ elif [ "$turnip" = custom ]; then
  export LD_LIBRARY_PATH="$LD_LIBRARY_PATH:${custom%/*}"
 else unset GOW3_VULKAN_DRIVER; fi
 echo "Bionic Vulkan selection: $turnip${GOW3_VULKAN_DRIVER:+ ($GOW3_VULKAN_DRIVER)}"
+# Recognize the R59F companion profile even if the import ZIP is repacked.
+# Only for a driver explicitly selected by the user; the complete profile markers
+# are checked together. Unrelated custom drivers keep the existing safe layout.
+profile59=0
 # Keep cache recovery separate from game data, saves and readback selection.
 # Only run before the game, never on the launcher's Vulkan capability probe.
 if [ "${1:-game}" = game ] && [ "$turnip" = custom ]; then
     driver_dir=${custom%/*}
     driver_key=${driver_dir##*/}
+    if grep -aFq 'GOW59F compiler total=' "$custom" &&
+       grep -aFq 'GOW59D_MRT5 passes=' "$custom" &&
+       grep -aFq 'GOW54 UBWC' "$custom" &&
+       grep -aFq 'GOW55 UCHE' "$custom"; then
+        profile59=1
+        echo 'GOW59F companion profile detected'
+    fi
     # Keep the old layout with any other imported ZIP for paired device tests.
-    if [ "$driver_key" = "b04b4a7c161f7aeb4e2cc4c942ca00235cce4c5f47bac0aa58e2f6b46c308297" ] || [ "$driver_key" = "56166d0d906f9540df2781685a5d73123d921626f573e4b149423773eb9cd974" ]; then
+    if [ "$driver_key" = "b04b4a7c161f7aeb4e2cc4c942ca00235cce4c5f47bac0aa58e2f6b46c308297" ] || [ "$driver_key" = "56166d0d906f9540df2781685a5d73123d921626f573e4b149423773eb9cd974" ] || [ "$profile59" = 1 ]; then
         export GOW2018_UBWC54=1
         echo "GOW56 compatible driver"
     fi
@@ -105,7 +116,7 @@ if [ "$(setting gow2018_test_pipe)" = 0 ]; then export GOW3_DRAW_PIPE=0; fi
 [ -r "$runtime/parallel/libgow3gpu.so" ] || { echo 'Missing graphics runtime' >&2; exit 2; }
 export LD_LIBRARY_PATH="$runtime/parallel:$LD_LIBRARY_PATH"
 echo "GOW2018 readback: mode=$GOW3_READBACKS linearImages=$GOW3_READBACK_LINEAR asyncFault=$GOW2018_ASYNC_FAULT prefetch=$GOW2018_PREFETCH balanced=$GOW2018_BALANCED lightMask=$GOW2018_LIGHT_MASK hdrPipeline=$GOW2018_HDR_PIPELINE"
-echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH parallel=$GOW3_DRAW_PIPE extraKiB=192 inline=1 renderer=R58"
+echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH parallel=$GOW3_DRAW_PIPE extraKiB=192 inline=1 renderer=R59F"
 export GOW2018_FILTER_GEOMETRY=1 GOW3_DEFERRED_READBACK=1 GOW2018_WAIT_SITES=1
 if [ "$(setting gow2018_filter_geometry)" = 0 ]; then export GOW2018_FILTER_GEOMETRY=0; fi
 
@@ -146,7 +157,7 @@ fi
 export GOW2018_CAPTURE_DIR="${GOW2018_CAPTURE_DIR:-$files/diagnostics/logs/gpu-capture}"
 if [ "${1:-game}" = game ]; then
     unset GOW2018_SCHEDULE57 GOW2018_LAYOUT57
-    if [ "${driver_key:-}" = "56166d0d906f9540df2781685a5d73123d921626f573e4b149423773eb9cd974" ]; then
+    if [ "${driver_key:-}" = "56166d0d906f9540df2781685a5d73123d921626f573e4b149423773eb9cd974" ] || [ "$profile59" = 1 ]; then
         export GOW2018_SCHEDULE57=1
     fi
     render57=$(setting render_resolution)
@@ -171,7 +182,7 @@ if [ "${1:-game}" = game ]; then
     mkdir -p "$workdir" && rm -f "$workdir"/work55-*.csv "$workdir"/work55-*.csv.tmp
     if [ "$GOW3_GPU_PROFILE" = 1 ] && [ -d "$workdir" ]; then
         export GOW2018_WORK55="$workdir"
-        if [ "${driver_key:-}" = "56166d0d906f9540df2781685a5d73123d921626f573e4b149423773eb9cd974" ]; then export GOW2018_TRAFFIC55=1; fi
+        if [ "${driver_key:-}" = "56166d0d906f9540df2781685a5d73123d921626f573e4b149423773eb9cd974" ] || [ "$profile59" = 1 ]; then export GOW2018_TRAFFIC55=1; fi
         echo "GOW55 work samples enabled, KGSL traffic=${GOW2018_TRAFFIC55:-0}"
     fi
 fi

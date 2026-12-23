@@ -87,7 +87,7 @@ internal fun HomeScreen(
         androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.gow2018_mark), null, Modifier.height(66.dp))
         Text(stringResource(R.string.gow2018_title), color = LauncherColors.textPrimary, fontFamily = FontFamily.Serif, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
         Text("CUSA07408   /   01.35", color = LauncherColors.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium, letterSpacing = 2.sp)
-        Text("ANDROID   ·   ARM64   /   0.1.0 R58", color = LauncherColors.gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Text("ANDROID   ·   ARM64   /   0.1.0 R59", color = LauncherColors.gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(28.dp))
         LaunchButton(onStartGame)
         Spacer(Modifier.height(12.dp))

@@ -1,0 +1,804 @@
+--- a/gpu/shadps4/video_core/renderer_vulkan/gow49_capture.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/gow49_capture.h
+@@ -46,6 +46,7 @@
+     Id hash{}, vs{};
+     unsigned colors{}, kind{};
+     unsigned width{}, height{}, x{}, y{}, z{}, dx{}, dy{}, dz{};
++    unsigned instances59{}, count59{}, path59{};
+     bool operator<(const Work& b) const {
+         return std::tie(hash,vs,colors,kind)<std::tie(b.hash,b.vs,b.colors,b.kind);
+     }
+--- a/gpu/shadps4/video_core/renderer_vulkan/gow55_work.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/gow55_work.h
+@@ -14,7 +14,7 @@
+     Work w;
+     unsigned width, height, x, y, z;
+     bool operator<(const Key55& b) const {
+-        return std::tie(w,width,height,x,y,z)<std::tie(b.w,b.width,b.height,b.x,b.y,b.z);
++        return std::tie(w,width,height,x,y,z,w.instances59,w.count59,w.path59)<std::tie(b.w,b.width,b.height,b.x,b.y,b.z,b.w.instances59,b.w.count59,b.w.path59);
+     }
+ };
+ struct Sum55 {
+@@ -67,7 +67,7 @@
+         const auto tmp=path+".tmp";
+         auto* f=std::fopen(tmp.c_str(),"w");
+         if (!f) {std::fprintf(stderr,"GOW55 work open failed\n");rows.clear();return;}
+-        std::fprintf(f,"frame,start_mono_us,kind,ps_or_cs,vs,targets,width,height,local_x,local_y,local_z,calls,zero_ticks,ns,stats_valid,ia_vertices,ia_primitives,vs_invocations,fs_invocations,cs_invocations,zero_work,groups,invalid_group_calls,direct_requested_groups,ns_per_vs,ns_per_fs,ns_per_cs,ns_per_group,zero_work_ns,work_without_ticks,timed_vs,timed_fs,timed_cs,timed_groups,vs_draw_ns,fs_draw_ns,cs_dispatch_ns\n");
++        std::fprintf(f,"frame,start_mono_us,kind,ps_or_cs,vs,targets,width,height,local_x,local_y,local_z,calls,zero_ticks,ns,stats_valid,ia_vertices,ia_primitives,vs_invocations,fs_invocations,cs_invocations,zero_work,groups,invalid_group_calls,direct_requested_groups,ns_per_vs,ns_per_fs,ns_per_cs,ns_per_group,zero_work_ns,work_without_ticks,timed_vs,timed_fs,timed_cs,timed_groups,vs_draw_ns,fs_draw_ns,cs_dispatch_ns,instances59,count59,path59\n");
+         Counters55 total{};
+         for (const auto& [key,s]:rows) {
+             const auto& w=key.w;
+@@ -106,6 +106,7 @@
+             for (unsigned k=2;k<5;k++) number(valid,s.timedUnits[k]);
+             number(valid && w.kind>=Compute && !s.badGroups,s.timedGroups);
+             for (unsigned k=2;k<5;k++) duration(s.timedTicks[k]);
++            std::fprintf(f,",%u,%u,%u",w.instances59,w.count59,w.path59);
+             std::fputc('\n',f);
+         }
+         const bool error=std::ferror(f);
+--- /dev/null
++++ b/gpu/shadps4/video_core/renderer_vulkan/gow59_desc.h
+@@ -0,0 +1,27 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#pragma once
++#include <array>
++#include <cstdint>
++#include <cstring>
++#include <type_traits>
++namespace Vulkan {
++template<class Layout> struct Desc59 {
++    Layout last{};
++    std::array<uint64_t,512> key{},trial{};
++    unsigned size{},used{};
++    bool valid{true};
++    void clear(){size=0;}
++    void begin(){used=0;valid=true;}
++    template<class T> void add(T value) {
++        static_assert(sizeof(T)<=sizeof(uint64_t)&&std::is_trivially_copyable_v<T>);
++        if(used>=trial.size()){valid=false;return;}
++        uint64_t v=0;std::memcpy(&v,&value,sizeof(value));trial[used++]=v;
++    }
++    bool same(Layout layout,bool eligible){
++        if(!valid||!eligible||!layout||!used){clear();return false;}
++        bool hit=size==used&&last==layout&&std::memcmp(key.data(),trial.data(),used*8)==0;
++        if(!hit){std::memcpy(key.data(),trial.data(),used*8);size=used;last=layout;}
++        return hit;
++    }
++};
++}
+--- /dev/null
++++ b/gpu/shadps4/video_core/renderer_vulkan/gow59_push.h
+@@ -0,0 +1,18 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#pragma once
++#include <cstddef>
++#include <cstring>
++namespace Vulkan {
++template<class Layout> struct Push59 {
++    Layout last{};
++    std::size_t size{};
++    unsigned char bytes[256]{};
++    void clear() {size=0;}
++    bool repeated(Layout layout,const void* src,std::size_t n,bool material) {
++        if(!material || !layout || !src || n==0 || n>sizeof(bytes)) {clear();return false;}
++        if(size==n && last==layout && std::memcmp(src,bytes,n)==0)return true;
++        std::memcpy(bytes,src,n);size=n;last=layout;
++        return false;
++    }
++};
++}
+--- /dev/null
++++ b/gpu/shadps4/video_core/renderer_vulkan/gow59_sample.h
+@@ -0,0 +1,43 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#pragma once
++#include <cstdint>
++#include <cstdio>
++#include <string_view>
++namespace Vulkan {
++struct Sample59 {
++    unsigned pushOn{1}, pushCalls{}, identical{}, pushSaved{}, descCalls{}, descIdentical{}, descSaved{};
++    unsigned frame{}, arm{3}, draws{}, five{}, depth{}, eligible{}, selected{}, missing{},
++        barriers{}, candidates{}, changed{}, imageOnly{}, indirect{}, direct{};
++    std::uint64_t indices{}, largeIndices{}, requestedGroups{}, copyBytes{}, vertexWork{};
++    double busy{}, gaps{}, mrt{}, z{}, cs{}, ci{};
++    long long start{};
++    static unsigned treatment(unsigned seq) {
++        constexpr unsigned arms[]{0,3,1,2,2,1,3,0};
++        return arms[seq%8]^((seq/8)%4);
++    }
++    bool vertex() const {return arm&1;}
++    bool war() const {return arm&2;}
++    void draw(unsigned count,unsigned inst,bool candidate,bool available) {
++        indices+=std::uint64_t(count)*inst;
++        if (!candidate)return;
++        ++eligible;largeIndices+=count;
++        missing+=!available;selected+=available&&vertex();
++    }
++    void barrier(bool ro,bool hasMemory) {
++        ++barriers;candidates+=ro;changed+=ro&&war();imageOnly+=!hasMemory;
++    }
++    void interval(std::string_view label,double ms) {
++        if(label.starts_with("(between submissions")) {gaps+=ms;return;}
++        busy+=ms;
++        if(label.starts_with("dispatch indirect ")) {ci+=ms;}
++        else if(label.starts_with("dispatch ")) {cs+=ms;}
++        else if(label.starts_with("pass ") && label.find("[] depth ")!=label.npos) z+=ms;
++        else if(label.find("[R8G8B8A8Unorm A2B10G10R10UnormPack32 R8G8B8A8Unorm R16G16B16A16Sfloat R16G16Sfloat ]")!=label.npos)mrt+=ms;
++    }
++    void print() const {
++        std::fprintf(stderr,"GOW59D frame=%u monoUs=%lld arm=%u busy=%.6f gaps=%.6f mrt=%.6f depth=%.6f cs=%.6f indirect=%.6f draws=%u five=%u zdraw=%u directCalls=%u indirectCalls=%u requestedGroups=%llu directIndices=%llu eligibleIndices=%llu eligible=%u selected=%u missing=%u barriers=%u ro=%u changed=%u imageOnly=%u copyBytes=%llu vertexWork=%llu pushOn=%u pushCalls=%u identical=%u pushSaved=%u descCalls=%u descIdentical=%u descSaved=%u\n",
++            frame,start,arm,busy,gaps,mrt,z,cs,ci,draws,five,depth,direct,indirect,
++            (unsigned long long)requestedGroups,(unsigned long long)indices,(unsigned long long)largeIndices,eligible,selected,missing,barriers,candidates,changed,imageOnly,(unsigned long long)copyBytes,(unsigned long long)vertexWork,pushOn,pushCalls,identical,pushSaved,descCalls,descIdentical,descSaved);
++    }
++};
++}
+--- /dev/null
++++ b/gpu/shadps4/video_core/renderer_vulkan/gow59_vertex.h
+@@ -0,0 +1,66 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#pragma once
++#include <cstdint>
++#include <mutex>
++#include <vector>
++#include <algorithm>
++namespace Gow59V {
++using W=uint32_t;
++inline bool selected(uint64_t id) {
++    switch(id) {
++    case 0x41a05242: case 0x719ac81d: case 0x5f895df0: case 0xab7ca2ff:
++    case 0x43139654: case 0x2928a54d: return true;
++    default:return false;
++    }
++}
++inline bool eligible(W instances,W count,bool indirect,bool square) {
++    return !indirect && !square && instances==1 && count>=3072;
++}
++// Vulkan InstanceIndex = BaseInstance + local instance index.
++// Use only with one direct instance. Never fold the base offset to zero.
++inline bool specialize(std::vector<W>& w) {
++    if(w.size()<6 || w[0]!=0x07230203 || w[1]<0x00010300)return false;
++    size_t pos=0;bool cap=false,vertex=false;
++    for(size_t i=5;i<w.size();) {
++        W n=w[i]>>16, op=w[i]&65535;
++        if(!n || n>w.size()-i)return false;
++        if(op==17 && n==2 && w[i+1]==4427)cap=true;
++        if(op==15) {
++            if(n<4 || vertex || w[i+1]!=0)return false;
++            vertex=true;
++        }
++        if(op==71 && n==4 && w[i+2]==11) {
++            if(w[i+3]==4425)return false;
++            if(w[i+3]==43){if(pos)return false;pos=i+3;}
++        }
++        i+=n;
++    }
++    if(!cap || !vertex || !pos)return false;
++    w[pos]=4425;return true;
++}
++template<class D,class M> struct Record {
++    D device;M module;uint64_t hash;std::vector<W> words;
++};
++template<class D,class M> struct Book {
++    static inline std::mutex lock;
++    static inline std::vector<Record<D,M>> records;
++};
++template<class D,class M,class S>
++inline void note(D device,M module,uint64_t id,const S& spv) {
++    auto& rows=Book<D,M>::records;
++    std::lock_guard guard(Book<D,M>::lock);
++    std::erase_if(rows,[&](auto& r){return r.device==device && r.module==module;});
++    if(!selected(id) || spv.size()>65536)return;
++    std::vector<W> words(spv.begin(),spv.end());
++    if(!specialize(words))return;
++    if(rows.size()>=256)rows.erase(rows.begin());
++    rows.push_back({device,module,id,std::move(words)});
++}
++template<class D,class M>
++inline std::vector<W> lookup(D device,M module,uint64_t id) {
++    std::lock_guard guard(Book<D,M>::lock);
++    for(const auto& r:Book<D,M>::records)
++        if(r.device==device && r.module==module && r.hash==id)return r.words;
++    return {};
++}
++}
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_gpu_profiler.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_gpu_profiler.cpp
+@@ -149,6 +149,15 @@
+     if (used[slice]) {
+         device.resetQueryPool(*pool, slice * SliceQueries, used[slice]);
+     }
++    if (!detail) {
++        auto& row = samples59[slice];
++        row = {};
++        row.pushOn=((seq59/8) ^ (seq59/16)) & 1;
++        row.arm=Sample59::treatment(seq59++);
++        row.frame=frame_counter;
++        row.start=std::chrono::duration_cast<std::chrono::microseconds>(
++            std::chrono::steady_clock::now().time_since_epoch()).count();
++    }
+     used[slice] = 0;
+     keys[slice].clear();
+     if (statistics55 && !work[slice].empty())
+@@ -197,10 +206,14 @@
+     }
+     for (u32 i = 0; i + 1 < count; ++i) {
+         const double ms = double((stamps[i + 1] - stamps[i]) & timestamp_mask) * period_ns / 1e6;
++        const auto label59=described.find(keys[which][i]);
++        if(label59!=described.end()) samples59[which].interval(label59->second,ms);
++        else samples59[which].interval({},ms);
+         auto& total = totals[keys[which][i]];
+         total.ms += ms;
+         ++total.segments;
+     }
++    if(count>=2 && keys[which].size()+1==count) samples59[which].print();
+     ++frames;
+ }
+ 
+@@ -235,6 +248,9 @@
+                  submits, recorder_us, copy_us, throttle_us, submit_us);
+     submits = 0;
+     recorder_us = copy_us = throttle_us = submit_us = 0;
++    std::fprintf(stderr, "GOW59 bufferReadOnlyCandidates=%u totalBarriers=%u recordedFrames=%u\n",
++                 read_only59, barrier_calls, sampled_frames);
++    read_only59 = 0;
+     barrier_calls = image_barriers = copy_regions = 0;
+     copy_bytes = 0;
+     sampled_draws = depth_draws = sampled_frames = 0;
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_gpu_profiler.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_gpu_profiler.h
+@@ -8,6 +8,7 @@
+ 
+ #include "gow49_capture.h"
+ #include "gow55_work.h"
++#include "gow59_sample.h"
+ #include <array>
+ #include <chrono>
+ #include <cstdio>
+@@ -43,17 +44,22 @@
+         throttle_us += throttle;
+         submit_us += submit;
+     }
+-    void NoteBarrier(u32 images) {
+-        if (!paused) { ++barrier_calls; image_barriers += images; }
++    void NoteBarrier(u32 images, bool readOnly59 = false) {
++        if (!paused) { ++barrier_calls; read_only59 += u32(readOnly59); image_barriers += images; }
+     }
+     void NoteCopy(u64 bytes) {
+-        if (!paused) { ++copy_regions; copy_bytes += bytes; }
++        if (!paused) { ++copy_regions; copy_bytes += bytes; Row59().copyBytes += bytes; }
+     }
++    bool War59() const { return paused || samples59[slice].war(); }
++    bool Vertex59() const { return paused || samples59[slice].vertex(); }
++    Sample59& Row59() { return samples59[slice]; }
+     bool Sampling() const { return !paused; }
+     u32 FillIndex() const { return fill_index; }
+     bool InTail() const { return !paused && (current >> 16) == 0x45000000dd00ull; }
+     u32 NextFill() { return ++fill_index; }
+     void NoteDraw(u64 ps, u32 count) {
++        auto& row = Row59();
++        ++row.draws; row.five+=count==5; row.depth+=!count;
+         ++sampled_draws;
+         if (!count) ++depth_draws;
+         if (count == 5) ++material_draws[ps];
+@@ -118,9 +124,11 @@
+     u32 submits{};
+     double recorder_us{}, copy_us{}, throttle_us{}, submit_us{};
+     u64 copy_bytes{};
+-    u32 barrier_calls{}, image_barriers{}, copy_regions{};
++    u32 read_only59{}, barrier_calls{}, image_barriers{}, copy_regions{};
+     u32 fill_index{}, sampled_draws{}, depth_draws{}, sampled_frames{};
+     std::unordered_map<u64, u32> material_draws;
++    std::array<Sample59,NumSlices> samples59{};
++    u32 seq59{};
+     u32 frame_counter = 0;
+     u64 timestamp_mask = ~u64{0};
+     unsigned overflow = 0, skipped = 0;
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+@@ -21,6 +21,8 @@
+ #include "common/elf_info.h"
+ #include "video_core/renderer_vulkan/vk_scheduler.h"
+ #include "video_core/renderer_vulkan/vk_shader_util.h"
++
++#include "gow59_vertex.h"
+ 
+ namespace Vulkan {
+ 
+@@ -523,6 +525,23 @@
+     ASSERT_MSG(pipeline_result == vk::Result::eSuccess, "Failed to create graphics pipeline: {}",
+                vk::to_string(pipeline_result));
+     pipeline = std::move(pipe);
++    if (!needs_square_pass && Gow59V::selected(vs_hash) && !shader_stages.empty() &&
++        shader_stages.front().stage == vk::ShaderStageFlagBits::eVertex) {
++        auto words59 = Gow59V::lookup(device, shader_stages.front().module, vs_hash);
++        if (!words59.empty()) {
++            const vk::ShaderModuleCreateInfo ci59{.codeSize = words59.size()*sizeof(u32),
++                                                   .pCode = words59.data()};
++            auto module59 = device.createShaderModuleUnique(ci59);
++            if (module59.result == vk::Result::eSuccess) {
++                const auto original = shader_stages.front().module;
++                shader_stages.front().module = *module59.value;
++                auto alt59 = device.createGraphicsPipelineUnique(pipeline_cache, pipeline_info);
++                shader_stages.front().module = original;
++                if (alt59.result == vk::Result::eSuccess)
++                    single59 = std::move(alt59.value);
++            }
++        }
++    }
+     SetObjectName(device, *pipeline, "Graphics Pipeline {}", debug_str);
+ 
+     if (needs_square_pass) {
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h
+@@ -110,6 +110,8 @@
+     }
+ 
+     /// gow3: second draw squaring a self-scaled MIN/MAX blend, or null (vk_blend_rewrite.h).
++    vk::Pipeline Single59() const noexcept { return *single59; }
++
+     vk::Pipeline SquarePassHandle() const noexcept {
+         return *square_pipeline;
+     }
+@@ -127,7 +129,7 @@
+ private:
+     GraphicsPipelineKey key;
+     std::optional<const Shader::Gcn::FetchShaderData> fetch_shader{};
+-    vk::UniquePipeline square_pipeline;
++    vk::UniquePipeline square_pipeline, single59;
+ };
+ 
+ struct ClipDistanceShaderKey {
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+@@ -40,6 +40,8 @@
+ #include "gow47_spv.h"
+ #include "gow57_schedule.h"
+ #include "gow49_capture.h"
++
++#include "gow59_vertex.h"
+ 
+ namespace Vulkan {
+ 
+@@ -663,15 +665,18 @@
+         if (patch && EmulatorSettings.IsPatchShaders()) {
+             Gow49::Remember(build->info.pgm_hash, build->permutation, *patch);
+             build->module = CompileSPV(*patch, instance.GetDevice());
++            Gow59V::note(vk::Device(instance.GetDevice()), build->module, 0, *patch);
+         } else if (Gow47::Target(build->info.pgm_hash) < Gow47::targets.size() || Gow57::candidate(build->info.pgm_hash)) {
+             std::vector<u32> optimized(spv.begin(), spv.end());
+             Gow47::Prepare(optimized, build->info.pgm_hash, build->permutation);
+             Gow57::prepare(optimized, build->info.pgm_hash);
+             Gow49::Remember(build->info.pgm_hash, build->permutation, optimized);
+             build->module = CompileSPV(optimized, instance.GetDevice());
++            Gow59V::note(vk::Device(instance.GetDevice()), build->module, build->info.pgm_hash, optimized);
+         } else {
+             Gow49::Remember(build->info.pgm_hash, build->permutation, spv);
+             build->module = CompileSPV(spv, instance.GetDevice());
++            Gow59V::note(vk::Device(instance.GetDevice()), build->module, build->info.pgm_hash, spv);
+         }
+         build->binary = std::move(spv);
+         build->ir.reset();
+@@ -1304,6 +1309,7 @@
+         LOG_INFO(Loader, "Loaded patch for {} shader {:#x}", info.hw_stage, info.pgm_hash);
+         Gow49::Remember(info.pgm_hash, perm_idx, *patch);
+         module = CompileSPV(*patch, instance.GetDevice());
++        Gow59V::note(vk::Device(instance.GetDevice()), module, 0, *patch);
+     } else {
+         if (Gow47::Target(info.pgm_hash) < Gow47::targets.size() || Gow57::candidate(info.pgm_hash)) {
+             std::vector<u32> optimized(spv.begin(), spv.end());
+@@ -1311,9 +1317,11 @@
+             Gow57::prepare(optimized, info.pgm_hash);
+             Gow49::Remember(info.pgm_hash, perm_idx, optimized);
+             module = CompileSPV(optimized, instance.GetDevice());
++            Gow59V::note(vk::Device(instance.GetDevice()), module, info.pgm_hash, optimized);
+         } else {
+             Gow49::Remember(info.pgm_hash, perm_idx, spv);
+             module = CompileSPV(spv, instance.GetDevice());
++            Gow59V::note(vk::Device(instance.GetDevice()), module, info.pgm_hash, spv);
+         }
+     }
+ 
+@@ -1485,6 +1493,7 @@
+                 const auto& d = instance.GetDevice();
+                 d.destroyShaderModule(m.module);
+                 m.module = CompileSPV(spv_code, d);
++                Gow59V::note(vk::Device(d), m.module, 0, spv_code);
+                 new_module = m.module;
+             }
+         }
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.cpp
+@@ -11,6 +11,7 @@
+ #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
+ #include "video_core/renderer_vulkan/vk_pipeline_common.h"
+ #include "video_core/renderer_vulkan/vk_scheduler.h"
++#include "video_core/renderer_vulkan/vk_gpu_profiler.h"
+ 
+ namespace Vulkan {
+ 
+@@ -29,9 +30,75 @@
+         IsCompute() ? vk::PipelineBindPoint::eCompute : vk::PipelineBindPoint::eGraphics;
+     const auto stage_flags = IsCompute() ? vk::ShaderStageFlagBits::eCompute : AllGraphicsStageBits;
+     const vk::PipelineLayout layout = *pipeline_layout;
+-    scheduler.Record([layout, stage_flags, push_data](vk::CommandBuffer cmdbuf) {
+-        cmdbuf.pushConstants(layout, stage_flags, 0u, sizeof(push_data), &push_data);
+-    });
++    // Same graphics stage mask, range, layout and exact object representation.
++    // The descriptor update below still runs for every draw.
++    bool skip59=scheduler.Repeated59(layout,&push_data,sizeof(push_data),IsCompute());
++    if (auto* p=GpuProfiler::Get(); p && p->Records(&scheduler) && p->Sampling() && !IsCompute()) {
++        auto& row=p->Row59();
++        ++row.pushCalls;
++        row.identical+=skip59;
++        skip59=skip59 && row.pushOn;
++        row.pushSaved+=skip59;
++    }
++    if (!skip59) {
++        scheduler.Record([layout, stage_flags, push_data](vk::CommandBuffer cmdbuf) {
++            cmdbuf.pushConstants(layout, stage_flags, 0u, sizeof(push_data), &push_data);
++        });
++    }
++
++    // Full consecutive push updates only. The actual descriptors, not the
++    // guest resource addresses or an unchecked hash, determine equality.
++    auto& dc59=scheduler.Descriptor59();
++    dc59.begin();
++    bool eligible59=uses_push_descriptors && !IsCompute() &&
++        scheduler.CanRepeatDesc59() && !set_writes.empty();
++    if(eligible59) for(const auto& w:set_writes) {
++        if(w.pNext || !w.descriptorCount || w.descriptorCount>64){eligible59=false;break;}
++        dc59.add(w.dstBinding);dc59.add(w.dstArrayElement);dc59.add(w.descriptorCount);
++        dc59.add(static_cast<uint32_t>(w.descriptorType));
++        switch(w.descriptorType) {
++        case vk::DescriptorType::eUniformBuffer:
++        case vk::DescriptorType::eStorageBuffer:
++            if(!w.pBufferInfo){eligible59=false;break;}
++            for(unsigned j=0;j<w.descriptorCount;++j) {
++                const auto& a=w.pBufferInfo[j];
++                dc59.add(static_cast<VkBuffer>(a.buffer));dc59.add(a.offset);dc59.add(a.range);
++            }
++            break;
++        case vk::DescriptorType::eCombinedImageSampler:
++        case vk::DescriptorType::eSampledImage:
++        case vk::DescriptorType::eStorageImage:
++        case vk::DescriptorType::eSampler:
++            if(!w.pImageInfo){eligible59=false;break;}
++            for(unsigned j=0;j<w.descriptorCount;++j) {
++                const auto& a=w.pImageInfo[j];
++                if(w.descriptorType==vk::DescriptorType::eSampler ||
++                   w.descriptorType==vk::DescriptorType::eCombinedImageSampler)
++                    dc59.add(static_cast<VkSampler>(a.sampler));
++                if(w.descriptorType!=vk::DescriptorType::eSampler) {
++                    dc59.add(static_cast<VkImageView>(a.imageView));
++                    dc59.add(static_cast<uint32_t>(a.imageLayout));
++                }
++            }
++            break;
++        case vk::DescriptorType::eUniformTexelBuffer:
++        case vk::DescriptorType::eStorageTexelBuffer:
++            if(!w.pTexelBufferView){eligible59=false;break;}
++            for(unsigned j=0;j<w.descriptorCount;++j)
++                dc59.add(static_cast<VkBufferView>(w.pTexelBufferView[j]));
++            break;
++        default:eligible59=false;break;
++        }
++        if(!eligible59)break;
++    }
++    bool same59=dc59.same(layout,eligible59);
++    if (auto* p=GpuProfiler::Get(); p && p->Records(&scheduler) && p->Sampling() && !IsCompute()) {
++        auto& row=p->Row59();
++        ++row.descCalls;row.descIdentical+=same59;
++        same59=same59 && row.pushOn;
++        row.descSaved+=same59;
++    }
++    if(same59)return;
+ 
+     // Bind descriptor set.
+     if (set_writes.empty()) {
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
+@@ -46,6 +46,8 @@
+ static constexpr u32 PipelineKeyVersion = 11u; // gow3: Info layout (ImageResource::needs_native)
+ } // namespace Serialization
+ 
++#include "gow59_vertex.h"
++
+ namespace Vulkan {
+ 
+ namespace PipelineBinaryCache {
+@@ -868,6 +870,7 @@
+     auto [it_pgm, new_program] = program_cache.try_emplace(program->info.pgm_hash);
+     if (new_program) {
+         module = CompileSPV(spv, instance.GetDevice());
++        Gow59V::note(vk::Device(instance.GetDevice()), module, program->info.pgm_hash, spv);
+         it_pgm.value() = std::move(program);
+     } else {
+         const auto& it = std::ranges::find(it_pgm.value()->modules, spec, &Program::Module::spec);
+@@ -886,6 +889,7 @@
+             module = it->module;
+         } else {
+             module = CompileSPV(spv, instance.GetDevice());
++            Gow59V::note(vk::Device(instance.GetDevice()), module, program->info.pgm_hash, spv);
+         }
+     }
+     it_pgm.value()->InsertPermut(module, std::move(spec), perm_idx);
+@@ -1181,6 +1185,7 @@
+                         Gow57::prepare(spv, stage->program->info.pgm_hash);
+                         Gow49::Remember(stage->program->info.pgm_hash, stage->perm_idx, spv);
+                         stage->module = CompileSPV(spv, stage->device);
++                        Gow59V::note(vk::Device(stage->device), stage->module, stage->program->info.pgm_hash, spv);
+                         module_time = ElapsedNs(module_started);
+                         warm.module_ns += module_time;
+                         ++warm.modules;
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -33,6 +33,8 @@
+ #include "video_core/texture_cache/image_view.h"
+ #include "video_core/texture_cache/texture_cache.h"
+ #include <vk_mem_alloc.h>
++
++#include "gow59_vertex.h"
+ 
+ namespace Vulkan {
+ // Opt-in capture on the GPU command stream. Keep only a grid of original
+@@ -635,6 +637,13 @@
+ }
+ } // namespace
+ 
++// Android starts a fresh runtime for each launch. This flag is fixed
++// before renderer startup and was being looked up per guest buffer.
++static bool FixedOutput59() {
++    static const bool active = std::getenv("GOW3_ANDROID_FSR_FIXED_OUTPUT") != nullptr;
++    return active;
++}
++
+ bool Rasterizer::DrawPipeWanted() {
+     const char* env = std::getenv("GOW3_DRAW_PIPE");
+     if (env && env[0]) {
+@@ -1406,18 +1415,35 @@
+     const auto& fetch_shader = pipeline->GetFetchShader();
+     const auto [vertex_offset, instance_offset] = GetDrawOffsets(regs, vs_info, fetch_shader);
+ 
+-    const vk::Pipeline handle = pipeline->Handle();
+     const vk::Pipeline square = SquarePass(*pipeline);
+     const u32 num_indices = regs.num_indices;
+     const u32 num_instances = regs.num_instances.NumInstances();
+     const u32 first_vertex = vertex_offset;
+     const u32 first_instance = instance_offset;
++    const auto alt59 = pipeline->Single59();
++    const bool candidate59=Gow59V::selected(vs_info.pgm_hash) &&
++        Gow59V::eligible(num_instances,num_indices,false,bool(square));
++    auto* timer59=GpuProfiler::Get();
++    const bool sampled59=timer59 && timer59->Records(&scheduler) && timer59->Sampling();
++    if(sampled59) {
++        auto& row=timer59->Row59();
++        row.draw(num_indices,num_instances,candidate59,bool(alt59));
++        if (Gow59V::selected(vs_info.pgm_hash)) row.vertexWork+=u64(num_indices)*num_instances;
++    }
++    const vk::Pipeline handle=alt59 && candidate59 && (!sampled59 || timer59->Vertex59()) ?
++        alt59 : pipeline->Handle();
+     const bool need_bind = scheduler.NeedGowBind(handle, square);
+     auto* detail49 = GpuProfiler::Detail();
+     if (detail49) {
+         const auto* frag49=pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
+         const auto& vert49=pipeline->GetStage(Shader::SwStage::Vertex);
+-        detail49->Open({frag49 ? frag49->pgm_hash : 0,vert49.pgm_hash,state.num_color_attachments,Gow49::Graphics,state.width,state.height});
++        Gow49::Work row59{frag49 ? frag49->pgm_hash : 0,vert49.pgm_hash,state.num_color_attachments,Gow49::Graphics,state.width,state.height};
++        if (Gow59V::selected(vert49.pgm_hash)) {
++            row59.instances59 = num_instances;
++            row59.count59 = num_indices;
++            row59.path59 = alt59 && handle == alt59 ? 2 : 1;
++        }
++        detail49->Open(row59);
+     }
+     scheduler.Record([=, this](vk::CommandBuffer cmdbuf) {
+         const auto draw = [&] {
+@@ -1737,6 +1763,10 @@
+ 
+     const vk::Pipeline handle = pipeline->Handle();
+     const u32 dim_x = cs_program.dim_x, dim_y = cs_program.dim_y, dim_z = cs_program.dim_z;
++    if (auto* p=GpuProfiler::Get(); p && p->Records(&scheduler) && p->Sampling()) {
++        ++p->Row59().direct;
++        p->Row59().requestedGroups += u64(dim_x)*dim_y*dim_z;
++    }
+     if (FrameCapture::Active()) {
+         FrameCapture::Dispatch(cs.pgm_hash, dim_x, dim_y, dim_z);
+     }
+@@ -1808,6 +1838,7 @@
+     if (probe17.trace) ProbePass(pipeline, true, true);
+     if (auto* p = GpuProfiler::Get(); p && p->Sampling()) {
+         const auto& info = pipeline->GetStage(Shader::SwStage::Compute);
++        if(p->Records(&scheduler)) ++p->Row59().indirect;
+         p->Mark(0x46000000cc000000ull ^ info.pgm_hash, [&] {
+             return fmt::format("dispatch indirect cs {:016x}", info.pgm_hash);
+         });
+@@ -2510,7 +2541,7 @@
+                 // true.  Inspect camera candidates from its scene vertex
+                 // constants too; OnConstants still validates the signature.
+                 const bool android_scene_camera =
+-                    std::getenv("GOW3_ANDROID_FSR_FIXED_OUTPUT") &&
++                    FixedOutput59() &&
+                     upscaler && upscaler->Enabled() &&
+                     camera_motion->Depth() && stage.sw_stage == Shader::SwStage::Vertex;
+                 if (ring->size >= 64 && ring->size <= 4096 &&
+@@ -2577,7 +2608,7 @@
+             const auto vsharp =
+                 prepared ? prepared->buffer_sharps[buffer_index] : desc.GetSharp(stage);
+             const bool android_scene_camera =
+-                std::getenv("GOW3_ANDROID_FSR_FIXED_OUTPUT") &&
++                FixedOutput59() &&
+                     upscaler && upscaler->Enabled() &&
+                 camera_motion->Depth() && stage.sw_stage == Shader::SwStage::Vertex;
+             if (vsharp.GetSize() >= 64 && vsharp.GetSize() <= 4096 &&
+@@ -2944,6 +2975,7 @@
+         const auto& desc = *desc_ptr;
+         bool is_storage = desc.type == VideoCore::TextureCache::BindingType::Storage;
+         if (!image_id) {
++            if (!prepared) set_ok = false;
+             image_infos.emplace_back(VK_NULL_HANDLE, VK_NULL_HANDLE, vk::ImageLayout::eGeneral);
+         } else {
+             if (auto& old_image = texture_cache.GetImage(image_id);
+@@ -2962,6 +2994,7 @@
+             auto& image_view = texture_cache.FindTexture(
+                 image_id, desc, memo_entry ? &memo_entry->view_memo : nullptr, !on_helper);
+             const auto binding = image.binding;
++            if (!prepared && (!image.info.props.is_block || image.scene_proxy)) set_ok = false;
+ 
+             // gow3: a proxied scene image sampled with normalized coordinates reads the proxy:
+             // no resample to the native size (the native image is not touched).
+@@ -3110,7 +3143,7 @@
+ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedStage* prepared,
+                                      u32 first_image_idx, bool& barrier, TextureSet*& slot) {
+     const u32 count = static_cast<u32>(stage.images.size());
+-    if (!prepared || count == 0 || count > TextureSet::MaxImages ||
++    if ((!prepared && stage.sw_stage != Shader::SwStage::Fragment) || count == 0 || count > TextureSet::MaxImages ||
+         Gow3Toggle::Disabled(Gow3Toggle::TextureSetMemo) || FrameCapture::Active()) {
+         return false;
+     }
+@@ -3119,9 +3152,21 @@
+             return false;
+         }
+     }
+-    u64 key = XXH3_64bits_withSeed(prepared->image_hashes, count * sizeof(u64),
++    // Android may have zero draw-preparation workers. Derive the key
++    // directly for read-only fragment textures in that configuration.
++    // Keep all target, registration, view and synchronization checks below.
++    std::array<u64, TextureSet::MaxImages> local;
++    if (!prepared) {
++        for (u32 i=0; i<count; ++i) {
++            const auto sharp = stage.images[i].GetSharp(stage);
++            if (!sharp || !FitsImageShape(sharp, instance.MaxImageArrayLayers())) return false;
++            local[i] = XXH3_64bits(&sharp, sizeof(sharp));
++        }
++    }
++    const u64* hashes59 = prepared ? &prepared->image_hashes[0] : local.data();
++    u64 key = XXH3_64bits_withSeed(hashes59, count * sizeof(u64),
+                                    reinterpret_cast<u64>(&stage));
+-    key |= 1; // 0 marks an empty slot
++    key = (key & ~u64(1)) | u64(prepared != nullptr); if (!key) key = 2; // 0 marks an empty slot
+     auto& set = texture_sets[key % texture_sets.size()];
+     slot = &set;
+     const u64 generation = texture_cache.RegistryGeneration();
+@@ -3129,7 +3174,7 @@
+                        set.generation == generation &&
+                        set.scene_generation == scene_targets->Generation() &&
+                        std::equal(set.hashes.begin(), set.hashes.begin() + count,
+-                                  prepared->image_hashes);
++                                  hashes59);
+     if (!match) {
+         ++texture_set_why[set.key != key ? 0 : set.generation != generation ? 1 : 3];
+         ++texture_set_misses;
+@@ -3137,7 +3182,7 @@
+         set.stage = &stage;
+         set.count = 0;
+         set.generation = ~0ull;
+-        std::copy_n(prepared->image_hashes, count, set.hashes.begin());
++        std::copy_n(hashes59, count, set.hashes.begin());
+         return false;
+     }
+     // Every image still has the backing its view belongs to and needs no refresh.
+@@ -3150,7 +3195,8 @@
+         // Proxy entries need a current proxy; native entries of a proxied image go through
+         // BindTextures, which may sample the proxy instead.
+         const bool proxies_on = !Gow3Toggle::Disabled(Gow3Toggle::SampleSceneProxies);
+-        if (image.backing != entry.backing || image.binding.needs_rebind ||
++        if ((!prepared && (image.binding.force_general || !image.info.props.is_block || image.scene_proxy)) ||
++            image.backing != entry.backing || image.binding.needs_rebind ||
+             image.binding.is_target || !texture_cache.IsUpToDate(entry.id) ||
+             (entry.proxy ? !proxies_on ||
+                                !scene_targets->ProxyCurrent(image, entry.range.base.level,
+@@ -3277,7 +3323,7 @@
+             }
+         }
+         const bool eligible = scene_targets->EligibleScene(depth);
+-        if (std::getenv("GOW3_ANDROID_FSR_FIXED_OUTPUT")) {
++        if (FixedOutput59()) {
+             static unsigned gbuffer_traces = 0;
+             if (gbuffer_traces++ < 4) {
+                 std::printf("GOW3_GBUFFER_INPUT size=%ux%u eligible=%d depth_format=%u mrt=%u\n",
+@@ -3344,7 +3390,7 @@
+         }
+         std::printf("Scene pass: reduced %d %s\n", reduced, why.c_str());
+     }
+-    if (std::getenv("GOW3_ANDROID_FSR_FIXED_OUTPUT")) {
++    if (FixedOutput59()) {
+         static u32 inspected = 0, accepted = 0;
+         if (inspected < 1024) {
+             ++inspected;
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp
+@@ -890,7 +890,7 @@
+ 
+     scheduler.EndRendering();
+     if (auto* p = GpuProfiler::Get(); p && p->Records(&scheduler))
+-        p->NoteBarrier(dep_info.imageMemoryBarrierCount);
++        p->NoteBarrier(dep_info.imageMemoryBarrierCount, bool(memory_barrier.srcStageMask) && !memory_barrier.srcAccessMask);
+     auto* timer46 = GpuProfiler::Get();
+     const u64 tail46 = timer46 && timer46->Records(&scheduler) && timer46->InTail()
+                          ? timer46->Current() : 0;
+@@ -900,7 +900,17 @@
+             return std::string(kind == 1 ? "tail396 copy" : kind == 2 ? "tail396 image barrier" : "tail396 memory barrier");
+         });
+     }
+-    scheduler.Record([memory = memory_barrier, has_memory = dep_info.memoryBarrierCount != 0,
++    // R59. For a read-only buffer epoch the only buffer hazard is WAR.
++    // Retain the full execution dependency, including indirect consumers.
++    // Do not change image transitions, write epochs or the persistent mask.
++    auto memory59 = memory_barrier;
++    const bool ro59=memory59.srcStageMask && !memory59.srcAccessMask;
++    const bool sampled59=timer46 && timer46->Records(&scheduler) && timer46->Sampling();
++    if(sampled59) timer46->Row59().barrier(ro59,bool(memory59.srcStageMask));
++    if (ro59 && (!sampled59 || timer46->War59())) {
++        memory59.dstAccessMask = vk::AccessFlagBits2::eNone;
++    }
++    scheduler.Record([memory = memory59, has_memory = dep_info.memoryBarrierCount != 0,
+                       images = scheduler.RecordData(std::span<const vk::ImageMemoryBarrier2>(
+                           image_barriers.data(), image_barriers.size()))](vk::CommandBuffer cmdbuf) {
+         const vk::DependencyInfo info = {
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
+@@ -149,6 +149,8 @@
+ }
+ 
+ void Scheduler::EndRendering() {
++    push59.clear();
++    desc59.clear();
+     gow_index = nullptr;
+     gow_compute = nullptr;
+     if (!is_rendering) {
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
+@@ -20,6 +20,8 @@
+ #include <queue>
+ 
+ #include "gow3_toggles.h"
++#include "gow59_push.h"
++#include "gow59_desc.h"
+ #include "common/assert.h"
+ #include "common/interval_set.h"
+ #include "common/unique_function.h"
+@@ -885,6 +887,14 @@
+         }
+         return !reused;
+     }
++    Desc59<vk::PipelineLayout>& Descriptor59() { return desc59; }
++    bool CanRepeatDesc59() const {
++        return is_rendering;
++    }
++    bool Repeated59(vk::PipelineLayout layout, const void* bytes, std::size_t size, bool compute) {
++        const auto n=is_rendering ? render_state.num_color_attachments : 99;
++        return push59.repeated(layout,bytes,size,!compute && is_rendering && (n==0 || n==5));
++    }
+     bool NeedGowBind(vk::Pipeline handle, vk::Pipeline square) {
+         if (!is_rendering || !handle) return true;
+         const bool bind = gow_bound != handle;
+@@ -1006,6 +1016,8 @@
+     std::condition_variable_any priority_pending_ops_cv;
+     std::jthread priority_pending_ops_thread;
+     RenderState render_state;
++    Desc59<vk::PipelineLayout> desc59{};
++    Push59<vk::PipelineLayout> push59{};
+     bool is_rendering = false;
+     vk::Pipeline gow_bound{}, gow_compute{};
+     vk::Buffer gow_index{};
