@@ -48,7 +48,7 @@ diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.cpp b/gpu
 index 58249c4..d2ad66b 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.cpp
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.cpp
-@@ -32,102 +32,116 @@ void Pipeline::BindResources(DescriptorWrites& set_writes,
+@@ -32,102 +32,117 @@ void Pipeline::BindResources(DescriptorWrites& set_writes,
          IsCompute() ? vk::PipelineBindPoint::eCompute : vk::PipelineBindPoint::eGraphics;
      const auto stage_flags = IsCompute() ? vk::ShaderStageFlagBits::eCompute : AllGraphicsStageBits;
      const vk::PipelineLayout layout = *pipeline_layout;
@@ -212,14 +212,15 @@ index 58249c4..d2ad66b 100644
 +        active_writes={changed61.data(),changed61.size()};
 +    }
 +    if (!IsCompute()) {
-+        static thread_local uint64_t calls=0,partial=0,fullskip=0,omitted=0,writes=0,possible=0;
++        static thread_local uint64_t calls=0,partial=0,fullskip=0,omitted=0,writes=0,possible=0,cache_words_saved=0;
 +        ++calls;writes+=set_writes.size();possible+=delta61.omitted;
-+        omitted+=omitted61;partial+=omitted61 && !active_writes.empty();
++        omitted+=omitted61;partial+=omitted61 && !active_writes.empty();cache_words_saved+=delta61.saved_words;
 +        fullskip+=omitted61 && active_writes.empty();
 +        if(calls%32768==0)
-+            std::fprintf(stderr,"GOW61_DESC calls=%llu writes=%llu possible=%llu omitted=%llu partial=%llu fullskip=%llu\n",
++            std::fprintf(stderr,"GOW61_DESC calls=%llu writes=%llu possible=%llu omitted=%llu partial=%llu fullskip=%llu cacheWordsSaved=%llu\n",
 +                (unsigned long long)calls,(unsigned long long)writes,(unsigned long long)possible,
-+                (unsigned long long)omitted,(unsigned long long)partial,(unsigned long long)fullskip);
++                (unsigned long long)omitted,(unsigned long long)partial,(unsigned long long)fullskip,
++                (unsigned long long)cache_words_saved);
      }
 -    if(same59)return;
 +    if(omitted61 && active_writes.empty())return;
@@ -324,7 +325,7 @@ new file mode 100644
 index 0000000..c112e85
 --- /dev/null
 +++ b/gpu/shadps4/video_core/renderer_vulkan/gow61_desc.h
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,72 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +#pragma once
 +#include <array>
@@ -362,21 +363,37 @@ index 0000000..c112e85
 +        return true;
 +    }
 +    void end_write(){if(valid)end[++count]=words;}
-+    struct Delta { uint64_t mask=~uint64_t{0}; unsigned omitted=0; bool comparable=false; };
++    struct Delta { uint64_t mask=~uint64_t{0}; unsigned omitted=0, saved_words=0; bool comparable=false; };
 +    Delta finish(std::span<const Binding61> defs) {
 +        if(!valid||!count||count!=defs.size()){clear();return {};}
 +        Delta d;
 +        d.mask=0;d.comparable=compatible;
++        bool same_shape=compatible;
++        unsigned changed_words=0;
 +        for(unsigned i=0;i<count;++i) {
 +            const unsigned n=end[i+1]-end[i], old_n=old_end[i+1]-old_end[i];
++            same_shape &= n==old_n;
 +            const bool same=compatible&&n==old_n&&
 +                std::memcmp(trial.data()+end[i],key.data()+old_end[i],n*sizeof(uint64_t))==0;
-+            if(same)++d.omitted;else d.mask|=uint64_t{1}<<i;
++            if(same)++d.omitted;else {d.mask|=uint64_t{1}<<i;changed_words+=n;}
 +        }
-+        std::copy_n(trial.begin(),words,key.begin());
-+        std::copy_n(end.begin(),count+1,old_end.begin());
-+        std::copy(defs.begin(),defs.end(),old_layout.begin());
-+        old_count=count;
++        d.saved_words=compatible&&same_shape?words-changed_words:0;
++        if(compatible&&same_shape) {
++            // The common case changes only a few bindings. Preserve unchanged
++            // key ranges in place instead of copying the complete descriptor
++            // payload on every draw.
++            for(unsigned i=0;i<count;++i) {
++                if(d.mask&(uint64_t{1}<<i)) {
++                    const unsigned n=end[i+1]-end[i];
++                    std::copy_n(trial.begin()+end[i],n,key.begin()+old_end[i]);
++                }
++            }
++        } else {
++            std::copy_n(trial.begin(),words,key.begin());
++            std::copy_n(end.begin(),count+1,old_end.begin());
++            std::copy(defs.begin(),defs.end(),old_layout.begin());
++            old_count=count;
++        }
 +        return d;
 +    }
 +};
