@@ -85,6 +85,16 @@ class MainActivity : ComponentActivity() {
                         LanguageManager.set(this, value)
                         recreate()
                     },
+                    onPrecompilePipelines = {
+                        if (!hasStoragePermission()) {
+                            ensureInitialStorage()
+                        } else if (gameFolderManager.hasGameFolder()) {
+                            startActivity(Intent(this, ro.cobrabm.fexdroid.GameActivity::class.java)
+                                .putExtra("action", "precompile"))
+                        } else {
+                            gameFolderManager.chooseGameFolder()
+                        }
+                    },
                 )
             }
         }
