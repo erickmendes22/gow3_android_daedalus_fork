@@ -19,11 +19,17 @@ def verify(path):
     if digest != SHA:
         raise ValueError(f'Unsupported eboot SHA-256 {digest}. Expected CUSA07408 01.35')
 
-def plan(fps, resolution, low, fog="0", shadows="all"):
+def plan(fps, resolution, low, fog="0", shadows="all", reflections="auto", ssr="1", ao="1"):
     if fps not in ('30', '60') or resolution not in (*MODES, 'native') or low not in ('0','1'):
         raise ValueError('Invalid GOW 2018 settings')
     if fog not in ('0','1') or shadows not in ('all','sun','off'):
         raise ValueError('Invalid fog or shadow mode')
+    if ssr not in ('0','1') or ao not in ('0','1'):
+        raise ValueError('Invalid AO or SSR mode')
+    if reflections not in ('auto', '540p', '360p'):
+        raise ValueError('Invalid reflection resolution')
+    # Only the 720p main-render mode has validated surface RVAs. The
+    # experimental choices never change the main render dimensions.
     # The XML's 0x400000 load base is absent from G3PATCH2 offsets.
     yield 0xcd70d,struct.pack('<Q',0xfaaaa00000),struct.pack('<Q',0x4f80000000)
     if fps == '60':
@@ -44,8 +50,9 @@ def plan(fps, resolution, low, fog="0", shadows="all"):
         if resolution == '720p':
             # CUSA07408 01.35 fixed-size mirror and opaque refraction pairs.
             # Change only width and height, preserving format, flags and names.
+            rw,rh = (w,h) if reflections == 'auto' else MODES[reflections]
             for at in (0x10097e0, 0x1009800, 0x1009820, 0x1009840):
-                yield at, struct.pack('<II',1920,1080), struct.pack('<II',w,h)
+                yield at, struct.pack('<II',1920,1080), struct.pack('<II',rw,rh)
     if fog == '1':
         for at,original in [(0x34cf43,'e8c8b2feff'),(0x34d08f,'e87cb1feff'),(0x34d1d0,'e83bb0feff')]:
             yield at,bytes.fromhex(original),bytes.fromhex('0f1f440000')
@@ -53,6 +60,18 @@ def plan(fps, resolution, low, fog="0", shadows="all"):
         yield 0x31aac2,bytes.fromhex('0f8f8ef6ffff'),bytes.fromhex('e98ff6ffff90')
     elif shadows == 'off':
         yield 0x31a150,bytes.fromhex('0f854e090000'),bytes.fromhex('660f1f440000')
+    # Native SSAO+SSR pass enable flag. When false, setup skips the
+    # AO/SSR/blur workers and execution takes the existing white-AO clear
+    # at RVA 0x43228b. Keep the normal cleanup/sync path.
+    if ao == '0':
+        yield 0x315d68, bytes.fromhex('c605d138180201'), bytes.fromhex('c605d138180200')
+    # The per-frame SSR intensity in 0x2499654 controls both the producer
+    # and consumers: setup tests intensity > 0 at 0x4306ac, execution
+    # tests the resulting field at 0x431b0c; lighting uses the same
+    # intensity at 0x42db19. Initial value is already zero. Replace only
+    # the 3-byte load of the intensity, not surrounding camera settings.
+    if ssr == '0' or ao == '0':
+        yield 0x34749c, bytes.fromhex('8b4348'), bytes.fromhex('31c090')
     if low == '1':
         yield 0x3111bc,b'\x01',b'\x00'
         yield 0x420e5d,bytes.fromhex('8b0559810702'),bytes.fromhex('b80000803f90')
@@ -87,11 +106,11 @@ def verify_link(boot,start):
     if op != b'\xff\x25' or len(targets)!=1 or names[targets[0]] != b'CBiu4mCE1DA#libSceVideoOut':
         raise ValueError('Expected sceVideoOutSetFlipRate')
 
-def build(game,out,fps,resolution,low,fog="0",shadows="all"):
+def build(game,out,fps,resolution,low,fog="0",shadows="all",reflections="auto", ssr="1", ao="1"):
     target = out/'patches.bin'
     target.unlink(missing_ok=True)
     verify(game/'eboot.bin')
-    writes = list(plan(fps,resolution,low,fog,shadows))
+    writes = list(plan(fps,resolution,low,fog,shadows,reflections,ssr,ao))
     data = bytearray(struct.pack('<8sQQ',b'G3PATCH2',0,len(writes)))
     with (out/'boot-linked.bin').open('rb') as boot, (out/'eboot.elf').open('rb') as elf:
         magic,size,entry = struct.unpack('<8sQQ',boot.read(24))
@@ -105,6 +124,7 @@ def build(game,out,fps,resolution,low,fog="0",shadows="all"):
                 if f.read(len(old)) != old:
                     raise ValueError(f'Original bytes mismatch at RVA {at:#x}')
             data.extend(struct.pack('<QQ',at,len(new))+new)
+    print(f'GOW62 eboot reflections_requested={reflections} applied={reflections if resolution == "720p" else "auto"} main={resolution} AO={ao} SSR={ssr if ao == "1" else "0"}')
     print(f'Bachata S4 0.2.8 | 39-bit map=0x4f80000000 | fog_off={fog} shadows={shadows}')
     for at,old,new in writes:
         print(f'Validated RVA {at:#x} -> {new.hex()}')

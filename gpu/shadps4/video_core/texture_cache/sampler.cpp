@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <cstdlib>
+#include <cstdio>
+#include "video_core/texture_cache/gow62_sampler.h"
 #include "gow3_settings.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
@@ -18,12 +21,24 @@ Sampler::Sampler(const Vulkan::Instance& instance, const AmdGpu::Sampler& sample
     const bool force_anisotropy = forced > 1 && !is_depth &&
                                   sampler.xy_min_filter != AmdGpu::Filter::Point &&
                                   sampler.mip_filter != AmdGpu::MipFilter::None;
+    const bool eligible62 = !is_depth && sampler.mip_filter != AmdGpu::MipFilter::None &&
+                              sampler.xy_min_filter != AmdGpu::Filter::Point;
+    static const float cap62 = Gow62::aniso_cap(std::getenv("GOW62_ANISO_CAP"));
+    static const float bias62 = Gow62::mip_bias(std::getenv("GOW62_MIP_BIAS"));
     const bool anisotropy_enable =
-        instance.IsAnisotropicFilteringSupported() && (game_anisotropy || force_anisotropy);
+        instance.IsAnisotropicFilteringSupported() && (game_anisotropy || force_anisotropy) &&
+        !(eligible62 && cap62 == 1.0f);
     const float requested = std::max(game_anisotropy ? sampler.MaxAniso() : 1.0f,
                                      force_anisotropy ? float(forced) : 1.0f);
     const float max_anisotropy =
-        anisotropy_enable ? std::clamp(requested, 1.0f, instance.MaxSamplerAnisotropy()) : 1.0f;
+        anisotropy_enable ? Gow62::cap(requested, instance.MaxSamplerAnisotropy(), cap62, eligible62) : 1.0f;
+    const float lod62 = eligible62 ? bias62 : 0.0f;
+    if (eligible62 && ((max_anisotropy < requested && cap62 > 0) || lod62 > 0)) {
+        static thread_local unsigned affected=0;
+        if (++affected==1 || affected%128==0)
+            std::fprintf(stderr,"GOW62 sampler affected=%u aniso=%.1f->%.1f mipBias=%.1f\n",
+                affected,requested,max_anisotropy,lod62);
+    }
     auto border_color = LiverpoolToVK::BorderColor(sampler.border_color_type);
     if (border_color == vk::BorderColor::eFloatCustomEXT &&
         !instance.IsCustomBorderColorSupported()) {
@@ -58,7 +73,7 @@ Sampler::Sampler(const Vulkan::Instance& instance, const AmdGpu::Sampler& sample
         .addressModeU = LiverpoolToVK::ClampMode(sampler.clamp_x),
         .addressModeV = LiverpoolToVK::ClampMode(sampler.clamp_y),
         .addressModeW = LiverpoolToVK::ClampMode(sampler.clamp_z),
-        .mipLodBias = std::clamp(sampler.LodBias() + extra_lod_bias, -instance.MaxSamplerLodBias(),
+        .mipLodBias = std::clamp(sampler.LodBias() + extra_lod_bias + lod62, -instance.MaxSamplerLodBias(),
                                  instance.MaxSamplerLodBias()),
         .anisotropyEnable = anisotropy_enable,
         .maxAnisotropy = max_anisotropy,

@@ -37,6 +37,11 @@ internal fun ModsScreen() {
     val shadows = ini["gow2018_shadows"] ?: "sun"
     val fogOff = ini["gow2018_fog_off"] != "0"
     val low = ini["gow2018_low"] == "1"
+    val reflections = ini["gow2018_reflections"] ?: "auto"
+    val ao = ini["gow2018_ao"] != "0"
+    val ssr = ini["gow2018_ssr"] != "0"
+    val aniso = ini["gow2018_aniso_cap"] ?: "0"
+    val mip = ini["gow2018_mip_bias"] ?: "0"
     val colors = LauncherColors
     ScreenColumn {
         Text("Bachata S4  ·  0.2.8", color=colors.textPrimary, fontSize=22.sp, fontWeight=FontWeight.Bold)
@@ -122,6 +127,38 @@ internal fun ModsScreen() {
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
             for (v in listOf("360p","540p","720p","native"))
                 Choice(if(v=="native") "1080p" else v,res==v,Modifier.weight(1f)) { save(mapOf("render_resolution" to v)) }
+        }
+        if (res=="720p") {
+            Text(tr("Reflexos e refração · experimental","Reflections and refraction · experimental"),color=colors.gold)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                for ((v,label) in listOf("auto" to "720p","540p" to "540p","360p" to "360p"))
+                    Choice(label,reflections==v,Modifier.weight(1f)) { save(mapOf("gow2018_reflections" to v)) }
+            }
+            Text(tr("Reduz apenas as quatro superfícies de reflexo/refração. Se aparecerem artefatos, volte a 720p e reinicie.",
+                "Reduces only the four reflection/refraction surfaces. If artifacts appear, restore 720p and restart."),color=colors.textMuted)
+        }
+        Text(tr("Filtro anisotrópico · limite","Anisotropic filtering · cap"),color=colors.gold)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+            for ((v,label) in listOf("0" to tr("Original","Original"),"4" to "4x","2" to "2x","1" to "1x"))
+                Choice(label,aniso==v,Modifier.weight(1f)) { save(mapOf("gow2018_aniso_cap" to v)) }
+        }
+        Text(tr("Detalhe de texturas · amostragem","Texture detail · sampling"),color=colors.gold)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+            for ((v,label) in listOf("0" to tr("Original","Original"),"1" to tr("Baixo","Low"),"2" to tr("Mínimo","Minimum")))
+                Choice(label,mip==v,Modifier.weight(1f)) { save(mapOf("gow2018_mip_bias" to v)) }
+        }
+        Text(tr("Usa mipmaps mais simples; não reduz o tamanho dos arquivos ou garante economia de RAM.",
+            "Uses coarser mipmaps; does not reduce file size or guarantee RAM savings."),color=colors.textMuted)
+        Toggle(tr("Oclusão de ambiente (SSAO)", "Ambient occlusion (SSAO)"),ao) {
+            save(mapOf("gow2018_ao" to if(it) "1" else "0"))
+        }
+        if (ao) {
+            Toggle(tr("Reflexos em espaço de tela (SSR)", "Screen-space reflections (SSR)"),ssr) {
+                save(mapOf("gow2018_ssr" to if(it) "1" else "0"))
+            }
+        } else {
+            Text(tr("SSAO desativado: SSR também usa o caminho desligado do jogo.",
+                "SSAO off: SSR also uses the game's disabled path."),color=colors.textMuted)
         }
         Text(tr("Sombras","Shadows"),color=colors.gold)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)) {

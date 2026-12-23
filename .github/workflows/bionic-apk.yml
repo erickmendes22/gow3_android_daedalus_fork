@@ -54,6 +54,8 @@ jobs:
           fi
           spirv-val --version
           python -m unittest discover -s tests -p 'test_gow2018*.py'
+          g++ -std=c++20 -O2 tests/gow2018_sampler62.cpp -o "$RUNNER_TEMP/sampler62"
+          "$RUNNER_TEMP/sampler62"
           g++ -std=c++20 -pthread tests/test_fiber_bionic.cpp -o "$RUNNER_TEMP/fiber"
           "$RUNNER_TEMP/fiber"
           g++ -std=c++20 tests/gow2018_stack.cpp -o "$RUNNER_TEMP/stack"
