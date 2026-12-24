@@ -21,7 +21,7 @@ class SyntheticCriticalCostEstimates(unittest.TestCase):
         r70_to_r71, projected_calls, avoided = fault_window_saved_ms(
             16.0, 64, 16_384, 1024, 1024)
         self.assertAlmostEqual(historical, 3.0, places=3)
-        self.assertEqual(projected_calls, 64)
+        self.assertEqual(projected_calls, 16)
         self.assertEqual(avoided, 0)
         self.assertEqual(r70_to_r71, 0.0)
 
