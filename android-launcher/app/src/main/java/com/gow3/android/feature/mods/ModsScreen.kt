@@ -81,10 +81,6 @@ internal fun ModsScreen() {
         }
         Text(tr("Aplica VRS só aos pares de shaders selecionados. Se as cores mudarem, desative e reinicie.",
             "Uses VRS only on selected shader pairs. Disable and restart if colors change."), color = colors.textMuted)
-        Toggle(tr("Ampliar VRS seletivo", "Expand selective VRS"), ini["gow2018_expand56"] == "1") {
-            save(mapOf("gow2018_expand56" to if (it) "1" else "0"))
-        }
-
         val res = ini["render_resolution"] ?: "720p"
         Text(tr("Resolução da cena", "Scene resolution"), color = colors.gold, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
