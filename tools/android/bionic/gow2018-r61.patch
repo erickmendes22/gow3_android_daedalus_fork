@@ -2,7 +2,7 @@ diff --git a/gpu/shadps4/video_core/renderer_vulkan/gow59_push.h b/gpu/shadps4/v
 index 4e6ab38..d482d6d 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/gow59_push.h
 +++ b/gpu/shadps4/video_core/renderer_vulkan/gow59_push.h
-@@ -8,6 +8,20 @@ template<class Layout> struct Push59 {
+@@ -8,6 +8,21 @@ template<class Layout> struct Push59 {
      std::size_t size{};
      unsigned char bytes[256]{};
      void clear() {size=0;}
@@ -12,12 +12,13 @@ index 4e6ab38..d482d6d 100644
 +            clear();return {0,n};
 +        }
 +        std::size_t first=0,last_word=n;
++        const auto* p=static_cast<const unsigned char*>(src);
 +        if(size==n && last==layout) {
-+            const auto* p=static_cast<const unsigned char*>(src);
 +            while(first<n && std::memcmp(p+first,bytes+first,4)==0)first+=4;
 +            while(last_word>first && std::memcmp(p+last_word-4,bytes+last_word-4,4)==0)last_word-=4;
 +        }
-+        std::memcpy(bytes,src,n);size=n;last=layout;
++        if(first==last_word) return {0,0};
++        std::memcpy(bytes+first,p+first,last_word-first);size=n;last=layout;
 +        return {first,last_word-first};
 +    }
      bool repeated(Layout layout,const void* src,std::size_t n,bool material) {

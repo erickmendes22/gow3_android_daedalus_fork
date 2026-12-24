@@ -136,7 +136,7 @@ if [ "$(setting gow2018_readback_mode)" = 3 ]; then
 fi
 export GOW2018_CONST1K=0 GOW2018_UPLOAD=0 GOW2018_BATCH4=0 GOW2018_LABELS=0 GOW2018_IB=0 GOW2018_URGENT=0
 export GOW2018_INLINE_CONSTANTS=1 GOW3_DRAW_PIPE=1
-export GOW3_PREP_WORKERS="${GOW3_PREP_WORKERS:-0}"
+export GOW3_PREP_WORKERS="${GOW3_PREP_WORKERS:-2}"
 export GOW61_TRACE="${GOW61_TRACE:-0}"
 export GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-4096}"
 [ -r "$runtime/parallel/libgow3gpu.so" ] || { echo 'Missing graphics runtime' >&2; exit 2; }

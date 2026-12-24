@@ -21,7 +21,7 @@ class Gow2018R71Tests(unittest.TestCase):
     def test_cpu_defaults_and_thread_logging_are_explicit(self):
         launcher = (ROOT / "tools/android/bionic/run-bionic.sh").read_text()
         trace = (ROOT / "gpu/shadps4/core/libraries/videoout/gow3_thread_trace.h").read_text()
-        self.assertIn('GOW3_PREP_WORKERS="${GOW3_PREP_WORKERS:-0}"', launcher)
+        self.assertIn('GOW3_PREP_WORKERS="${GOW3_PREP_WORKERS:-2}"', launcher)
         self.assertIn('GOW61_TRACE="${GOW61_TRACE:-0}"', launcher)
         self.assertIn('GOW61 CPU counters: trace=$GOW61_TRACE', launcher)
         self.assertIn('export GOW2018_SHADER_TABLES="$use_tu"', launcher)
