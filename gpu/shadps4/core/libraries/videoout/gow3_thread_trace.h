@@ -136,14 +136,16 @@ public:
             const size_t count = std::min<size_t>(6, active.size());
             for (size_t i = 0; i < count; ++i) {
                 const auto& row = *active[i];
-                std::printf("%s%d:%s %.1fms/%llu-samples", i ? ";" : "", row.tid,
-                            row.name.c_str(), row.cpu_ms,
+                std::printf("%s%d:%s cpu=%.1fms", i ? ";" : "", row.tid,
+                            row.name.c_str(), row.cpu_ms);
+                std::printf(" core%d_hits=%llu", core,
                             static_cast<unsigned long long>(row.core_hits[core]));
             }
             std::printf("]");
         };
-        std::printf("GOW CPU thread trace: 50ms /proc samples; thread CPU time exact by ticks, "
-                    "core residency estimated from last-processor samples; sampler %.2fms;",
+        std::printf("GOW CPU thread trace: interval=250ms; per-thread CPU from proc ticks "
+                    "(tick resolution); core attribution is last-processor sample counts, "
+                    "not exact residency; sampler_cpu_ms=%.2f;",
                     sampler_ms);
         emit_core(6);
         emit_core(7);
@@ -165,7 +167,7 @@ private:
         enabled = trace && trace[0] == '1';
         ticks_per_second = static_cast<std::uint64_t>(std::max<long>(1, sysconf(_SC_CLK_TCK)));
         if (enabled) {
-            std::printf("GOW CPU thread trace enabled: interval=50ms, /proc/self/task stat\n");
+            std::printf("GOW CPU thread trace enabled: interval=250ms, /proc/self/task stat\n");
             worker = std::jthread([this](std::stop_token stop) { Loop(stop); });
         }
     }
@@ -186,7 +188,7 @@ private:
             if (end >= start) {
                 sampler_cpu_ns.fetch_add(end - start, std::memory_order_relaxed);
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
         }
     }
 

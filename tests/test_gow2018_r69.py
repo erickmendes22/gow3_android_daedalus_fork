@@ -20,10 +20,11 @@ class Gow2018R70Tests(unittest.TestCase):
         self.assertIn('CPU memory fault window: ${GOW3_FAULT_WINDOW} KiB', launcher)
         self.assertIn('GOW3_THREAD_TRACE="${GOW3_THREAD_TRACE:-1}"', launcher)
         trace = (ROOT / "gpu/shadps4/core/libraries/videoout/gow3_thread_trace.h").read_text()
+        self.assertIn("interval=250ms", trace)
         self.assertIn("CLOCK_THREAD_CPUTIME_ID", trace)
-        self.assertIn("last-processor samples", trace)
+        self.assertIn("last-processor sample counts", trace)
 
-    def test_expanded_vrs_pairs_remain_exact_and_guarded(self):
+    def test_vrs_list_stays_at_the_pre_r69_safe_baseline(self):
         patch = (ROOT / "tools/android/bionic/gow2018-r56.patch").read_text()
         added_pairs = re.findall(r"^\+\s*\(ps_hash == 0x[0-9a-f]+ && vs_hash == 0x[0-9a-f]+\)", patch, re.M)
         self.assertEqual(len(added_pairs), 18)

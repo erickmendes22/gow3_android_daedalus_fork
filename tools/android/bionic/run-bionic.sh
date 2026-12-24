@@ -248,7 +248,7 @@ export GOW3_ANDROID_PORT=1 GOW3_UPSCALER=none GOW3_FSR1=0 GOW3_RCAS=0
 export GOW3_DMEM_MB=5056 GOW3_VBLANK_HZ=60 GOW3_ENGINE_FPS=60 GOW3_FPS_LIMIT="${fps:-60}"
 export GOW2018_IMPORT_LOG=1 GOW3_PRESENT_THREAD=1 GOW3_STALE_READBACK=0 GOW3_FRAME_STATS=1
 export GOW3_THREAD_TRACE="${GOW3_THREAD_TRACE:-1}"
-echo "GOW2018 CPU thread trace: ${GOW3_THREAD_TRACE} (50 ms /proc sampling; profiler cost logged)"
+echo "GOW2018 CPU thread trace: ${GOW3_THREAD_TRACE} (250 ms /proc sampling; profiler cost logged)"
 cd "$base"
 echo "Bionic: driver=$turnip chip=$chip; starting God of War (2018)"
 # Only retry an incompatible virtual address layout before starting guest code.
