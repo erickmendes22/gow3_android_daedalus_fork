@@ -327,6 +327,26 @@ void guest_cpu_init(void* (*map)(size_t size, int prot)) {
     LogMan::Msg::InstallHandler(LogMessage);
     FEX::Config::LoadConfig("bb-probe", environ);
     FEXCore::Config::ReloadMetaLayer();
+    // The embedded GOW18 entrypoint loads "bb-probe", so do not rely on the
+    // separately packaged compatibility JSON to configure this FEX context.
+    FEXCore::Config::Set(FEXCore::Config::CONFIG_TSOENABLED, "0");
+    FEXCore::Config::Set(FEXCore::Config::CONFIG_VECTORTSOENABLED, "0");
+    FEXCore::Config::Set(FEXCore::Config::CONFIG_MEMCPYSETTSOENABLED, "0");
+    FEXCore::Config::Set(FEXCore::Config::CONFIG_HALFBARRIERTSOENABLED, "0");
+    const bool tso_enabled = FEXCore::Config::GetConv<bool>(
+        FEXCore::Config::CONFIG_TSOENABLED).value_or(true);
+    const bool vector_tso_enabled = FEXCore::Config::GetConv<bool>(
+        FEXCore::Config::CONFIG_VECTORTSOENABLED).value_or(true);
+    const bool memcpy_set_tso_enabled = FEXCore::Config::GetConv<bool>(
+        FEXCore::Config::CONFIG_MEMCPYSETTSOENABLED).value_or(true);
+    const bool half_barrier_tso_enabled = FEXCore::Config::GetConv<bool>(
+        FEXCore::Config::CONFIG_HALFBARRIERTSOENABLED).value_or(true);
+    const std::uint64_t tso_mask = std::uint64_t(tso_enabled) |
+        (std::uint64_t(vector_tso_enabled) << 1) |
+        (std::uint64_t(memcpy_set_tso_enabled) << 2) |
+        (std::uint64_t(half_barrier_tso_enabled) << 3);
+    if (tso_mask) Fatal("failed to disable GOW18 FEX TSO policy", tso_mask, 0);
+    std::fprintf(stderr, "GOW18 FEX memory model: TSO=0 vectorTSO=0 memcpySetTSO=0 halfBarrierTSO=0\n");
     FEXCore::Config::Set(FEXCore::Config::CONFIG_IS64BIT_MODE, "1");
     // The launcher ships gow3-fex-compatible.json, but this embedded
     // FEXCore entrypoint loads the bb-probe profile. Set the L1 policy
@@ -334,7 +354,7 @@ void guest_cpu_init(void* (*map)(size_t size, int prot)) {
     // applied. DynamicL1Cache saves memory but, per FEX's option metadata,
     // can cause JIT cache resizing stutters. This device-oriented profile
     // keeps a fixed L1 unless GOW3_FEX_DYNAMIC_L1=1 is explicitly selected.
-    // Preserve FEX's default TSO barriers for guest threading correctness.
+    // TSO options are forced off above for the GOW18 CPU path.
     const bool dynamic_l1 = [] {
         const char* value = std::getenv("GOW3_FEX_DYNAMIC_L1");
         return value && value[0] == '1';
