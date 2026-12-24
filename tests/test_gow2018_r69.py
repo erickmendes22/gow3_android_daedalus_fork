@@ -7,6 +7,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Gow2018R69Tests(unittest.TestCase):
+    def test_apk_version_matches_r69_validator(self):
+        gradle = (ROOT / "android-launcher/app/build.gradle.kts").read_text()
+        self.assertIn("versionCode = 2016126", gradle)
+        self.assertIn('versionName = "0.1.0-r69-bionic"', gradle)
+
     def test_cpu_candidates_are_enabled_and_logged(self):
         launcher = (ROOT / "tools/android/bionic/run-bionic.sh").read_text()
         self.assertIn('GOW3_PREP_WORKERS="${GOW3_PREP_WORKERS:-2}"', launcher)
