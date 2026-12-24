@@ -187,11 +187,11 @@ if [ "$action" = game ] || [ "$action" = precompile ]; then
         export GOW2018_LAYOUT57=1
     fi
     echo "GOW57 schedule=${GOW2018_SCHEDULE57:-0} layout=${GOW2018_LAYOUT57:-0}"
+    # Keep the validated R68 selective pair list; R69 expansion caused green output.
     export GOW2018_EXPAND56=0
     export GOW2018_SELECTIVE_VRS55=0
     if [ "$use_tu" = 1 ] && [ "$(setting gow2018_selective_vrs55)" = 1 ]; then
         export GOW2018_SELECTIVE_VRS55=1
-        if [ "$(setting gow2018_expand56)" = 1 ]; then export GOW2018_EXPAND56=1; fi
     fi
     echo "GOW56 selective=$GOW2018_SELECTIVE_VRS55 expanded=$GOW2018_EXPAND56 lists720=${GOW2018_UBWC54:-0}"
     workdir="$files/diagnostics/logs/work55"
