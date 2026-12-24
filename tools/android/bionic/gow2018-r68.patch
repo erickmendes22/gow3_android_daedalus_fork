@@ -2,7 +2,7 @@ diff --git a/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp b/gpu/shadps4/
 index 4e7ce4b..020a783 100644
 --- a/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
 +++ b/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
-@@ -406,12 +406,12 @@ void BufferCache::InvalidateMemory(VAddr device_addr, u64 size, bool assume_lock
+@@ -406,11 +406,11 @@ void BufferCache::InvalidateMemory(VAddr device_addr, u64 size, bool assume_lock
      }
      static const u64 window = [] {
          const char* env = std::getenv("GOW3_FAULT_WINDOW");
