@@ -35,7 +35,8 @@ class SyntheticCriticalCostEstimates(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         launcher = (root / "tools/android/bionic/run-bionic.sh").read_text()
         self.assertIn("GOW3_PARALLEL_WARMUP=0 GOW3_PIPELINE_BINARIES=0", launcher)
-        self.assertIn("GOW3_GPU_COMPILER_WORKERS=1 GOW3_DRIVER_CACHE_LOAD=0", launcher)
+        self.assertIn("GOW3_GPU_COMPILER_WORKERS=1 GOW3_DRIVER_CACHE=1 GOW3_PIPELINE_CACHE=1", launcher)
+        self.assertIn("GOW3_DRIVER_CACHE_LOAD=0", launcher)
         cache = (root / "tools/android/bionic/gow2018-r68.patch").read_text()
         self.assertIn("GOW3_DRIVER_CACHE_LOAD", cache)
         self.assertIn("saving remains enabled", cache)
