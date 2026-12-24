@@ -418,7 +418,7 @@
  
  namespace Vulkan {
  
-@@ -29,9 +30,79 @@
+@@ -29,9 +30,77 @@
          IsCompute() ? vk::PipelineBindPoint::eCompute : vk::PipelineBindPoint::eGraphics;
      const auto stage_flags = IsCompute() ? vk::ShaderStageFlagBits::eCompute : AllGraphicsStageBits;
      const vk::PipelineLayout layout = *pipeline_layout;
@@ -430,7 +430,7 @@
 +        return value && value[0] == '1';
 +    }();
 +    bool skip59=dedup59 && scheduler.Repeated59(layout,&push_data,sizeof(push_data),IsCompute());
-+    if (auto* p=dedup59 ? GpuProfiler::Get() : nullptr; p && p->Records(&scheduler) && p->Sampling() && !IsCompute()) {
++    if (auto* p=GpuProfiler::Get(); p && p->Records(&scheduler) && p->Sampling() && !IsCompute()) {
 +        auto& row=p->Row59();
 +        ++row.pushCalls;
 +        row.identical+=skip59;
@@ -443,12 +443,11 @@
 +        });
 +    }
 +
-+    if (dedup59) {
 +    // Full consecutive push updates only. The actual descriptors, not the
 +    // guest resource addresses or an unchecked hash, determine equality.
 +    auto& dc59=scheduler.Descriptor59();
 +    dc59.begin();
-+    bool eligible59=uses_push_descriptors && !IsCompute() &&
++    bool eligible59=dedup59 && uses_push_descriptors && !IsCompute() &&
 +        scheduler.CanRepeatDesc59() && !set_writes.empty();
 +    if(eligible59) for(const auto& w:set_writes) {
 +        if(w.pNext || !w.descriptorCount || w.descriptorCount>64){eligible59=false;break;}
@@ -490,14 +489,13 @@
 +        if(!eligible59)break;
 +    }
 +    bool same59=dc59.same(layout,eligible59);
-+    if (auto* p=dedup59 ? GpuProfiler::Get() : nullptr; p && p->Records(&scheduler) && p->Sampling() && !IsCompute()) {
++    if (auto* p=GpuProfiler::Get(); p && p->Records(&scheduler) && p->Sampling() && !IsCompute()) {
 +        auto& row=p->Row59();
 +        ++row.descCalls;row.descIdentical+=same59;
 +        same59=same59 && row.pushOn;
 +        row.descSaved+=same59;
 +    }
 +    if(same59)return;
-+    }
  
      // Bind descriptor set.
      if (set_writes.empty()) {
