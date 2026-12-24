@@ -224,7 +224,7 @@ class MainActivity : ComponentActivity() {
                 precompileProcess = process
                 logFile.bufferedWriter(Charsets.UTF_8).use { output ->
                     process.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
-                        lines.forEach { line -> output.println(line); output.flush() }
+                        lines.forEach { line -> output.write(line); output.newLine(); output.flush() }
                     }
                 }
                 val exit = process.waitFor()
