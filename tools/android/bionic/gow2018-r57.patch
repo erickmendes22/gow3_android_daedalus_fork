@@ -68,9 +68,7 @@
  #include <atomic>
  #include <cstdio>
  #include <chrono>
-@@ -443,7 +444,11 @@
-         const auto* setting = std::getenv("GOW2018_EXPAND56");
-         return setting && setting[0]=='1';
+@@ -445,2 +446,6 @@
      }();
 -    const bool extra56 = expand56 && (
 +    // Low-coverage pairs: no more than 126 FS invocations/frame in the R55 entry.
@@ -78,10 +76,7 @@
 +                        (ps_hash == 0xd9b13d6c && vs_hash == 0x2213b4ba) ||
 +                        (ps_hash == 0xa9edd531 && (vs_hash == 0xa5dbcb6d || vs_hash == 0x8478bf93));
 +    const bool extra56 = expand56 && !tiny57 && (
-         (ps_hash == 0x1001f50a && vs_hash == 0xcc6f5cb7) ||
-         (ps_hash == 0x3fc2e8e7 && vs_hash == 0x8478bf93) ||
-         (ps_hash == 0x5cadb8bf && vs_hash == 0x682fe85e) ||
-@@ -498,7 +503,8 @@
+@@ -662,7 +667,8 @@
  
      const auto binary_directory = Common::FS::GetUserPath(Common::FS::PathType::CacheDir) /
          Common::ElfInfo::Instance().GameSerial() /

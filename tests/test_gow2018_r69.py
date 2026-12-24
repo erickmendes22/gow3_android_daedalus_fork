@@ -17,7 +17,7 @@ class Gow2018R69Tests(unittest.TestCase):
     def test_expanded_vrs_pairs_remain_exact_and_guarded(self):
         patch = (ROOT / "tools/android/bionic/gow2018-r56.patch").read_text()
         added_pairs = re.findall(r"^\+\s*\(ps_hash == 0x[0-9a-f]+ && vs_hash == 0x[0-9a-f]+\)", patch, re.M)
-        self.assertEqual(len(added_pairs), 116)  # 18 original pairs plus 98 candidates from the new workload
+        self.assertEqual(len(added_pairs), 181)  # 18 existing pairs plus 163 safe candidates
         self.assertIn('GOW2018_EXPAND56', patch)
         self.assertIn('key.num_color_attachments == 5', patch)
         self.assertIn('vk::Format::eD32SfloatS8Uint', patch)

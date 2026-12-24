@@ -1,35 +1,57 @@
-"""Synthetic CPU fault-window estimate calibrated to the latest R65 scene log."""
+"""Synthetic source-level checks for GOW2018 R69; no captured measurements."""
 import math
 from pathlib import Path
+import re
 import unittest
 
 
 def fault_window_saved_ms(protect_ms: float, observed_calls: int, touched_pages: int,
-                          candidate_pages_per_window: int = 128,
+                          current_pages_per_window: int = 256,
+                          candidate_pages_per_window: int = 1024,
                           credited_fraction: float = 0.25) -> tuple[float, int, int]:
-    """One synthetic contiguous stream; credit only 25% of observed protect time."""
+    """Project only the sequential share of a synthetic 4 KiB page stream."""
+    current_calls = math.ceil(touched_pages / current_pages_per_window)
     projected_calls = math.ceil(touched_pages / candidate_pages_per_window)
-    avoided = max(0, observed_calls - projected_calls)
+    avoided = max(0, current_calls - projected_calls)
     saved = protect_ms * credited_fraction * avoided / observed_calls
     return saved, projected_calls, avoided
 
 
 class SyntheticCriticalCostEstimates(unittest.TestCase):
-    def test_1m_fault_window_exceeds_one_ms_on_recent_critical_stall(self):
-        # Latest captured stall: protect=26.6ms, 177 calls, 11,429 pages.
-        saved, projected_calls, avoided = fault_window_saved_ms(
-            26.6, 177, 11_429, candidate_pages_per_window=256)
-        self.assertEqual(projected_calls, 45)
-        self.assertEqual(avoided, 132)
-        self.assertAlmostEqual(saved, 4.9593, places=3)
-        self.assertGreater(saved, 1.0)
+    def test_window_model_is_monotonic_for_synthetic_pages(self):
+        small, small_calls, _ = fault_window_saved_ms(
+            8.0, 32, 4096, candidate_pages_per_window=256)
+        large, large_calls, _ = fault_window_saved_ms(
+            8.0, 32, 4096, candidate_pages_per_window=1024)
+        self.assertGreater(large, small)
+        self.assertLess(large_calls, small_calls)
 
-    def test_1m_fault_window_is_default_in_runtime_and_launcher(self):
+    def test_4m_window_is_not_silently_capped_in_runtime(self):
         root = Path(__file__).resolve().parents[1]
         runtime_patch = (root / "tools/android/bionic/gow2018-r68.patch").read_text()
         launcher = (root / "tools/android/bionic/run-bionic.sh").read_text()
-        self.assertIn("env ? std::strtoull(env, nullptr, 10) : 1024", runtime_patch)
-        self.assertIn('GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-1024}"', launcher)
+        self.assertIn("env ? std::strtoull(env, nullptr, 10) : 4096", runtime_patch)
+        self.assertIn("std::clamp<u64>(kib, 4, 4096)", runtime_patch)
+        self.assertIn('GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-4096}"', launcher)
+
+    def test_two_draw_prep_workers_are_requested_and_bounded(self):
+        root = Path(__file__).resolve().parents[1]
+        launcher = (root / "tools/android/bionic/run-bionic.sh").read_text()
+        source = (root / "gpu/shadps4/video_core/renderer_vulkan/vk_draw_prep.cpp").read_text()
+        self.assertIn('GOW3_PREP_WORKERS="${GOW3_PREP_WORKERS:-2}"', launcher)
+        self.assertIn('std::clamp(std::atoi(env), 0, 16)', source)
+
+    def test_expanded_pairs_keep_exact_mrt5_guard_and_exclusions(self):
+        root = Path(__file__).resolve().parents[1]
+        patch = (root / "tools/android/bionic/gow2018-r56.patch").read_text()
+        self.assertIn("(selected_pair || extra56) && key.num_color_attachments == 5", patch)
+        self.assertIn("pipeline_rendering_ci.depthAttachmentFormat == vk::Format::eD32SfloatS8Uint", patch)
+        added = "\n".join(line for line in patch.splitlines() if line.startswith("+"))
+        pairs = set(re.findall(r"ps_hash == 0x([0-9a-f]+) && vs_hash == 0x([0-9a-f]+)", added))
+        self.assertEqual(len(pairs), 181)
+        excluded = set("d4eee789 c34f87d7 3b5bb927 ad7f16ea f50915d7 9775f639 "
+                       "c313f335 aeb06794 e0e41f5d 22304504 4d59bde3 f2da155f".split())
+        self.assertTrue(excluded.isdisjoint(ps for ps, _ in pairs))
 
     def test_offline_precompile_is_serial_and_does_not_restore_driver_cache(self):
         root = Path(__file__).resolve().parents[1]
@@ -41,7 +63,7 @@ class SyntheticCriticalCostEstimates(unittest.TestCase):
         self.assertIn("GOW3_DRIVER_CACHE_LOAD", cache)
         self.assertIn("saving remains enabled", cache)
 
-    def test_offline_precompile_stays_in_launcher(self):
+    def test_offline_precompile_stays_separate_from_game_launch(self):
         root = Path(__file__).resolve().parents[1]
         main = (root / "android-launcher/app/src/main/java/com/gow3/android/MainActivity.kt").read_text()
         launcher = (root / "android-launcher/app/src/main/java/com/gow3/android/ui/LauncherScreen.kt").read_text()
@@ -57,6 +79,4 @@ class SyntheticCriticalCostEstimates(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    cpu, calls, avoided = fault_window_saved_ms(26.6, 177, 11_429, candidate_pages_per_window=256)
-    print(f"CPU synthetic fault window: projected calls=177->{calls}, avoided={avoided}; conservative saved={cpu:.2f}ms/stall")
     unittest.main()
