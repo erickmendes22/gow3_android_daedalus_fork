@@ -23,6 +23,8 @@ jobs:
     env:
       GOW3_JOBS: '2'
       GOW3_BUILD_TOOLS: '36.0.0'
+      GOW3_BIONIC_DRIVER_ZIP: tools/android/bionic/drivers/Turnip-V41-GOW2018-R62.zip
+      GOW3_BIONIC_DRIVER_MANIFEST: tools/android/bionic/driver.json
     steps:
       - uses: actions/checkout@v4
         with:

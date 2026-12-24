@@ -215,4 +215,13 @@
     <string name="gow2018_low">Desativar TAA e nitidez</string>
     <string name="view_logs">VER LOGS</string>
     <string name="gow2018_patches">Patches do jogo</string>
+    <string name="pipeline_precompile_bionic_required">A compilação offline de pipelines exige o runtime Bionic.</string>
+    <string name="pipeline_precompile_surface_unavailable">A superfície Vulkan oculta ainda não está pronta. Mantenha Ajustes aberto e tente novamente.</string>
+    <string name="pipeline_precompile_starting">Preparando os pipelines salvos em segundo plano…</string>
+    <string name="pipeline_precompile_complete">Compilação offline concluída; o jogo não foi iniciado.</string>
+    <string name="pipeline_precompile_complete_count">Cache offline pronto: %1$s/%2$s; o jogo não foi iniciado.</string>
+    <string name="pipeline_precompile_partial">Cache offline incompleto: %1$s/%2$s; consulte o log de runtime mais recente.</string>
+    <string name="pipeline_precompile_empty">Nenhum cache de pipelines compatível foi encontrado. Inicie o jogo uma vez antes da preparação offline.</string>
+    <string name="pipeline_precompile_failed_count">Falha na compilação offline (código %1$d); consulte o log de runtime mais recente.</string>
+    <string name="pipeline_precompile_failed_detail">Falha na compilação offline: %1$s</string>
 </resources>

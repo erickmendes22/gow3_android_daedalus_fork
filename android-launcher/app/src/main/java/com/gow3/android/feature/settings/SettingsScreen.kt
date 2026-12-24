@@ -26,6 +26,7 @@ import java.io.File
 internal fun SettingsScreen(
     onChangeLanguage: (String) -> Unit,
     onPrecompilePipelines: () -> Unit,
+    precompileMessage: String?,
 ) {
     val context = LocalContext.current
     val pt = context.resources.configuration.locales[0].language == "pt"
@@ -72,6 +73,7 @@ internal fun SettingsScreen(
             Modifier.fillMaxWidth().background(colors.crimson, RoundedCornerShape(12.dp))
                 .clickable(onClick = onPrecompilePipelines).padding(horizontal = 16.dp, vertical = 16.dp),
             color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        precompileMessage?.let { Text(it, color = colors.gold, fontSize = 12.sp) }
         Text(tr("Exige pipelines coletados em uma execução anterior. O resultado informa quantos foram carregados e compilados.",
             "Requires pipelines collected in an earlier run. The result reports how many were loaded and compiled."), color = colors.textMuted)
 

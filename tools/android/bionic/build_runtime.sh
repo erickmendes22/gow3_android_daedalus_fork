@@ -40,6 +40,8 @@ bash tools/android/bionic/build_prepare.sh android
 python3 tools/android/bionic/verify_bionic.py --ndk "$ndk" --api "$api" --root "$out"
 args=()
 if [[ -n ${GOW3_BIONIC_DRIVER_ZIP:-} ]]; then args=(--archive "$GOW3_BIONIC_DRIVER_ZIP"); fi
-python3 tools/android/bionic/stage_driver.py "${args[@]}" --output "$out/drivers/gen8"
+manifest_args=()
+if [[ -n ${GOW3_BIONIC_DRIVER_MANIFEST:-} ]]; then manifest_args=(--manifest "$GOW3_BIONIC_DRIVER_MANIFEST"); fi
+python3 tools/android/bionic/stage_driver.py "${manifest_args[@]}" "${args[@]}" --output "$out/drivers/gen8"
 
 python3 tools/android/bionic/stage_driver.py --manifest tools/android/bionic/driver-adreno7xx.json --output "$out/drivers/adreno7xx"

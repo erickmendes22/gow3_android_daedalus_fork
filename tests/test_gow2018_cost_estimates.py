@@ -1,11 +1,7 @@
-"""Synthetic CPU/GPU cost estimates calibrated to the latest R65 scene log."""
+"""Synthetic CPU fault-window estimate calibrated to the latest R65 scene log."""
 import math
 from pathlib import Path
 import unittest
-
-
-def viewport_saved_ms(shader_ms: float, source_pixels: int, target_pixels: int) -> float:
-    return shader_ms * (1.0 - target_pixels / source_pixels)
 
 
 def fault_window_saved_ms(protect_ms: float, observed_calls: int, touched_pages: int,
@@ -19,34 +15,47 @@ def fault_window_saved_ms(protect_ms: float, observed_calls: int, touched_pages:
 
 
 class SyntheticCriticalCostEstimates(unittest.TestCase):
-    def test_720p_to_540p_fragment_work_exceeds_one_ms(self):
-        # Latest uploaded trace: 96 valid frames; full-size 1280x720 FS p50=8.110407ms
-        # and the sum of pixel-proportional savings across those frames is 330.924ms.
-        saved = viewport_saved_ms(8.110407, 1280 * 720, 960 * 540)
-        self.assertAlmostEqual(saved, 3.5483, places=3)
-        self.assertGreater(saved, 1.0)
-        cumulative_saved = 330.924447875
-        self.assertGreater(cumulative_saved, 1.0)
-
-    def test_512k_fault_window_exceeds_one_ms_conservatively(self):
-        # Latest critical stall: protect=51.0ms, 236 protect calls, 25,052 pages.
-        saved, projected_calls, avoided = fault_window_saved_ms(51.0, 236, 25_052)
-        self.assertEqual(projected_calls, 196)
-        self.assertEqual(avoided, 40)
-        self.assertAlmostEqual(saved, 2.1610, places=3)
+    def test_1m_fault_window_exceeds_one_ms_on_recent_critical_stall(self):
+        # Latest captured stall: protect=26.6ms, 177 calls, 11,429 pages.
+        saved, projected_calls, avoided = fault_window_saved_ms(
+            26.6, 177, 11_429, candidate_pages_per_window=256)
+        self.assertEqual(projected_calls, 45)
+        self.assertEqual(avoided, 132)
+        self.assertAlmostEqual(saved, 4.9593, places=3)
         self.assertGreater(saved, 1.0)
 
-    def test_fault_window_is_512k_in_runtime_and_launcher(self):
+    def test_1m_fault_window_is_default_in_runtime_and_launcher(self):
         root = Path(__file__).resolve().parents[1]
-        cache = (root / "gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp").read_text()
+        runtime_patch = (root / "tools/android/bionic/gow2018-r68.patch").read_text()
         launcher = (root / "tools/android/bionic/run-bionic.sh").read_text()
-        self.assertIn("env ? std::strtoull(env, nullptr, 10) : 512", cache)
-        self.assertIn('GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-512}"', launcher)
+        self.assertIn("env ? std::strtoull(env, nullptr, 10) : 1024", runtime_patch)
+        self.assertIn('GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-1024}"', launcher)
+
+    def test_offline_precompile_is_serial_and_does_not_restore_driver_cache(self):
+        root = Path(__file__).resolve().parents[1]
+        launcher = (root / "tools/android/bionic/run-bionic.sh").read_text()
+        self.assertIn("GOW3_PARALLEL_WARMUP=0 GOW3_PIPELINE_BINARIES=0", launcher)
+        self.assertIn("GOW3_GPU_COMPILER_WORKERS=1 GOW3_DRIVER_CACHE_LOAD=0", launcher)
+        cache = (root / "tools/android/bionic/gow2018-r68.patch").read_text()
+        self.assertIn("GOW3_DRIVER_CACHE_LOAD", cache)
+        self.assertIn("saving remains enabled", cache)
+
+    def test_offline_precompile_stays_in_launcher(self):
+        root = Path(__file__).resolve().parents[1]
+        main = (root / "android-launcher/app/src/main/java/com/gow3/android/MainActivity.kt").read_text()
+        launcher = (root / "android-launcher/app/src/main/java/com/gow3/android/ui/LauncherScreen.kt").read_text()
+        self.assertIn("startOfflinePipelineCompilation()", main)
+        self.assertNotIn('.putExtra("action", "precompile")', main)
+        self.assertIn("SurfaceView(context)", launcher)
+
+    def test_gpu_savings_are_not_projected_from_a_resolution_change(self):
+        root = Path(__file__).resolve().parents[1]
+        archive = (root / "android-launcher/app/src/main/java/com/gow3/android/data/LogArchive.kt").read_text()
+        self.assertIn("GPU savings vs baseline | not estimated", archive)
+        self.assertNotIn("720p->540p", archive)
 
 
 if __name__ == "__main__":
-    gpu = viewport_saved_ms(8.110407, 1280 * 720, 960 * 540)
-    cpu, calls, avoided = fault_window_saved_ms(51.0, 236, 25_052)
-    print(f"GPU synthetic 720p->540p: p50 saved={gpu:.2f}ms/frame; 96-frame cumulative=330.9ms")
-    print(f"CPU synthetic fault window: projected calls=236->{calls}, avoided={avoided}; conservative saved={cpu:.2f}ms/stall")
+    cpu, calls, avoided = fault_window_saved_ms(26.6, 177, 11_429, candidate_pages_per_window=256)
+    print(f"CPU synthetic fault window: projected calls=177->{calls}, avoided={avoided}; conservative saved={cpu:.2f}ms/stall")
     unittest.main()

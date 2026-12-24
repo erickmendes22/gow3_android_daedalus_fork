@@ -94,8 +94,8 @@ internal fun ModsScreen() {
                 }
             }
         }
-        Text(tr("Afeta a carga de pixels dos passes MRT e de profundidade. Medições sintéticas estimam a redução; confirme os tempos GPU no log após reiniciar.",
-            "Changes pixel work in MRT and depth passes. Synthetic measurements estimate the reduction; confirm GPU timings in the log after restarting."), color = colors.textMuted, fontSize = 13.sp)
+        Text(tr("Afeta a carga de pixels dos passes MRT e de profundidade. O ganho real de GPU deve ser conferido com tempos do mesmo cenário no log.",
+            "Changes pixel work in MRT and depth passes. Confirm actual GPU gains with same-scene timings in the log."), color = colors.textMuted, fontSize = 13.sp)
         if (res == "720p") {
             Text(tr("Reflexos e refração", "Reflections and refraction"), color = colors.gold)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {

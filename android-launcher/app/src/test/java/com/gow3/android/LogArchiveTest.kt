@@ -86,7 +86,7 @@ class LogArchiveTest {
     }
 
     @Test
-    fun `graphics summary ranks valid shader timings and estimates measured resolution cut`() {
+    fun `graphics summary ranks valid shader timings and does not infer GPU savings from resolution`() {
         val dir = tempDir()
         val logs = makeLogs(dir)
         File(logs, "android-game.log").writeText(
@@ -113,8 +113,9 @@ class LogArchiveTest {
         val summary = entries.getValue("logs/graphics-summary.txt")
         assertTrue(summary.contains("Work55 per-shader timing | validFrames=2 validRows=3 invalidRows=1"))
         assertTrue(summary.contains("00000000000000aa"))
-        assertTrue(summary.contains("Synthetic scene 720p->540p fragment estimate"))
-        assertTrue(summary.contains("cumulative=2.63ms/2 frames"))
+        assertTrue(summary.contains("GPU savings vs baseline | not estimated"))
+        assertTrue(summary.contains("resolution unchanged"))
+        assertFalse(summary.contains("720p->540p"))
         assertTrue(summary.contains("Synthetic CPU fault-window estimate"))
         assertTrue(summary.contains("configured=512 KiB; fused protection-window hits=22770 across 1 buffer reports"))
         assertTrue(summary.contains("conservative saved=2.16ms/stall"))

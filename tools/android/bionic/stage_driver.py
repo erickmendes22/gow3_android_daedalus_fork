@@ -61,6 +61,8 @@ def main():
     if args.archive:
         stage(args.archive, args.output, spec)
     else:
+        if not spec.get('url'):
+            p.error(f"pinned driver has no public URL; pass --archive {spec['archive']}")
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / spec['archive']
             with urllib.request.urlopen(spec['url'], timeout=120) as response:

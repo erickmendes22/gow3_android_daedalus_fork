@@ -1,0 +1,73 @@
+diff --git a/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp b/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
+index 4e7ce4b..020a783 100644
+--- a/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
++++ b/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
+@@ -406,12 +406,12 @@ void BufferCache::InvalidateMemory(VAddr device_addr, u64 size, bool assume_lock
+     }
+     static const u64 window = [] {
+         const char* env = std::getenv("GOW3_FAULT_WINDOW");
+-        // The R65 critical-scene trace showed long protection work across largely
+-        // sequential streaming pages. A 512 KiB window halves protection-fault
+-        // boundaries versus 256 KiB while adding at most one 512 KiB window of dirty
++        // The R67 critical-scene trace showed long protection work across largely
++        // sequential streaming pages. A 1 MiB window reduces protection-fault
++        // boundaries versus 256 KiB while adding at most one 1 MiB window of dirty
+         // coverage per discontiguous run. The launcher keeps this overridable
+         // for A/B validation on other scenes/devices.
+-        const u64 kib = env ? std::strtoull(env, nullptr, 10) : 512;
++        const u64 kib = env ? std::strtoull(env, nullptr, 10) : 1024;
+         return std::bit_ceil(std::clamp<u64>(kib, 4, 1024)) * 1024;
+     }();
+     const bool extend = fault && window > TRACKER_BYTES_PER_PAGE &&
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+index b8fdb1c..15e6232 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+@@ -371,6 +371,8 @@ std::vector<u8> PipelineCache::LoadDriverCache() {
+     if (!std::getenv("GOW3_ANDROID_PORT") || !EmulatorSettings.IsPipelineCacheEnabled() ||
+         instance.GetPipelineBinaryGlobalKey().keySize) return {};
+     if (const char* value = std::getenv("GOW3_DRIVER_CACHE"); value && value[0] == '0') return {};
++    const char* load_setting = std::getenv("GOW3_DRIVER_CACHE_LOAD");
++    const bool load_saved_cache = !load_setting || load_setting[0] != '0';
+     try {
+         driver_cache = std::make_unique<DriverCacheState>();
+         auto& state = *driver_cache;
+@@ -381,6 +383,10 @@ std::vector<u8> PipelineCache::LoadDriverCache() {
+             state.identity.device, state.identity.driver, DriverCacheFile::Checksum(state.identity.uuid));
+         state.directory = Common::FS::GetUserPath(Common::FS::PathType::CacheDir) /
+             Common::ElfInfo::Instance().GameSerial() / "driver-v1" / key;
++        if (!load_saved_cache) {
++            std::printf("Driver pipeline cache: loading disabled for clean offline rebuild; saving remains enabled\n");
++            return {};
++        }
+         return DriverCacheFile::Load(state.File(0), state.identity);
+     } catch (...) {
+         driver_cache.reset();
+@@ -392,15 +398,18 @@ void PipelineCache::StartDriverCache() {
+     if (!driver_cache) return;
+     auto& state = *driver_cache;
+     const auto device = instance.GetDevice();
+-    // Restore the preceding session's worker snapshots before starting checkpointing.
+-    for (size_t index = 1; index <= 6; ++index) {
+-        const auto bytes = DriverCacheFile::Load(state.File(index), state.identity);
+-        if (bytes.empty()) continue;
+-        const auto info = vk::PipelineCacheCreateInfo{.initialDataSize = bytes.size(), .pInitialData = bytes.data()};
+-        auto [result, cache] = device.createPipelineCacheUnique(info);
+-        if (result == vk::Result::eSuccess) {
+-            const auto merged = device.mergePipelineCaches(*pipeline_cache, *cache);
+-            if (merged != vk::Result::eSuccess) LOG_WARNING(Render_Vulkan, "Driver cache merge rejected");
++    const char* load_setting = std::getenv("GOW3_DRIVER_CACHE_LOAD");
++    if (!load_setting || load_setting[0] != '0') {
++        // Restore the preceding session's worker snapshots before starting checkpointing.
++        for (size_t index = 1; index <= 6; ++index) {
++            const auto bytes = DriverCacheFile::Load(state.File(index), state.identity);
++            if (bytes.empty()) continue;
++            const auto info = vk::PipelineCacheCreateInfo{.initialDataSize = bytes.size(), .pInitialData = bytes.data()};
++            auto [result, cache] = device.createPipelineCacheUnique(info);
++            if (result == vk::Result::eSuccess) {
++                const auto merged = device.mergePipelineCaches(*pipeline_cache, *cache);
++                if (merged != vk::Result::eSuccess) LOG_WARNING(Render_Vulkan, "Driver cache merge rejected");
++            }
+         }
+     }
+     state.caches.push_back(*pipeline_cache);

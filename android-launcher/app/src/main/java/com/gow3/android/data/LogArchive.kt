@@ -42,7 +42,6 @@ internal object LogArchive {
         if (files.isEmpty()) return null
         val shaders = HashMap<ShaderKey, ShaderWork>()
         val frameTotals = HashMap<String, DoubleArray>() // draw VS, draw FS, direct CS, indirect CS
-        val fullSizeFsByFrame = HashMap<String, Double>()
         val validFrames = HashSet<String>()
         var validRows = 0L
         var invalidRows = 0L
@@ -70,8 +69,6 @@ internal object LogArchive {
                             "draw", "draw_indirect" -> {
                                 totals[0] += vsNs
                                 totals[1] += fsNs
-                                if (kind == "draw" && field(row, "width") == "1280" && field(row, "height") == "720")
-                                    fullSizeFsByFrame[frame] = (fullSizeFsByFrame[frame] ?: 0.0) + fsNs
                             }
                             "dispatch" -> totals[2] += csNs
                             "dispatch_indirect" -> totals[3] += csNs
@@ -109,7 +106,6 @@ internal object LogArchive {
         val drawFs = frameTotals.values.map { it[1] }
         val directCs = frameTotals.values.map { it[2] }
         val indirectCs = frameTotals.values.map { it[3] }
-        val fullSizeFs = fullSizeFsByFrame.values.filter { it > 0.0 }
         val topFragment = shaders.entries.filter { it.key.kind == "draw" }
             .sortedByDescending { it.value.ns }.take(5)
         val topCompute = shaders.entries.filter { it.key.kind == "dispatch" || it.key.kind == "dispatch_indirect" }
@@ -127,11 +123,7 @@ internal object LogArchive {
                 val frameNs = value.perFrameNs.values.toList()
                 appendLine("${key.kind},${key.shader},${"%.4f".format(Locale.US, value.ns / validFrames.size / 1e6)},${"%.4f".format(Locale.US, percentile(frameNs, .90) / 1e6)},${"%.0f".format(Locale.US, value.invocations / validFrames.size)}")
             }
-            if (fullSizeFs.isNotEmpty()) {
-                val estimated = fullSizeFs.map { it * (1.0 - (960.0 * 540.0) / (1280.0 * 720.0)) }
-                appendLine("Synthetic scene 720p->540p fragment estimate | 1280x720 FS ${ms(fullSizeFs)}; estimated saved ${ms(estimated)}; cumulative=${"%.2f".format(Locale.US, estimated.sum() / 1e6)}ms/${estimated.size} frames")
-                appendLine("Estimate only: pixel-proportional shader work; fixed costs and changed overdraw excluded. Confirm with a same-route 540p run.")
-            }
+            appendLine("GPU savings vs baseline | not estimated: no matched same-scene before/after GPU timing; resolution unchanged.")
         }
     }
 

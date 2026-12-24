@@ -1,5 +1,7 @@
 package com.gow3.android.ui
 
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -26,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -34,6 +37,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.gow3.android.R
 import com.gow3.android.data.LogManager
 import com.gow3.android.data.SaveManager
@@ -57,6 +61,8 @@ internal fun LauncherScreen(
     pkgGeneration: Int,
     saves: SaveManager,
     logs: LogManager,
+    precompileMessage: String?,
+    onPrecompileSurface: (SurfaceHolder?) -> Unit,
     onChangeLanguage: (String) -> Unit,
     onPrecompilePipelines: () -> Unit,
 ) {
@@ -77,10 +83,26 @@ internal fun LauncherScreen(
                     .fillMaxSize()
                     .background(Brush.radialGradient(listOf(LauncherColors.backgroundTop, LauncherColors.backgroundBottom), radius = 950f)),
             )
+            // A tiny invisible surface lets Vulkan rebuild cached pipelines while the
+            // launcher stays on screen. It is never routed through GameActivity.
+            AndroidView(
+                factory = { context ->
+                    SurfaceView(context).apply {
+                        alpha = 0f
+                        holder.setFixedSize(1280, 720)
+                        holder.addCallback(object : SurfaceHolder.Callback {
+                            override fun surfaceCreated(holder: SurfaceHolder) = onPrecompileSurface(holder)
+                            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+                            override fun surfaceDestroyed(holder: SurfaceHolder) = onPrecompileSurface(null)
+                        })
+                    }
+                },
+                modifier = Modifier.size(1.dp).alpha(0f),
+            )
             when (tab) {
                 LauncherTab.HOME -> HomeScreen(onStartGame, onChooseGameFolder, onChooseUpdateFolder, onInstallBasePkg, onInstallUpdatePkg, pkgInstallBusy, pkgInstallMessage, pkgGeneration, logs)
                 LauncherTab.MODS -> ModsScreen()
-                LauncherTab.SETTINGS -> SettingsScreen(onChangeLanguage, onPrecompilePipelines)
+                LauncherTab.SETTINGS -> SettingsScreen(onChangeLanguage, onPrecompilePipelines, precompileMessage)
                 LauncherTab.ABOUT -> AboutScreen(saves, logs)
             }
         }

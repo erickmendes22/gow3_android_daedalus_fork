@@ -252,4 +252,13 @@
     <string name="gow2018_low">Disable TAA and sharpening</string>
     <string name="view_logs">VIEW LOGS</string>
     <string name="gow2018_patches">Game patches</string>
+    <string name="pipeline_precompile_bionic_required">Offline pipeline compilation requires the Bionic runtime.</string>
+    <string name="pipeline_precompile_surface_unavailable">The hidden Vulkan surface is not ready yet. Keep Settings open and try again.</string>
+    <string name="pipeline_precompile_starting">Preparing saved pipelines in the background…</string>
+    <string name="pipeline_precompile_complete">Offline pipeline compilation finished; gameplay was not launched.</string>
+    <string name="pipeline_precompile_complete_count">Offline pipeline cache ready: %1$s/%2$s; gameplay was not launched.</string>
+    <string name="pipeline_precompile_partial">Offline pipeline cache incomplete: %1$s/%2$s; see the latest runtime log.</string>
+    <string name="pipeline_precompile_empty">No compatible saved pipeline cache was found. Run the game once before preparing it offline.</string>
+    <string name="pipeline_precompile_failed_count">Offline pipeline compilation failed (exit %1$d); see the latest runtime log.</string>
+    <string name="pipeline_precompile_failed_detail">Offline pipeline compilation failed: %1$s</string>
 </resources>

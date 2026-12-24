@@ -1,16 +1,17 @@
 {
-  "id": "turnip-gen8-v37-patched",
-  "name": "Turnip Gen8 V37 patched",
+  "id": "turnip-v41-gow2018-r62",
+  "name": "Turnip V41 GOW2018 R62 Gen8",
   "author": "StevenMXZ",
   "family": "adreno-gen8",
-  "archive": "Turnip_Gen8_V37_patch.zip",
-  "url": "https://github.com/StevenMXZ/Adreno-Tools-Drivers/releases/download/v37/Turnip_Gen8_V37_patch.zip",
-  "archive_sha256": "c03b5791610edfc9a9b1f42faeef6b37b07b332a0d5e3a29baf6ddc0a82e0dac",
+  "archive": "Turnip-V41-GOW2018-R62.zip",
+  "archive_sha256": "1f5dde9d7388c5c36c1dea3897034ca51d7167e19befcc0831b0fb272a4bd365",
   "library": "libvulkan_freedreno.so",
-  "library_sha256": "31b4f16fed6bc0c60d80715067845d1ae34761fcbc1fc37e41e80d1de29a8b4e",
+  "library_sha256": "7d243fe9e1184f754bba239966c5e59b24aadd9dac76bb97118a14e3dc2e6afb",
   "entry": "HMI",
   "min_api": 28,
   "default_chip_id_prefix": "0x44",
-  "source": "https://github.com/StevenMXZ/Adreno-Tools-Drivers/tree/v37",
-  "patches": "https://github.com/WinNative-Emu/Drivers/tree/main/patches"
+  "source": "https://github.com/erickmendes22/WinlatorComponents/actions/runs/51354529980",
+  "artifact_repository": "erickmendes22/WinlatorComponents",
+  "artifact_run_id": 51354529980,
+  "artifact_id": 17671113652
 }
