@@ -78,10 +78,10 @@
 +                        (ps_hash == 0xd9b13d6c && vs_hash == 0x2213b4ba) ||
 +                        (ps_hash == 0xa9edd531 && (vs_hash == 0xa5dbcb6d || vs_hash == 0x8478bf93));
 +    const bool extra56 = expand56 && !tiny57 && (
-         (ps_hash == 0x03402618 && vs_hash == 0x41a05242) ||
-         (ps_hash == 0x06c79185 && vs_hash == 0x5f895df0) ||
-         (ps_hash == 0x06ffdaa6 && vs_hash == 0x719ac81d) ||
-@@ -661,7 +666,8 @@
+         (ps_hash == 0x1001f50a && vs_hash == 0xcc6f5cb7) ||
+         (ps_hash == 0x3fc2e8e7 && vs_hash == 0x8478bf93) ||
+         (ps_hash == 0x5cadb8bf && vs_hash == 0x682fe85e) ||
+@@ -498,7 +503,8 @@
  
      const auto binary_directory = Common::FS::GetUserPath(Common::FS::PathType::CacheDir) /
          Common::ElfInfo::Instance().GameSerial() /
@@ -91,7 +91,6 @@
      auto [pipeline_result, pipe] =
          CreateCachedGraphicsPipeline(device, pipeline_cache, pipeline_info, key,
                                       instance.GetPipelineBinaryGlobalKey(), binary_directory);
-
 --- a/gpu/shadps4/video_core/buffer_cache/region_manager.h
 +++ b/gpu/shadps4/video_core/buffer_cache/region_manager.h
 @@ -4,6 +4,7 @@

@@ -19,10 +19,10 @@ class Gow2018R69Tests(unittest.TestCase):
         self.assertIn('prepWorkers=$GOW3_PREP_WORKERS', launcher)
         self.assertIn('CPU memory fault window: ${GOW3_FAULT_WINDOW} KiB', launcher)
 
-    def test_expanded_vrs_pairs_remain_exact_and_guarded(self):
+    def test_vrs_list_stays_at_the_pre_r69_safe_baseline(self):
         patch = (ROOT / "tools/android/bionic/gow2018-r56.patch").read_text()
         added_pairs = re.findall(r"^\+\s*\(ps_hash == 0x[0-9a-f]+ && vs_hash == 0x[0-9a-f]+\)", patch, re.M)
-        self.assertEqual(len(added_pairs), 181)  # 18 existing pairs plus 163 safe candidates
+        self.assertEqual(len(added_pairs), 18)
         self.assertIn('GOW2018_EXPAND56', patch)
         self.assertIn('key.num_color_attachments == 5', patch)
         self.assertIn('vk::Format::eD32SfloatS8Uint', patch)

@@ -32,7 +32,7 @@ class SurfaceTest(unittest.TestCase):
             added = '\n'.join(line for line in patch.splitlines() if line.startswith('+'))
             return set(re.findall(r'ps_hash == 0x(\w+) && vs_hash == 0x(\w+)', added))
         extra = pairs(56)
-        self.assertEqual(len(extra),181)
+        self.assertEqual(len(extra),18)
         if (root/'gow2018-r55.patch').exists():
             self.assertTrue(extra.isdisjoint(pairs(55)))
         excluded = set('d4eee789 c34f87d7 3b5bb927 ad7f16ea f50915d7 9775f639 c313f335 aeb06794 e0e41f5d 22304504 4d59bde3 f2da155f'.split())
