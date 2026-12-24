@@ -68,7 +68,9 @@
  #include <atomic>
  #include <cstdio>
  #include <chrono>
-@@ -445,2 +446,6 @@
+@@ -443,7 +444,11 @@
+         const auto* setting = std::getenv("GOW2018_EXPAND56");
+         return setting && setting[0]=='1';
      }();
 -    const bool extra56 = expand56 && (
 +    // Low-coverage pairs: no more than 126 FS invocations/frame in the R55 entry.
@@ -76,7 +78,10 @@
 +                        (ps_hash == 0xd9b13d6c && vs_hash == 0x2213b4ba) ||
 +                        (ps_hash == 0xa9edd531 && (vs_hash == 0xa5dbcb6d || vs_hash == 0x8478bf93));
 +    const bool extra56 = expand56 && !tiny57 && (
-@@ -662,7 +667,8 @@
+         (ps_hash == 0x03402618 && vs_hash == 0x41a05242) ||
+         (ps_hash == 0x06c79185 && vs_hash == 0x5f895df0) ||
+         (ps_hash == 0x06ffdaa6 && vs_hash == 0x719ac81d) ||
+@@ -661,7 +666,8 @@
  
      const auto binary_directory = Common::FS::GetUserPath(Common::FS::PathType::CacheDir) /
          Common::ElfInfo::Instance().GameSerial() /
@@ -86,6 +91,7 @@
      auto [pipeline_result, pipe] =
          CreateCachedGraphicsPipeline(device, pipeline_cache, pipeline_info, key,
                                       instance.GetPipelineBinaryGlobalKey(), binary_directory);
+
 --- a/gpu/shadps4/video_core/buffer_cache/region_manager.h
 +++ b/gpu/shadps4/video_core/buffer_cache/region_manager.h
 @@ -4,6 +4,7 @@

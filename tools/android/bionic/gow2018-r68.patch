@@ -1,19 +1,16 @@
-diff --git a/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp b/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
 --- a/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
 +++ b/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
-@@ -405,10 +405,10 @@
-         GowGraphicsLog::invalid54.fetch_add(1, std::memory_order_relaxed);
-     }
-     static const u64 window = [] {
-         const char* env = std::getenv("GOW3_FAULT_WINDOW");
--        const u64 kib = env ? std::strtoull(env, nullptr, 10) : 256;
+@@ -411,8 +411,8 @@
+         // boundaries versus 256 KiB while adding at most one 512 KiB window of dirty
+         // coverage per discontiguous run. The launcher keeps this overridable
+         // for A/B validation on other scenes/devices.
+-        const u64 kib = env ? std::strtoull(env, nullptr, 10) : 512;
 -        return std::bit_ceil(std::clamp<u64>(kib, 4, 1024)) * 1024;
 +        const u64 kib = env ? std::strtoull(env, nullptr, 10) : 4096;
 +        return std::bit_ceil(std::clamp<u64>(kib, 4, 4096)) * 1024;
      }();
      const bool extend = fault && window > TRACKER_BYTES_PER_PAGE &&
                          !Gow3Toggle::Disabled(Gow3Toggle::FaultWindow);
-     // Don't extend across a boundary on a straddling store. The window
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
 index b8fdb1c..15e6232 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp

@@ -634,47 +634,20 @@ diff --git a/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp b/gpu/shadps4/
      if (extend && (!fuse || flushed)) {
          memory_tracker->ExtendWriteFault(Common::AlignDown(device_addr, window), window);
      } else if (fuse) {
-@@ -296,12 +447,38 @@
+@@ -301,9 +301,11 @@
  void BufferCache::SmallGuestCopy(const Gow3Copy::Item& item) {
      // Tiny read-only stream constants have their own reserved slice. Copy
      // immediately to avoid queuing a recorder callback and waiting at a fence.
 -    // Keep staging uploads and larger copies on the original path.
-+    // Medium staging copies go to the existing host copy pool below.
++    // Large staging uploads can use copy workers without stalling the recorder.
      static const bool direct = EmulatorSettingsImpl::Flag("GOW2018_INLINE_CONSTANTS", false);
 -    if (direct && item.size <= 256 &&
 +    static const bool extend = EmulatorSettingsImpl::Flag("GOW2018_CONST1K", false);
 +    static const bool workers = EmulatorSettingsImpl::Flag("GOW2018_UPLOAD", false);
 +    if (((direct && item.size <= 256) || (extend && item.size > 256 && item.size <= 1024)) &&
          item.extra == reinterpret_cast<u64>(static_cast<Buffer*>(&stream_buffer))) {
-+         static thread_local u32 sample_count = 0;
-+         const bool sample = Gow3Stats::enabled && ((++sample_count & 255u) == 0);
-+         const auto start = sample ? std::chrono::steady_clock::now()
-+                                   : std::chrono::steady_clock::time_point{};
-         item.run(item);
-+         Gow3Stats::inline_copy_calls.fetch_add(1, std::memory_order_relaxed);
-+         if (sample) {
-+             const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
-+                 std::chrono::steady_clock::now() - start).count();
-+             Gow3Stats::inline_copy_sampled_ns.fetch_add(static_cast<u64>(elapsed) * 256,
-+                                                          std::memory_order_relaxed);
-+             Gow3Stats::inline_copy_sampled_bytes.fetch_add(item.size * 256,
-+                                                             std::memory_order_relaxed);
-+             Gow3Stats::inline_copy_samples.fetch_add(1, std::memory_order_relaxed);
-+         }
-+        if (item.size > 256) GowGraphicsLog::extendedCopies.fetch_add(1, std::memory_order_relaxed);
-         GowGraphicsLog::inlineCopies.fetch_add(1, std::memory_order_relaxed);
-+        return;
-+    }
-+    // A large staging memcpy on the Vulkan recorder stalls every command
-+    // behind it. Submit independently, keeping WaitHostCopies/WaitAsync
-+    // at the same fence and submission points. Never defer into a TLS batch.
-+    if (workers && item.size >= 128_KB && Gow3Copy::Enabled() &&
-+        item.extra != reinterpret_cast<u64>(static_cast<Buffer*>(&stream_buffer))) {
-+        Gow3Copy::Async([item] { item.run(item); });
-+        GowGraphicsLog::workerBytes.fetch_add(item.size, std::memory_order_relaxed);
-         return;
-     }
-     if (scheduler.IsRecordingDeferred() && !Gow3Toggle::Disabled(Gow3Toggle::PoolSmallCopies)) {
+         static thread_local u32 sample_count = 0;
+         const bool sample = Gow3Stats::enabled && ((++sample_count & 255u) == 0);
 @@ -311,8 +474,13 @@
      Gow3Copy::QueueCopy(item);
  }
