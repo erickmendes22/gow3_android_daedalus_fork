@@ -25,14 +25,14 @@ class SyntheticCriticalCostEstimates(unittest.TestCase):
         self.assertEqual(avoided, 0)
         self.assertEqual(r70_to_r71, 0.0)
 
-    def test_r70_fault_window_and_worker_policy_are_preserved(self):
+    def test_r68_fault_window_and_worker_policy_are_restored(self):
         root = Path(__file__).resolve().parents[1]
         runtime_patch = (root / "tools/android/bionic/gow2018-r68.patch").read_text()
         launcher = (root / "tools/android/bionic/run-bionic.sh").read_text()
-        self.assertIn("env ? std::strtoull(env, nullptr, 10) : 4096", runtime_patch)
-        self.assertIn("std::clamp<u64>(kib, 4, 4096)", runtime_patch)
-        self.assertIn('GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-4096}"', launcher)
-        self.assertIn('GOW3_PREP_WORKERS="${GOW3_PREP_WORKERS:-2}"', launcher)
+        self.assertIn("env ? std::strtoull(env, nullptr, 10) : 1024", runtime_patch)
+        self.assertIn("std::clamp<u64>(kib, 4, 1024)", runtime_patch)
+        self.assertIn('GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-1024}"', launcher)
+        self.assertIn('GOW3_PREP_WORKERS="${GOW3_PREP_WORKERS:-0}"', launcher)
 
     def test_offline_precompile_is_serial_and_does_not_restore_driver_cache(self):
         root = Path(__file__).resolve().parents[1]

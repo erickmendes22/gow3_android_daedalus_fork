@@ -1,9 +1,6 @@
 name: GOW 2018 Android
 
 on:
-  push:
-    branches:
-      - gow2018-android
   workflow_call:
   workflow_dispatch:
 

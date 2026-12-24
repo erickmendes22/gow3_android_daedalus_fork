@@ -6,8 +6,8 @@
          // for A/B validation on other scenes/devices.
 -        const u64 kib = env ? std::strtoull(env, nullptr, 10) : 512;
 -        return std::bit_ceil(std::clamp<u64>(kib, 4, 1024)) * 1024;
-+        const u64 kib = env ? std::strtoull(env, nullptr, 10) : 4096;
-+        return std::bit_ceil(std::clamp<u64>(kib, 4, 4096)) * 1024;
++        const u64 kib = env ? std::strtoull(env, nullptr, 10) : 1024;
++        return std::bit_ceil(std::clamp<u64>(kib, 4, 1024)) * 1024;
      }();
      const bool extend = fault && window > TRACKER_BYTES_PER_PAGE &&
                          !Gow3Toggle::Disabled(Gow3Toggle::FaultWindow);
