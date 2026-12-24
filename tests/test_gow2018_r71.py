@@ -24,6 +24,8 @@ class Gow2018R71Tests(unittest.TestCase):
         self.assertIn('GOW3_PREP_WORKERS="${GOW3_PREP_WORKERS:-0}"', launcher)
         self.assertIn('GOW61_TRACE="${GOW61_TRACE:-0}"', launcher)
         self.assertIn('GOW61 CPU counters: trace=$GOW61_TRACE', launcher)
+        self.assertIn('export GOW2018_SHADER_TABLES="$use_tu"', launcher)
+        self.assertNotIn('export GOW2018_SHADER_TABLES=0', launcher)
         r59 = (ROOT / "tools/android/bionic/gow2018-r59.patch").read_text()
         self.assertNotIn('GOW3_DESC_DEDUP', r59)
         r61 = (ROOT / "tools/android/bionic/gow2018-r61.patch").read_text()

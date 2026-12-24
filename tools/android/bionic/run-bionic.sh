@@ -108,7 +108,6 @@ fi
 export GOW3_ANDROID_INPUT=1 GOW3_PAD_FILE="$base/android-pad.state" GOW3_PAD_QUIET=1
 export GOW3_IME_FILE="$base/ime.request" GOW3_AUDIO_FIFO="$base/audio.fifo"
 export GOW3_PRESENT_SOCKET="$base/present.sock"
-export GOW2018_SHADER_TABLES=1
 export GOW3_BACKGROUND_WARMUP=0
 if [ "$action" = precompile ]; then
     # Offline warm-up uses Turnip serially. The last saved-cache run crashed in
@@ -150,12 +149,12 @@ export GOW2018_FILTER_GEOMETRY=1 GOW3_DEFERRED_READBACK=1 GOW2018_WAIT_SITES=1
 if [ "$(setting gow2018_filter_geometry)" = 0 ]; then export GOW2018_FILTER_GEOMETRY=0; fi
 
 echo "GOW2018 effects: filterAlpha=$GOW2018_FILTER_ALPHA filterAdd=$GOW2018_FILTER_ADD geometry=$GOW2018_FILTER_GEOMETRY deferred=$GOW3_DEFERRED_READBACK"
-export GOW2018_SHADER_TABLES=0
 case "$turnip" in
  gen8|adreno7xx) use_tu=1 ;;
  custom) case "$custom" in *libvulkan_freedreno*.so|*turnip*.so) use_tu=1 ;; *) use_tu=0 ;; esac ;;
  *) use_tu=0 ;;
 esac
+export GOW2018_SHADER_TABLES="$use_tu"
 if [ "$use_tu" = 1 ] && [ "$(setting gow2018_depth_fix)" = 1 ]; then
  case ",${TU_DEBUG:-}," in
   *,nolrz,*) ;;
