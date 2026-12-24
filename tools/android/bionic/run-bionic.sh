@@ -142,7 +142,7 @@ export GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-4096}"
 [ -r "$runtime/parallel/libgow3gpu.so" ] || { echo 'Missing graphics runtime' >&2; exit 2; }
 export LD_LIBRARY_PATH="$runtime/parallel:$LD_LIBRARY_PATH"
 echo "GOW2018 readback: mode=$GOW3_READBACKS linearImages=$GOW3_READBACK_LINEAR asyncFault=$GOW2018_ASYNC_FAULT prefetch=$GOW2018_PREFETCH balanced=$GOW2018_BALANCED lightMask=$GOW2018_LIGHT_MASK hdrPipeline=$GOW2018_HDR_PIPELINE"
-echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R69"
+echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R70"
 echo "GOW2018 CPU memory fault window: ${GOW3_FAULT_WINDOW} KiB (scene-calibrated; override for A/B)"
 export GOW2018_FILTER_GEOMETRY=1 GOW3_DEFERRED_READBACK=1 GOW2018_WAIT_SITES=1
 if [ "$(setting gow2018_filter_geometry)" = 0 ]; then export GOW2018_FILTER_GEOMETRY=0; fi
@@ -247,6 +247,8 @@ echo "GOW62 texture settings anisotropy=$GOW62_ANISO_CAP mip=$GOW62_MIP_BIAS"
 export GOW3_ANDROID_PORT=1 GOW3_UPSCALER=none GOW3_FSR1=0 GOW3_RCAS=0
 export GOW3_DMEM_MB=5056 GOW3_VBLANK_HZ=60 GOW3_ENGINE_FPS=60 GOW3_FPS_LIMIT="${fps:-60}"
 export GOW2018_IMPORT_LOG=1 GOW3_PRESENT_THREAD=1 GOW3_STALE_READBACK=0 GOW3_FRAME_STATS=1
+export GOW3_THREAD_TRACE="${GOW3_THREAD_TRACE:-1}"
+echo "GOW2018 CPU thread trace: ${GOW3_THREAD_TRACE} (50 ms /proc sampling; profiler cost logged)"
 cd "$base"
 echo "Bionic: driver=$turnip chip=$chip; starting God of War (2018)"
 # Only retry an incompatible virtual address layout before starting guest code.

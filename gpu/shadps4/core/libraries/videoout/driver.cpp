@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "video_core/gow_graphics_log.h"
+#if defined(__linux__)
+#include "core/libraries/videoout/gow3_thread_trace.h"
+#endif
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -553,6 +556,9 @@ void VideoOutDriver::Flip(const Request& req) {
 #endif
             presenter->GetRasterizer().GetPipelineCache().ReportCompilerStats();
             Vulkan::WaitDiagnostics::Report();
+#if defined(__linux__)
+            Gow3ThreadTrace::Sampler::Instance().Report();
+#endif
             // Frame pacing: spread of the guest flip intervals (judder that the mean hides).
             if (intervals.size() > 2) {
                 std::vector<double> sorted = intervals;
