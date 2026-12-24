@@ -41,14 +41,14 @@ class SyntheticCriticalCostEstimates(unittest.TestCase):
         self.assertIn('GOW3_PREP_WORKERS="${GOW3_PREP_WORKERS:-2}"', launcher)
         self.assertIn('std::clamp(std::atoi(env), 0, 16)', source)
 
-    def test_expanded_pairs_keep_exact_mrt5_guard_and_exclusions(self):
+    def test_safe_pre_r69_pairs_keep_exact_mrt5_guard_and_exclusions(self):
         root = Path(__file__).resolve().parents[1]
         patch = (root / "tools/android/bionic/gow2018-r56.patch").read_text()
         self.assertIn("(selected_pair || extra56) && key.num_color_attachments == 5", patch)
         self.assertIn("pipeline_rendering_ci.depthAttachmentFormat == vk::Format::eD32SfloatS8Uint", patch)
         added = "\n".join(line for line in patch.splitlines() if line.startswith("+"))
         pairs = set(re.findall(r"ps_hash == 0x([0-9a-f]+) && vs_hash == 0x([0-9a-f]+)", added))
-        self.assertEqual(len(pairs), 181)
+        self.assertEqual(len(pairs), 18)
         excluded = set("d4eee789 c34f87d7 3b5bb927 ad7f16ea f50915d7 9775f639 "
                        "c313f335 aeb06794 e0e41f5d 22304504 4d59bde3 f2da155f".split())
         self.assertTrue(excluded.isdisjoint(ps for ps, _ in pairs))
