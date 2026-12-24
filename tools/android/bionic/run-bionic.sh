@@ -137,12 +137,12 @@ if [ "$(setting gow2018_readback_mode)" = 3 ]; then
 fi
 export GOW2018_CONST1K=0 GOW2018_UPLOAD=0 GOW2018_BATCH4=0 GOW2018_LABELS=0 GOW2018_IB=0 GOW2018_URGENT=0
 export GOW2018_INLINE_CONSTANTS=1 GOW3_DRAW_PIPE=1
-export GOW3_PREP_WORKERS="${GOW3_PREP_WORKERS:-2}"
+export GOW3_PREP_WORKERS="${GOW3_PREP_WORKERS:-0}"
 export GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-4096}"
 [ -r "$runtime/parallel/libgow3gpu.so" ] || { echo 'Missing graphics runtime' >&2; exit 2; }
 export LD_LIBRARY_PATH="$runtime/parallel:$LD_LIBRARY_PATH"
 echo "GOW2018 readback: mode=$GOW3_READBACKS linearImages=$GOW3_READBACK_LINEAR asyncFault=$GOW2018_ASYNC_FAULT prefetch=$GOW2018_PREFETCH balanced=$GOW2018_BALANCED lightMask=$GOW2018_LIGHT_MASK hdrPipeline=$GOW2018_HDR_PIPELINE"
-echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R70"
+echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R71"
 echo "GOW2018 CPU memory fault window: ${GOW3_FAULT_WINDOW} KiB (scene-calibrated; override for A/B)"
 export GOW2018_FILTER_GEOMETRY=1 GOW3_DEFERRED_READBACK=1 GOW2018_WAIT_SITES=1
 if [ "$(setting gow2018_filter_geometry)" = 0 ]; then export GOW2018_FILTER_GEOMETRY=0; fi

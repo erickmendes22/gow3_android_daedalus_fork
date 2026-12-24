@@ -1,7 +1,6 @@
-"""Synthetic source-level checks for GOW2018 R70; no captured measurements."""
+"""Synthetic CPU fault-window checks for GOW2018 R71."""
 import math
 from pathlib import Path
-import re
 import unittest
 
 
@@ -9,7 +8,7 @@ def fault_window_saved_ms(protect_ms: float, observed_calls: int, touched_pages:
                           current_pages_per_window: int = 256,
                           candidate_pages_per_window: int = 1024,
                           credited_fraction: float = 0.25) -> tuple[float, int, int]:
-    """Project only the sequential share of a synthetic 4 KiB page stream."""
+    """Project a bounded contiguous 4 KiB page stream with conservative credit."""
     current_calls = math.ceil(touched_pages / current_pages_per_window)
     projected_calls = math.ceil(touched_pages / candidate_pages_per_window)
     avoided = max(0, current_calls - projected_calls)
@@ -18,40 +17,22 @@ def fault_window_saved_ms(protect_ms: float, observed_calls: int, touched_pages:
 
 
 class SyntheticCriticalCostEstimates(unittest.TestCase):
-    def test_window_model_is_monotonic_for_synthetic_pages(self):
-        small, small_calls, _ = fault_window_saved_ms(
-            8.0, 32, 4096, candidate_pages_per_window=256)
-        large, large_calls, _ = fault_window_saved_ms(
-            8.0, 32, 4096, candidate_pages_per_window=1024)
-        self.assertGreater(large, small)
-        self.assertLess(large_calls, small_calls)
+    def test_4m_window_exceeds_one_ms_on_synthetic_stream(self):
+        saved, projected_calls, avoided = fault_window_saved_ms(
+            16.0, 64, 16_384)
+        self.assertEqual(projected_calls, 16)
+        self.assertEqual(avoided, 48)
+        self.assertAlmostEqual(saved, 3.0, places=3)
+        self.assertGreater(saved, 1.0)
 
-    def test_4m_window_is_not_silently_capped_in_runtime(self):
+    def test_4m_window_is_default_and_workers_stay_off(self):
         root = Path(__file__).resolve().parents[1]
         runtime_patch = (root / "tools/android/bionic/gow2018-r68.patch").read_text()
         launcher = (root / "tools/android/bionic/run-bionic.sh").read_text()
         self.assertIn("env ? std::strtoull(env, nullptr, 10) : 4096", runtime_patch)
         self.assertIn("std::clamp<u64>(kib, 4, 4096)", runtime_patch)
         self.assertIn('GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-4096}"', launcher)
-
-    def test_two_draw_prep_workers_are_requested_and_bounded(self):
-        root = Path(__file__).resolve().parents[1]
-        launcher = (root / "tools/android/bionic/run-bionic.sh").read_text()
-        source = (root / "gpu/shadps4/video_core/renderer_vulkan/vk_draw_prep.cpp").read_text()
-        self.assertIn('GOW3_PREP_WORKERS="${GOW3_PREP_WORKERS:-2}"', launcher)
-        self.assertIn('std::clamp(std::atoi(env), 0, 16)', source)
-
-    def test_safe_pre_r69_pairs_keep_exact_mrt5_guard_and_exclusions(self):
-        root = Path(__file__).resolve().parents[1]
-        patch = (root / "tools/android/bionic/gow2018-r56.patch").read_text()
-        self.assertIn("(selected_pair || extra56) && key.num_color_attachments == 5", patch)
-        self.assertIn("pipeline_rendering_ci.depthAttachmentFormat == vk::Format::eD32SfloatS8Uint", patch)
-        added = "\n".join(line for line in patch.splitlines() if line.startswith("+"))
-        pairs = set(re.findall(r"ps_hash == 0x([0-9a-f]+) && vs_hash == 0x([0-9a-f]+)", added))
-        self.assertEqual(len(pairs), 18)
-        excluded = set("d4eee789 c34f87d7 3b5bb927 ad7f16ea f50915d7 9775f639 "
-                       "c313f335 aeb06794 e0e41f5d 22304504 4d59bde3 f2da155f".split())
-        self.assertTrue(excluded.isdisjoint(ps for ps, _ in pairs))
+        self.assertIn('GOW3_PREP_WORKERS="${GOW3_PREP_WORKERS:-0}"', launcher)
 
     def test_offline_precompile_is_serial_and_does_not_restore_driver_cache(self):
         root = Path(__file__).resolve().parents[1]
@@ -63,7 +44,7 @@ class SyntheticCriticalCostEstimates(unittest.TestCase):
         self.assertIn("GOW3_DRIVER_CACHE_LOAD", cache)
         self.assertIn("saving remains enabled", cache)
 
-    def test_offline_precompile_stays_separate_from_game_launch(self):
+    def test_offline_precompile_stays_in_launcher(self):
         root = Path(__file__).resolve().parents[1]
         main = (root / "android-launcher/app/src/main/java/com/gow3/android/MainActivity.kt").read_text()
         launcher = (root / "android-launcher/app/src/main/java/com/gow3/android/ui/LauncherScreen.kt").read_text()

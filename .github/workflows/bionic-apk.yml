@@ -23,22 +23,12 @@ jobs:
     env:
       GOW3_JOBS: '2'
       GOW3_BUILD_TOOLS: '36.0.0'
-      GOW3_BIONIC_DRIVER_ZIP: tools/android/bionic/drivers/Turnip-V41-GOW2018-R63.zip
+      GOW3_BIONIC_DRIVER_ZIP: tools/android/bionic/drivers/Turnip-V41-GOW2018-R62.zip
       GOW3_BIONIC_DRIVER_MANIFEST: tools/android/bionic/driver.json
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: false
-      - name: Fetch pinned Turnip R63 package
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p "$(dirname "$GOW3_BIONIC_DRIVER_ZIP")"
-          curl -fL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/erickmendes22/WinlatorComponents/actions/artifacts/17729568532/zip" \
-            -o "$GOW3_BIONIC_DRIVER_ZIP"
-          printf '%s  %s\n' '7a70ca300cd123dfe0966df5b9a86a146c12152d48e172b0c9a0b18b7b3b8e3d' "$GOW3_BIONIC_DRIVER_ZIP" | sha256sum -c -
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
