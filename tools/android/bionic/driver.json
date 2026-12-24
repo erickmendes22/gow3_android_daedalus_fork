@@ -1,17 +1,17 @@
 {
-  "id": "turnip-v41-gow2018-r62",
-  "name": "Turnip V41 GOW2018 R62 Gen8",
+  "id": "turnip-v41-gow2018-r63",
+  "name": "Turnip V41 GOW2018 R63 Gen8",
   "author": "StevenMXZ",
   "family": "adreno-gen8",
-  "archive": "Turnip-V41-GOW2018-R62.zip",
-  "archive_sha256": "1f5dde9d7388c5c36c1dea3897034ca51d7167e19befcc0831b0fb272a4bd365",
+  "archive": "Turnip-V41-GOW2018-R63.zip",
+  "archive_sha256": "7a70ca300cd123dfe0966df5b9a86a146c12152d48e172b0c9a0b18b7b3b8e3d",
   "library": "libvulkan_freedreno.so",
-  "library_sha256": "7d243fe9e1184f754bba239966c5e59b24aadd9dac76bb97118a14e3dc2e6afb",
+  "library_sha256": "77b1fe4167188e3087ddf7ee7a3678a89d7b9a8a902bd30ae99fb5bfa7f089a2",
   "entry": "HMI",
   "min_api": 28,
   "default_chip_id_prefix": "0x44",
-  "source": "https://github.com/erickmendes22/WinlatorComponents/actions/runs/51354529980",
+  "source": "https://github.com/erickmendes22/WinlatorComponents/actions/runs/51490442877",
   "artifact_repository": "erickmendes22/WinlatorComponents",
-  "artifact_run_id": 51354529980,
-  "artifact_id": 17671113652
+  "artifact_run_id": 51490442877,
+  "artifact_id": 17729568532
 }

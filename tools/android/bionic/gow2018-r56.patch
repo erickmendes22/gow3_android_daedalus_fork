@@ -8,7 +8,7 @@
  #include <atomic>
  #include <cstdio>
  #include <chrono>
-@@ -438,7 +439,30 @@
+@@ -438,7 +439,128 @@
          (ps_hash == 0xf4fcbb5a && vs_hash == 0x719ac81d) ||
          (ps_hash == 0xf6531655 && vs_hash == 0x41a05242) ||
          (ps_hash == 0xffa1cb1e && vs_hash == 0x719ac81d);
@@ -35,7 +35,105 @@
 +        (ps_hash == 0xd9b13d6c && vs_hash == 0x2213b4ba) ||
 +        (ps_hash == 0xf03d9e45 && vs_hash == 0x3fe585d4) ||
 +        (ps_hash == 0xf4fcbb5a && vs_hash == 0x5f895df0) ||
-+        (ps_hash == 0xffa1cb1e && vs_hash == 0x5f895df0));
++        (ps_hash == 0xffa1cb1e && vs_hash == 0x5f895df0) ||
++        (ps_hash == 0x074263a0 && vs_hash == 0x41a05242) ||
++        (ps_hash == 0x0759b638 && vs_hash == 0x719ac81d) ||
++        (ps_hash == 0x083f5148 && vs_hash == 0x5f895df0) ||
++        (ps_hash == 0x0f3f41c5 && vs_hash == 0x5f895df0) ||
++        (ps_hash == 0x12c57320 && vs_hash == 0x6183e5d0) ||
++        (ps_hash == 0x14c89e91 && vs_hash == 0x02cd57bb) ||
++        (ps_hash == 0x1529eddf && vs_hash == 0x41a05242) ||
++        (ps_hash == 0x1bbe36c3 && vs_hash == 0x719ac81d) ||
++        (ps_hash == 0x222d5abe && vs_hash == 0x719ac81d) ||
++        (ps_hash == 0x22304504 && vs_hash == 0x02cd57bb) ||
++        (ps_hash == 0x2284cc6a && vs_hash == 0x02cd57bb) ||
++        (ps_hash == 0x300d5710 && vs_hash == 0xf1978316) ||
++        (ps_hash == 0x344867b9 && vs_hash == 0x5f895df0) ||
++        (ps_hash == 0x3b20bb15 && vs_hash == 0x02cd57bb) ||
++        (ps_hash == 0x3b5bb927 && vs_hash == 0x5f895df0) ||
++        (ps_hash == 0x3b5bb927 && vs_hash == 0xcc6f5cb7) ||
++        (ps_hash == 0x40883607 && vs_hash == 0xe9c859f0) ||
++        (ps_hash == 0x43ddc03f && vs_hash == 0x41a05242) ||
++        (ps_hash == 0x46593385 && vs_hash == 0x41a05242) ||
++        (ps_hash == 0x476cce24 && vs_hash == 0x4566d191) ||
++        (ps_hash == 0x485ba233 && vs_hash == 0xa1251b73) ||
++        (ps_hash == 0x4a39145c && vs_hash == 0x41a05242) ||
++        (ps_hash == 0x4d59bde3 && vs_hash == 0xf9f6e0ee) ||
++        (ps_hash == 0x4e2b9fc5 && vs_hash == 0x5f895df0) ||
++        (ps_hash == 0x4e59d6c2 && vs_hash == 0x02cd57bb) ||
++        (ps_hash == 0x4e666ee8 && vs_hash == 0x02cd57bb) ||
++        (ps_hash == 0x4f774430 && vs_hash == 0x5f895df0) ||
++        (ps_hash == 0x4fb164ac && vs_hash == 0x41a05242) ||
++        (ps_hash == 0x571cc95c && vs_hash == 0x5f895df0) ||
++        (ps_hash == 0x585136a7 && vs_hash == 0x682fe85e) ||
++        (ps_hash == 0x599ebb98 && vs_hash == 0x41a05242) ||
++        (ps_hash == 0x5b2e37d4 && vs_hash == 0x41a05242) ||
++        (ps_hash == 0x5b4f9b58 && vs_hash == 0x5f895df0) ||
++        (ps_hash == 0x5d198db7 && vs_hash == 0x41a05242) ||
++        (ps_hash == 0x5ec144ca && vs_hash == 0x719ac81d) ||
++        (ps_hash == 0x5f2952f3 && vs_hash == 0x41a05242) ||
++        (ps_hash == 0x624bd2ae && vs_hash == 0x41a05242) ||
++        (ps_hash == 0x64033ed6 && vs_hash == 0x5f895df0) ||
++        (ps_hash == 0x669a6d32 && vs_hash == 0x41a05242) ||
++        (ps_hash == 0x697752c7 && vs_hash == 0x78b40de6) ||
++        (ps_hash == 0x73ea2591 && vs_hash == 0x41a05242) ||
++        (ps_hash == 0x75c98e65 && vs_hash == 0xe9c859f0) ||
++        (ps_hash == 0x788c8697 && vs_hash == 0x02cd57bb) ||
++        (ps_hash == 0x78cadf3d && vs_hash == 0x02cd57bb) ||
++        (ps_hash == 0x7bfb7f9e && vs_hash == 0x41a05242) ||
++        (ps_hash == 0x7e0b14fd && vs_hash == 0x41a05242) ||
++        (ps_hash == 0x7e923fb0 && vs_hash == 0x5f895df0) ||
++        (ps_hash == 0x9288f24c && vs_hash == 0x5f895df0) ||
++        (ps_hash == 0x9775f639 && vs_hash == 0x41a05242) ||
++        (ps_hash == 0x9775f639 && vs_hash == 0x682fe85e) ||
++        (ps_hash == 0x988a774a && vs_hash == 0x719ac81d) ||
++        (ps_hash == 0x99dd3d2d && vs_hash == 0x41a05242) ||
++        (ps_hash == 0x9adb4f7f && vs_hash == 0x41a05242) ||
++        (ps_hash == 0x9b5cf5db && vs_hash == 0x41a05242) ||
++        (ps_hash == 0x9ec17c26 && vs_hash == 0x02cd57bb) ||
++        (ps_hash == 0xa64a8844 && vs_hash == 0x5f895df0) ||
++        (ps_hash == 0xa889bae7 && vs_hash == 0x41a05242) ||
++        (ps_hash == 0xaa94d859 && vs_hash == 0x41a05242) ||
++        (ps_hash == 0xabc027a3 && vs_hash == 0x41a05242) ||
++        (ps_hash == 0xabe48bab && vs_hash == 0x41a05242) ||
++        (ps_hash == 0xac0cf907 && vs_hash == 0x719ac81d) ||
++        (ps_hash == 0xad4689d4 && vs_hash == 0x2213b4ba) ||
++        (ps_hash == 0xad7f16ea && vs_hash == 0x719ac81d) ||
++        (ps_hash == 0xb1530285 && vs_hash == 0x5f895df0) ||
++        (ps_hash == 0xb15f7fbe && vs_hash == 0x02cd57bb) ||
++        (ps_hash == 0xb3e24424 && vs_hash == 0x41a05242) ||
++        (ps_hash == 0xb497eb89 && vs_hash == 0x41a05242) ||
++        (ps_hash == 0xbaa43a9b && vs_hash == 0x41a05242) ||
++        (ps_hash == 0xbb2884b7 && vs_hash == 0x081ffbca) ||
++        (ps_hash == 0xc2b5d7d4 && vs_hash == 0x719ac81d) ||
++        (ps_hash == 0xc313f335 && vs_hash == 0x6183e5d0) ||
++        (ps_hash == 0xc34f87d7 && vs_hash == 0x5f895df0) ||
++        (ps_hash == 0xc34f87d7 && vs_hash == 0x719ac81d) ||
++        (ps_hash == 0xc518f9b9 && vs_hash == 0x41a05242) ||
++        (ps_hash == 0xcb236f8d && vs_hash == 0x5f895df0) ||
++        (ps_hash == 0xcb236f8d && vs_hash == 0x719ac81d) ||
++        (ps_hash == 0xcd15c6e2 && vs_hash == 0x719ac81d) ||
++        (ps_hash == 0xd2a7adbc && vs_hash == 0x02cd57bb) ||
++        (ps_hash == 0xd2a7adbc && vs_hash == 0x6183e5d0) ||
++        (ps_hash == 0xd3290064 && vs_hash == 0x41a05242) ||
++        (ps_hash == 0xd34b6825 && vs_hash == 0x02cd57bb) ||
++        (ps_hash == 0xd3b3649a && vs_hash == 0x6183e5d0) ||
++        (ps_hash == 0xd4eee789 && vs_hash == 0x719ac81d) ||
++        (ps_hash == 0xdbd187a5 && vs_hash == 0x8e37d92a) ||
++        (ps_hash == 0xe0e41f5d && vs_hash == 0x02cd57bb) ||
++        (ps_hash == 0xe1b77f8a && vs_hash == 0x719ac81d) ||
++        (ps_hash == 0xeaa12ab6 && vs_hash == 0x3fe585d4) ||
++        (ps_hash == 0xf2da155f && vs_hash == 0xe9c859f0) ||
++        (ps_hash == 0xf4dd8677 && vs_hash == 0x02cd57bb) ||
++        (ps_hash == 0xf50915d7 && vs_hash == 0x5f895df0) ||
++        (ps_hash == 0xf50915d7 && vs_hash == 0x719ac81d) ||
++        (ps_hash == 0xf59a6229 && vs_hash == 0x5f895df0) ||
++        (ps_hash == 0xf6fc825f && vs_hash == 0x2213b4ba) ||
++        (ps_hash == 0xf74ccf00 && vs_hash == 0x682fe85e) ||
++        (ps_hash == 0xf7aeb303 && vs_hash == 0x682fe85e) ||
++        (ps_hash == 0xf982cd7c && vs_hash == 0x682fe85e) ||
++        (ps_hash == 0xf98f0f10 && vs_hash == 0x41a05242) ||
++        (ps_hash == 0xfd87c1fa && vs_hash == 0x02cd57bb)));
 +    const bool matching = (selected_pair || extra56) && key.num_color_attachments == 5 &&
          pipeline_rendering_ci.depthAttachmentFormat == vk::Format::eD32SfloatS8Uint &&
          color_formats[0] == vk::Format::eR8G8B8A8Unorm &&
