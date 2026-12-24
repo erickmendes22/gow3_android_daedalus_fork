@@ -409,25 +409,28 @@
          }
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.cpp
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.cpp
-@@ -11,6 +11,7 @@
+@@ -11,6 +11,8 @@
  #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
  #include "video_core/renderer_vulkan/vk_pipeline_common.h"
  #include "video_core/renderer_vulkan/vk_scheduler.h"
++#include <cstdlib>
 +#include "video_core/renderer_vulkan/vk_gpu_profiler.h"
  
  namespace Vulkan {
  
-@@ -29,9 +30,75 @@
+@@ -29,9 +30,79 @@
          IsCompute() ? vk::PipelineBindPoint::eCompute : vk::PipelineBindPoint::eGraphics;
      const auto stage_flags = IsCompute() ? vk::ShaderStageFlagBits::eCompute : AllGraphicsStageBits;
      const vk::PipelineLayout layout = *pipeline_layout;
 -    scheduler.Record([layout, stage_flags, push_data](vk::CommandBuffer cmdbuf) {
 -        cmdbuf.pushConstants(layout, stage_flags, 0u, sizeof(push_data), &push_data);
 -    });
-+    // Same graphics stage mask, range, layout and exact object representation.
-+    // The descriptor update below still runs for every draw.
-+    bool skip59=scheduler.Repeated59(layout,&push_data,sizeof(push_data),IsCompute());
-+    if (auto* p=GpuProfiler::Get(); p && p->Records(&scheduler) && p->Sampling() && !IsCompute()) {
++    static const bool dedup59 = [] {
++        const char* value = std::getenv("GOW3_DESC_DEDUP");
++        return value && value[0] == '1';
++    }();
++    bool skip59=dedup59 && scheduler.Repeated59(layout,&push_data,sizeof(push_data),IsCompute());
++    if (auto* p=dedup59 ? GpuProfiler::Get() : nullptr; p && p->Records(&scheduler) && p->Sampling() && !IsCompute()) {
 +        auto& row=p->Row59();
 +        ++row.pushCalls;
 +        row.identical+=skip59;
@@ -440,6 +443,7 @@
 +        });
 +    }
 +
++    if (dedup59) {
 +    // Full consecutive push updates only. The actual descriptors, not the
 +    // guest resource addresses or an unchecked hash, determine equality.
 +    auto& dc59=scheduler.Descriptor59();
@@ -486,13 +490,14 @@
 +        if(!eligible59)break;
 +    }
 +    bool same59=dc59.same(layout,eligible59);
-+    if (auto* p=GpuProfiler::Get(); p && p->Records(&scheduler) && p->Sampling() && !IsCompute()) {
++    if (auto* p=dedup59 ? GpuProfiler::Get() : nullptr; p && p->Records(&scheduler) && p->Sampling() && !IsCompute()) {
 +        auto& row=p->Row59();
 +        ++row.descCalls;row.descIdentical+=same59;
 +        same59=same59 && row.pushOn;
 +        row.descSaved+=same59;
 +    }
 +    if(same59)return;
++    }
  
      // Bind descriptor set.
      if (set_writes.empty()) {
