@@ -48,7 +48,7 @@ diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.cpp b/gpu
 index 58249c4..d2ad66b 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.cpp
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.cpp
-@@ -32,102 +32,117 @@ void Pipeline::BindResources(DescriptorWrites& set_writes,
+@@ -32,102 +32,121 @@ void Pipeline::BindResources(DescriptorWrites& set_writes,
          IsCompute() ? vk::PipelineBindPoint::eCompute : vk::PipelineBindPoint::eGraphics;
      const auto stage_flags = IsCompute() ? vk::ShaderStageFlagBits::eCompute : AllGraphicsStageBits;
      const vk::PipelineLayout layout = *pipeline_layout;
@@ -71,7 +71,11 @@ index 58249c4..d2ad66b 100644
 -    if (!skip59) {
 -        scheduler.Record([layout, stage_flags, push_data](vk::CommandBuffer cmdbuf) {
 -            cmdbuf.pushConstants(layout, stage_flags, 0u, sizeof(push_data), &push_data);
-+    if(!IsCompute()) {
++    static const bool trace61=[] {
++        const char* flag=std::getenv("GOW61_TRACE");
++        return flag && flag[0]=='1';
++    }();
++    if(trace61 && !IsCompute()) {
 +        static thread_local uint64_t calls=0,bytes=0,omitted=0,partial=0;
 +        ++calls;bytes+=sizeof(push_data);omitted+=sizeof(push_data)-push61.size;
 +        partial+=push61.size>0 && push61.size<sizeof(push_data);

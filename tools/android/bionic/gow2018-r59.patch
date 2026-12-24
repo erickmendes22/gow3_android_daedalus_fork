@@ -409,27 +409,24 @@
          }
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.cpp
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.cpp
-@@ -11,6 +11,8 @@
+@@ -11,6 +11,7 @@
  #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
  #include "video_core/renderer_vulkan/vk_pipeline_common.h"
  #include "video_core/renderer_vulkan/vk_scheduler.h"
-+#include <cstdlib>
 +#include "video_core/renderer_vulkan/vk_gpu_profiler.h"
  
  namespace Vulkan {
  
-@@ -29,9 +30,77 @@
+@@ -29,9 +30,75 @@
          IsCompute() ? vk::PipelineBindPoint::eCompute : vk::PipelineBindPoint::eGraphics;
      const auto stage_flags = IsCompute() ? vk::ShaderStageFlagBits::eCompute : AllGraphicsStageBits;
      const vk::PipelineLayout layout = *pipeline_layout;
 -    scheduler.Record([layout, stage_flags, push_data](vk::CommandBuffer cmdbuf) {
 -        cmdbuf.pushConstants(layout, stage_flags, 0u, sizeof(push_data), &push_data);
 -    });
-+    static const bool dedup59 = [] {
-+        const char* value = std::getenv("GOW3_DESC_DEDUP");
-+        return value && value[0] == '1';
-+    }();
-+    bool skip59=dedup59 && scheduler.Repeated59(layout,&push_data,sizeof(push_data),IsCompute());
++    // Same graphics stage mask, range, layout and exact object representation.
++    // The descriptor update below still runs for every draw.
++    bool skip59=scheduler.Repeated59(layout,&push_data,sizeof(push_data),IsCompute());
 +    if (auto* p=GpuProfiler::Get(); p && p->Records(&scheduler) && p->Sampling() && !IsCompute()) {
 +        auto& row=p->Row59();
 +        ++row.pushCalls;
@@ -447,7 +444,7 @@
 +    // guest resource addresses or an unchecked hash, determine equality.
 +    auto& dc59=scheduler.Descriptor59();
 +    dc59.begin();
-+    bool eligible59=dedup59 && uses_push_descriptors && !IsCompute() &&
++    bool eligible59=uses_push_descriptors && !IsCompute() &&
 +        scheduler.CanRepeatDesc59() && !set_writes.empty();
 +    if(eligible59) for(const auto& w:set_writes) {
 +        if(w.pNext || !w.descriptorCount || w.descriptorCount>64){eligible59=false;break;}
