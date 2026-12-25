@@ -533,7 +533,7 @@
                          ++warm.modules;
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
-@@ -33,6 +33,8 @@
+@@ -33,8 +33,10 @@
  #include "video_core/texture_cache/image_view.h"
  #include "video_core/texture_cache/texture_cache.h"
  #include <vk_mem_alloc.h>
@@ -541,6 +541,8 @@
 +#include "gow59_vertex.h"
  
  namespace Vulkan {
+ static thread_local Gow3Stats::CounterBatch<2> draw_count_counter_batch{{
+     &Gow3Stats::draws, &Gow3Stats::dispatches}};
  // Opt-in capture on the GPU command stream. Keep only a grid of original
 @@ -635,6 +637,13 @@
  }

@@ -34,6 +34,8 @@ namespace VideoCore {
 
 static constexpr size_t GDS_BUFFER_SIZE = 64_KB;
 static constexpr size_t STREAM_BUFFER_SIZE = 128_MB;
+static thread_local Gow3Stats::CounterBatch<2> inline_copy_counter_batch{{
+    &Gow3Stats::inline_copy_calls, &GowGraphicsLog::inlineCopies}};
 
 static constexpr auto ARENA_USAGE =
     vk::BufferUsageFlagBits::eTransferSrc | vk::BufferUsageFlagBits::eTransferDst |
@@ -310,7 +312,7 @@ void BufferCache::SmallGuestCopy(const Gow3Copy::Item& item) {
         const auto start = sample ? std::chrono::steady_clock::now()
                                   : std::chrono::steady_clock::time_point{};
         item.run(item);
-        Gow3Stats::inline_copy_calls.fetch_add(1, std::memory_order_relaxed);
+        inline_copy_counter_batch.AddTwo<0, 1>(1, 1);
         if (sample) {
             const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
                 std::chrono::steady_clock::now() - start).count();
@@ -320,7 +322,6 @@ void BufferCache::SmallGuestCopy(const Gow3Copy::Item& item) {
                                                             std::memory_order_relaxed);
             Gow3Stats::inline_copy_samples.fetch_add(1, std::memory_order_relaxed);
         }
-        GowGraphicsLog::inlineCopies.fetch_add(1, std::memory_order_relaxed);
         return;
     }
     if (scheduler.IsRecordingDeferred() && !Gow3Toggle::Disabled(Gow3Toggle::PoolSmallCopies)) {

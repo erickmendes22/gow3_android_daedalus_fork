@@ -61,6 +61,10 @@ jobs:
           g++ -std=c++20 -O3 tests/gow2018_shader_info_cache_bench.cpp -o "$RUNNER_TEMP/shader-info-cache-bench"
           "$RUNNER_TEMP/shader-info-cache-bench" 512
           "$RUNNER_TEMP/shader-info-cache-bench" 2048
+          g++ -std=c++20 -O3 -DNDEBUG tests/gow2018_cpu_joint_bench.cpp -o "$RUNNER_TEMP/cpu-draw-bench"
+          "$RUNNER_TEMP/cpu-draw-bench" 1257 0 0 60 1 2
+          "$RUNNER_TEMP/cpu-draw-bench" 1797 0 0 60 1 2
+          "$RUNNER_TEMP/cpu-draw-bench" 2490 0 0 30 1 2
           g++ -std=c++20 -O2 tests/gow2018_sampler62.cpp -o "$RUNNER_TEMP/sampler62"
           "$RUNNER_TEMP/sampler62"
           g++ -std=c++20 -pthread tests/test_fiber_bionic.cpp -o "$RUNNER_TEMP/fiber"

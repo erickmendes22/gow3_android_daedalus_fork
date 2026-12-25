@@ -651,7 +651,7 @@ diff --git a/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp b/gpu/shadps4/
          const auto start = sample ? std::chrono::steady_clock::now()
                                    : std::chrono::steady_clock::time_point{};
          item.run(item);
-         Gow3Stats::inline_copy_calls.fetch_add(1, std::memory_order_relaxed);
+         inline_copy_counter_batch.AddTwo<0, 1>(1, 1);
          if (sample) {
              const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
                  std::chrono::steady_clock::now() - start).count();
@@ -662,7 +662,6 @@ diff --git a/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp b/gpu/shadps4/
              Gow3Stats::inline_copy_samples.fetch_add(1, std::memory_order_relaxed);
          }
 +        if (item.size > 256) GowGraphicsLog::extendedCopies.fetch_add(1, std::memory_order_relaxed);
-         GowGraphicsLog::inlineCopies.fetch_add(1, std::memory_order_relaxed);
 +        return;
 +    }
 +    // A large staging memcpy on the Vulkan recorder stalls every command

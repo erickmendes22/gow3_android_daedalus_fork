@@ -558,6 +558,19 @@ void VideoOutDriver::Flip(const Request& req) {
                 write_fault_count ? double(write_fault_ns) / double(write_fault_count) / 1e3 : 0.0,
                 static_cast<unsigned long long>(inline_calls), inline_ns / 1e6,
                 inline_bytes / 1e6, static_cast<unsigned long long>(inline_samples));
+            const u64 hash_packets = Gow3Stats::skipped_reg_hash_packets.exchange(0, std::memory_order_relaxed);
+            const u64 hash_words = Gow3Stats::skipped_reg_hash_words.exchange(0, std::memory_order_relaxed);
+            const u64 unchanged_reg_packets = Gow3Stats::unchanged_reg_packets.exchange(0, std::memory_order_relaxed);
+            const u64 unchanged_reg_words = Gow3Stats::unchanged_reg_words.exchange(0, std::memory_order_relaxed);
+            const u64 changed_reg_words = Gow3Stats::changed_reg_words.exchange(0, std::memory_order_relaxed);
+            const u64 avoided_reg_blocks = Gow3Stats::avoided_reg_blocks.exchange(0, std::memory_order_relaxed);
+            std::printf("GOW CPU draw-pipe cuts: dirty_blocks=sparse skipped_hash_packets=%llu skipped_hash_words=%llu unchanged_packets=%llu same_words=%llu changed_words=%llu avoided_blocks=%llu\n",
+                static_cast<unsigned long long>(hash_packets),
+                static_cast<unsigned long long>(hash_words),
+                static_cast<unsigned long long>(unchanged_reg_packets),
+                static_cast<unsigned long long>(unchanged_reg_words),
+                static_cast<unsigned long long>(changed_reg_words),
+                static_cast<unsigned long long>(avoided_reg_blocks));
 #ifdef __ANDROID__
             if (Gow3Stats::enabled) {
                 char residency[1024]{};

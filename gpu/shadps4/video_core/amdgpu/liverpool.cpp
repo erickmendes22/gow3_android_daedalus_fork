@@ -11,6 +11,8 @@
 #ifndef _WIN32
 #include <sys/resource.h>
 #endif
+#include <algorithm>
+#include <cstring>
 #include <time.h>
 #include "gow3_copy.h"
 #include "gow3_toggles.h"
@@ -65,6 +67,12 @@ static const char* acb_task_name[] = NAME_ARRAY(ACB_TASK, MAX_NAMES);
 #define RESUME_ASC(task, id) RESUME(task, acb_task_name[id])
 
 std::array<u8, 48_KB> Liverpool::ConstantEngine::constants_heap;
+
+static thread_local Gow3Stats::CounterBatch<2> register_hash_counter_batch{{
+    &Gow3Stats::skipped_reg_hash_packets, &Gow3Stats::skipped_reg_hash_words}};
+static thread_local Gow3Stats::CounterBatch<4> register_state_counter_batch{{
+    &Gow3Stats::unchanged_reg_words, &Gow3Stats::changed_reg_words,
+    &Gow3Stats::unchanged_reg_packets, &Gow3Stats::avoided_reg_blocks}};
 
 static std::span<const u32> NextPacket(std::span<const u32> span, size_t offset) {
     if (offset > span.size()) {
@@ -579,9 +587,14 @@ u64 Liverpool::HashRegisterPacket(u64 checksum, const u32* words, u32 count) {
 }
 
 void Liverpool::ApplyGraphicsRegisterPacket(Regs& regs, const PM4Header* header, u64& checksum,
-                                             RegDirty* dirty) {
+                                             RegDirty* dirty, bool update_checksum) {
     const u32 count = header->type3.NumWords();
     const auto* payload = reinterpret_cast<const u32*>(header + 2);
+    const bool collect_register_stats = !update_checksum && Gow3Stats::enabled;
+    u32 same_words = 0;
+    u32 changed_words = 0;
+    u32 skipped_blocks = 0;
+    bool any_register_changed = false;
     const auto mark = [&](u32 word, u32 words) {
         if (dirty) {
             dirty->Mark(word, words);
@@ -590,6 +603,43 @@ void Liverpool::ApplyGraphicsRegisterPacket(Regs& regs, const PM4Header* header,
     const auto mark_field = [&](const auto& field) {
         if (dirty) {
             dirty->MarkField(regs, field);
+        }
+    };
+    const auto apply_register_range = [&](u32 first_word, u32 words) {
+        auto* const dst = regs.reg_array.data() + first_word;
+        // The DCB often replays an identical register packet for several draws. Let the
+        // optimized byte comparison reject that common case before the per-dword update loop.
+        // If any input changed, retain the precise per-word dirty/version tracking below.
+        if (words >= 8 && std::memcmp(dst, payload, size_t(words) * sizeof(u32)) == 0) {
+            if (collect_register_stats) {
+                same_words += words;
+                skipped_blocks += (first_word + words - 1) / RegDirty::BlockWords -
+                                  first_word / RegDirty::BlockWords + 1;
+            }
+            return;
+        }
+        u32 done = 0;
+        while (done < words) {
+            const u32 word = first_word + done;
+            const u32 block_words = std::min<u32>(words - done,
+                RegDirty::BlockWords - (word % RegDirty::BlockWords));
+            bool block_changed = false;
+            for (u32 i = 0; i < block_words; ++i) {
+                if (dst[done + i] == payload[done + i]) {
+                    if (collect_register_stats) ++same_words;
+                    continue;
+                }
+                dst[done + i] = payload[done + i];
+                block_changed = true;
+                any_register_changed = true;
+                if (collect_register_stats) ++changed_words;
+            }
+            if (block_changed) {
+                mark(word, block_words);
+            } else if (collect_register_stats) {
+                ++skipped_blocks;
+            }
+            done += block_words;
         }
     };
     switch (header->type3.opcode) {
@@ -602,16 +652,12 @@ void Liverpool::ApplyGraphicsRegisterPacket(Regs& regs, const PM4Header* header,
         break;
     case PM4ItOpcode::SetConfigReg: {
         const auto* set_data = reinterpret_cast<const PM4CmdSetData*>(header);
-        std::memcpy(&regs.reg_array[Regs::ConfigRegWordOffset + set_data->reg_offset], payload,
-                    (count - 1) * sizeof(u32));
-        mark(Regs::ConfigRegWordOffset + set_data->reg_offset, count - 1);
+        apply_register_range(Regs::ConfigRegWordOffset + set_data->reg_offset, count - 1);
         break;
     }
     case PM4ItOpcode::SetContextReg: {
         const auto* set_data = reinterpret_cast<const PM4CmdSetData*>(header);
-        std::memcpy(&regs.reg_array[Regs::ContextRegWordOffset + set_data->reg_offset], payload,
-                    (count - 1) * sizeof(u32));
-        mark(Regs::ContextRegWordOffset + set_data->reg_offset, count - 1);
+        apply_register_range(Regs::ContextRegWordOffset + set_data->reg_offset, count - 1);
         break;
     }
     case PM4ItOpcode::SetShReg: {
@@ -619,17 +665,13 @@ void Liverpool::ApplyGraphicsRegisterPacket(Regs& regs, const PM4Header* header,
         // The compute program range goes to the queue's cs_state, not to regs.
         if (!(set_data->reg_offset >= 0x200 &&
               set_data->reg_offset <= (0x200 + sizeof(ComputeProgram) / 4))) {
-            std::memcpy(&regs.reg_array[Regs::ShRegWordOffset + set_data->reg_offset], payload,
-                        (count - 1) * sizeof(u32));
-            mark(Regs::ShRegWordOffset + set_data->reg_offset, count - 1);
+            apply_register_range(Regs::ShRegWordOffset + set_data->reg_offset, count - 1);
         }
         break;
     }
     case PM4ItOpcode::SetUconfigReg: {
         const auto* set_data = reinterpret_cast<const PM4CmdSetData*>(header);
-        std::memcpy(&regs.reg_array[Regs::UconfigRegWordOffset + set_data->reg_offset], payload,
-                    (count - 1) * sizeof(u32));
-        mark(Regs::UconfigRegWordOffset + set_data->reg_offset, count - 1);
+        apply_register_range(Regs::UconfigRegWordOffset + set_data->reg_offset, count - 1);
         break;
     }
     case PM4ItOpcode::IndexType:
@@ -696,7 +738,15 @@ void Liverpool::ApplyGraphicsRegisterPacket(Regs& regs, const PM4Header* header,
     default:
         return;
     }
-    checksum = HashRegisterPacket(checksum, reinterpret_cast<const u32*>(header), count + 1);
+    if (collect_register_stats && changed_words + same_words != 0) {
+        register_state_counter_batch.AddFour<0, 1, 2, 3>(
+            same_words, changed_words, any_register_changed ? 0u : 1u, skipped_blocks);
+    }
+    if (update_checksum) {
+        checksum = HashRegisterPacket(checksum, reinterpret_cast<const u32*>(header), count + 1);
+    } else if (Gow3Stats::enabled) {
+        register_hash_counter_batch.AddTwo<0, 1>(1, count + 1);
+    }
 }
 
 // gow3: GOW3_DCB_STATS=1 — structure of graphics command buffers (read-only scan, printed every
@@ -815,9 +865,6 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
     auto* const predication = rasterizer ? &rasterizer->GetPredication() : nullptr;
     static const bool dcb_stats = EmulatorSettingsImpl::Flag("GOW3_DCB_STATS", false);
     const int dcb_depth = g_dcb_depth;
-    if (dcb_depth == 0) {
-        ResetSearchBinaryInfoCache();
-    }
     if (dcb_stats) {
         ScanDcb(dcb, dcb_depth);
     }
@@ -876,7 +923,10 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 saved_index_base.reset();
             }
 
-            ApplyGraphicsRegisterPacket(regs, header, gfx_reg_checksum, &pipe_dirty);
+            // This checksum only guards speculative prepared draws. With zero workers,
+            // register copies and dirty tracking still run, but hashing every packet is dead work.
+            ApplyGraphicsRegisterPacket(regs, header, gfx_reg_checksum, &pipe_dirty,
+                                        draw_prep && draw_prep->Enabled());
             // DmaData to 0x3022C does nothing here (skipped below): no need to wait.
             if (rasterizer && !PipelinedOpcode(opcode) &&
                 !(opcode == PM4ItOpcode::DmaData &&
@@ -1188,7 +1238,6 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 break;
             }
             case PM4ItOpcode::DispatchDirect: {
-                ResetSearchBinaryInfoCache();
                 const auto* dispatch_direct = reinterpret_cast<const PM4CmdDispatchDirect*>(header);
                 auto& cs_program = GetCsRegs();
                 cs_program.dim_x = dispatch_direct->dim_x;
@@ -1205,11 +1254,9 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 const auto cmd_address = reinterpret_cast<const void*>(header);
                 rasterizer->ScopeMarker("gfx:{}:DispatchDirect", fmt::make_format_args(cmd_address),
                                         [&] { rasterizer->DispatchDirect(); });
-                ResetSearchBinaryInfoCache();
                 break;
             }
             case PM4ItOpcode::DispatchIndirect: {
-                ResetSearchBinaryInfoCache();
                 const auto* dispatch_indirect =
                     reinterpret_cast<const PM4CmdDispatchIndirect*>(header);
                 auto& cs_program = GetCsRegs();
@@ -1226,7 +1273,6 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 rasterizer->ScopeMarker(
                     "gfx:{}:DispatchIndirect", fmt::make_format_args(cmd_address),
                     [&] { rasterizer->DispatchIndirect(indirect_args_addr, offset, size); });
-                ResetSearchBinaryInfoCache();
                 break;
             }
             case PM4ItOpcode::NumInstances:
@@ -1270,7 +1316,6 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 break;
             }
             case PM4ItOpcode::EventWriteEos: {
-                ResetSearchBinaryInfoCache();
                 const auto* event_eos = reinterpret_cast<const PM4CmdEventWriteEos*>(header);
                 if (rasterizer &&
                     rasterizer->RunInOrder(&RunEventWriteEos, event_eos, sizeof(*event_eos))) {
@@ -1279,7 +1324,6 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 break;
             }
             case PM4ItOpcode::EventWriteEop: {
-                ResetSearchBinaryInfoCache();
                 const auto* event_eop = reinterpret_cast<const PM4CmdEventWriteEop*>(header);
                 if (rasterizer) {
                     if (rasterizer->RunInOrder(&RunEventWriteEop, event_eop, sizeof(*event_eop))) {
@@ -1291,7 +1335,6 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 break;
             }
             case PM4ItOpcode::DmaData: {
-                ResetSearchBinaryInfoCache();
                 const auto* dma_data = reinterpret_cast<const PM4DmaData*>(header);
                 if (dma_data->dst_addr_lo == 0x3022C || !rasterizer) {
                     break;
@@ -1306,7 +1349,6 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 break;
             }
             case PM4ItOpcode::WriteData: {
-                ResetSearchBinaryInfoCache();
                 const auto* write_data = reinterpret_cast<const PM4CmdWriteData*>(header);
                 ASSERT(write_data->dst_sel.Value() == 2 || write_data->dst_sel.Value() == 5);
                 ASSERT(!write_data->wr_one_addr.Value());
@@ -1520,7 +1562,6 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
 template <bool is_indirect>
 Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
     FIBER_ENTER(acb_task_name[vqid]);
-    ResetSearchBinaryInfoCache();
     auto& queue = asc_queues[{vqid}];
 
     struct IndirectPatch {
@@ -1690,13 +1731,11 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             break;
         }
         case PM4ItOpcode::DispatchDirect: {
-            ResetSearchBinaryInfoCache();
             const auto* dispatch_direct = reinterpret_cast<const PM4CmdDispatchDirect*>(header);
             if (auto it = std::ranges::find(indirect_patches, header, &IndirectPatch::header);
                 it != indirect_patches.end()) {
                 const auto size = sizeof(PM4CmdDispatchIndirect::GroupDimensions);
                 rasterizer->DispatchIndirect(it->indirect_addr, 0, size);
-                ResetSearchBinaryInfoCache();
                 break;
             }
             auto& cs_program = GetCsRegs();
@@ -1715,11 +1754,9 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             rasterizer->ScopeMarker("asc[{}]:{}:DispatchDirect",
                                     fmt::make_format_args(vqid, cmd_address),
                                     [&] { rasterizer->DispatchDirect(); });
-            ResetSearchBinaryInfoCache();
             break;
         }
         case PM4ItOpcode::DispatchIndirect: {
-            ResetSearchBinaryInfoCache();
             const auto* dispatch_indirect =
                 reinterpret_cast<const PM4CmdDispatchIndirectMec*>(header);
             auto& cs_program = GetCsRegs();
@@ -1736,7 +1773,6 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             rasterizer->ScopeMarker("asc[{}]:{}:DispatchIndirect",
                                     fmt::make_format_args(vqid, cmd_address),
                                     [&] { rasterizer->DispatchIndirect(ib_address, 0, size); });
-            ResetSearchBinaryInfoCache();
             break;
         }
         case PM4ItOpcode::WriteData: {

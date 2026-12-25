@@ -91,6 +91,11 @@ inline std::atomic<std::uint64_t> buffer_upload_bytes{0};
 inline std::atomic<int> gpu_thread_clock{-1}; ///< clockid_t of the GPU command thread
 inline std::atomic<unsigned long> gpu_thread_id{0}; ///< Windows thread id of the GPU command thread
 inline std::atomic<std::uint64_t> draws{0}, dispatches{0}, submissions{0};
+/// Work avoided when speculative draw preparation is disabled on the GPU command thread.
+inline std::atomic<std::uint64_t> skipped_reg_hash_packets{0}, skipped_reg_hash_words{0};
+/// Repeated graphics-register values that no longer need to mark a draw-pipe block dirty.
+inline std::atomic<std::uint64_t> unchanged_reg_packets{0}, unchanged_reg_words{0},
+    changed_reg_words{0}, avoided_reg_blocks{0};
 /// Frames the GPU command thread has started (display pass), for per-frame diagnostics.
 inline std::atomic<std::uint64_t> gpu_frames{0};
 /// Wall time spent in operations suspected of stalls (ns, all threads).
@@ -103,6 +108,63 @@ inline const bool enabled = [] {
     const char* env = std::getenv("GOW3_FRAME_STATS");
     return env && env[0] == '1';
 }();
+/// Keep optional diagnostics from adding one atomic operation per draw/packet. Each caller
+/// owns a thread-local batch and publishes at most 32 records late to the 5 s report window.
+template <std::size_t N>
+class CounterBatch {
+public:
+    explicit CounterBatch(std::array<std::atomic<std::uint64_t>*, N> targets)
+        : targets{targets} {}
+
+    void Add(const std::array<std::uint64_t, N>& values) {
+        for (std::size_t i = 0; i < N; ++i) pending[i] += values[i];
+        Record();
+    }
+
+    template <std::size_t I>
+    void AddOne(std::uint64_t value) {
+        static_assert(I < N);
+        pending[I] += value;
+        Record();
+    }
+
+    template <std::size_t I, std::size_t J>
+    void AddTwo(std::uint64_t first, std::uint64_t second) {
+        static_assert(I < N && J < N && I != J);
+        pending[I] += first;
+        pending[J] += second;
+        Record();
+    }
+
+    template <std::size_t I, std::size_t J, std::size_t K, std::size_t L>
+    void AddFour(std::uint64_t first, std::uint64_t second,
+                 std::uint64_t third, std::uint64_t fourth) {
+        static_assert(I < N && J < N && K < N && L < N);
+        pending[I] += first;
+        pending[J] += second;
+        pending[K] += third;
+        pending[L] += fourth;
+        Record();
+    }
+
+    void Flush() {
+        for (std::size_t i = 0; i < N; ++i) {
+            if (pending[i]) {
+                targets[i]->fetch_add(pending[i], std::memory_order_relaxed);
+                pending[i] = 0;
+            }
+        }
+        records = 0;
+    }
+
+private:
+    void Record() {
+        if (++records >= 32) Flush();
+    }
+    std::array<std::atomic<std::uint64_t>*, N> targets;
+    std::array<std::uint64_t, N> pending{};
+    std::uint32_t records{};
+};
 struct Timer {
     std::atomic<std::uint64_t>& total;
     std::chrono::steady_clock::time_point start =
