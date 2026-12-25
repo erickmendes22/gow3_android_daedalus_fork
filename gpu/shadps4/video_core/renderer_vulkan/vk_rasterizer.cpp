@@ -35,8 +35,6 @@
 #include <vk_mem_alloc.h>
 
 namespace Vulkan {
-static thread_local Gow3Stats::CounterBatch<2> draw_count_counter_batch{{
-    &Gow3Stats::draws, &Gow3Stats::dispatches}};
 // Opt-in capture on the GPU command stream. Keep only a grid of original
 // texels, without tone mapping or interpreting HDR as 8-bit display color.
 namespace {
@@ -817,9 +815,21 @@ void Rasterizer::PostDraw(const Pipeline* pipeline, const PreparedDraw* used_pre
         pipe_synced = true;
     }
     std::array<u16, AmdGpu::RegDirty::NumBlocks> blocks;
-    const auto dirty_blocks = dirty.DirtyBlocks();
-    const u32 num_blocks = static_cast<u32>(dirty_blocks.size());
-    std::copy(dirty_blocks.begin(), dirty_blocks.end(), blocks.begin());
+    u32 num_blocks = 0;
+#ifdef __GLIBCXX__
+    for (size_t block = dirty.blocks._Find_first(); block < dirty.blocks.size();
+         block = dirty.blocks._Find_next(block)) {
+        blocks[num_blocks++] = static_cast<u16>(block);
+    }
+#else
+    if (dirty.blocks.any()) {
+        for (size_t block = 0; block < dirty.blocks.size(); ++block) {
+            if (dirty.blocks.test(block)) {
+                blocks[num_blocks++] = static_cast<u16>(block);
+            }
+        }
+    }
+#endif
     const auto stages =
         pipeline ? pipeline->GetStages() : std::span<const Shader::Info* const>{};
     // Constants: copied here into the ring, the recording thread only binds them.
@@ -1168,7 +1178,7 @@ bool Rasterizer::FilterDrawPasses() const {
 
 void Rasterizer::Draw(bool is_indexed, u32 index_offset, const PreparedDraw* prepared) {
     RENDERER_TRACE;
-    draw_count_counter_batch.AddOne<0>(1);
+    Gow3Stats::draws.fetch_add(1, std::memory_order_relaxed);
 
     // gow3: with the draw pipeline this thread only selects the pipeline and hands the draw
     // to the recording thread (DrawRecord there); draws FilterDraw handles itself run here.
@@ -1629,7 +1639,7 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
 
 void Rasterizer::DispatchDirect() {
     RENDERER_TRACE;
-    draw_count_counter_batch.AddOne<1>(1);
+    Gow3Stats::dispatches.fetch_add(1, std::memory_order_relaxed);
     // gow3: like draws, handed to the draw recording thread after the pipeline selection.
     const bool pipelined = UseDrawPipe() && !Gow3Toggle::Disabled(Gow3Toggle::PipelinedDispatch);
     if (!pipelined) {

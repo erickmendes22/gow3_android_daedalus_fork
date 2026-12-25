@@ -4,10 +4,8 @@
 #pragma once
 
 #include <algorithm>
-#include <array>
 #include <bitset>
 #include <cstring>
-#include <span>
 #include <vector>
 #include "video_core/amdgpu/regs_color.h"
 #include "video_core/amdgpu/regs_depth.h"
@@ -202,8 +200,6 @@ struct RegDirty {
     static constexpr u32 BlockWords = 32;
     static constexpr u32 NumBlocks = Regs::NumRegs / BlockWords;
     std::bitset<NumBlocks> blocks;
-    std::array<u16, NumBlocks> dirty_block_indices{};
-    u16 dirty_block_count{};
     bool reset = false; ///< ClearState: defaults, then only the blocks marked after it
 
     void Mark(u32 word, u32 count) {
@@ -212,10 +208,7 @@ struct RegDirty {
         }
         const u32 last = std::min(word + count, Regs::NumRegs) - 1;
         for (u32 block = word / BlockWords; block <= last / BlockWords; ++block) {
-            if (!blocks.test(block)) {
-                blocks.set(block);
-                dirty_block_indices[dirty_block_count++] = static_cast<u16>(block);
-            }
+            blocks.set(block);
         }
     }
     template <typename T>
@@ -225,14 +218,8 @@ struct RegDirty {
         Mark(u32(offset / sizeof(u32)), u32((sizeof(T) + sizeof(u32) - 1) / sizeof(u32)));
     }
     void Clear() {
-        for (u32 i = 0; i < dirty_block_count; ++i) {
-            blocks.reset(dirty_block_indices[i]);
-        }
-        dirty_block_count = 0;
+        blocks.reset();
         reset = false;
-    }
-    std::span<const u16> DirtyBlocks() const {
-        return {dirty_block_indices.data(), dirty_block_count};
     }
 };
 
@@ -245,10 +232,12 @@ struct RegDelta {
         reset = dirty.reset;
         blocks.clear();
         words.clear();
-        for (const u16 block : dirty.DirtyBlocks()) {
-            blocks.push_back(block);
-            const u32* src = regs.reg_array.data() + u32(block) * RegDirty::BlockWords;
-            words.insert(words.end(), src, src + RegDirty::BlockWords);
+        for (u32 block = 0; block < RegDirty::NumBlocks; ++block) {
+            if (dirty.blocks.test(block)) {
+                blocks.push_back(u16(block));
+                const u32* src = regs.reg_array.data() + block * RegDirty::BlockWords;
+                words.insert(words.end(), src, src + RegDirty::BlockWords);
+            }
         }
     }
     void Apply(Regs& regs) const {

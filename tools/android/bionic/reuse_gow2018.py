@@ -4,7 +4,7 @@ from pathlib import Path
 
 apk=Path(sys.argv[1])
 sha=lambda b: hashlib.sha256(b).hexdigest()
-if sha(apk.read_bytes())!='fc6045e895736ab11a5755d0f9ae703eb70f036fdc4e55d0c067085a3e1fa355':
+if sha(apk.read_bytes())!='76fea60313a6e3ecaa1ba4509b42660633e72d404e2e64acafdbe23bee2a337f':
     raise ValueError("Unexpected baseline APK")
 assets=Path("out/android-release/assets")
 jni=Path("out/bionic/apk-jni/arm64-v8a")
@@ -28,7 +28,7 @@ with tarfile.open(fileobj=io.BytesIO(native),mode='r:gz') as src,tarfile.open(ou
                 raw=Path(files.pop(entry.name)).read_bytes()
             else:
                 info=json.load(data)
-                info.update(version='0.1.0-r75-bionic',runtime_name='daedalus-gow2018-bionic-0.1.0-r75')
+                info.update(version='0.1.0-r76-bionic',runtime_name='daedalus-gow2018-bionic-0.1.0-r76')
                 raw=(json.dumps(info,indent=2)+'\n').encode()
             entry.size=len(raw)
             data=io.BytesIO(raw)

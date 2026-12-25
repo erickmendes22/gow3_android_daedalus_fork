@@ -651,7 +651,7 @@ diff --git a/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp b/gpu/shadps4/
          const auto start = sample ? std::chrono::steady_clock::now()
                                    : std::chrono::steady_clock::time_point{};
          item.run(item);
-         inline_copy_counter_batch.AddTwo<0, 1>(1, 1);
+         Gow3Stats::inline_copy_calls.fetch_add(1, std::memory_order_relaxed);
          if (sample) {
              const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
                  std::chrono::steady_clock::now() - start).count();
@@ -662,6 +662,7 @@ diff --git a/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp b/gpu/shadps4/
              Gow3Stats::inline_copy_samples.fetch_add(1, std::memory_order_relaxed);
          }
 +        if (item.size > 256) GowGraphicsLog::extendedCopies.fetch_add(1, std::memory_order_relaxed);
+         GowGraphicsLog::inlineCopies.fetch_add(1, std::memory_order_relaxed);
 +        return;
 +    }
 +    // A large staging memcpy on the Vulkan recorder stalls every command
@@ -1140,11 +1141,10 @@ diff --git a/gpu/shadps4/video_core/gow_graphics_log.h b/gpu/shadps4/video_core/
  enum Kind : unsigned { EmptyBuffer, ShortBuffer, EmptyTexture, InvalidTexture, MissingPage, Table, Count };
  inline constexpr const char* names[] = {"empty-buffer", "short-buffer", "empty-texture",
                                          "invalid-texture", "dma-miss", "image-table"};
-@@ -14,8 +41,9 @@
+@@ -14,8 +41,8 @@
  inline std::atomic<std::uint64_t> recorded[Count][256]{};
  inline std::atomic<unsigned> srtRuns{}, srtFault{}, srtNull{}, dmaScans{}, dmaOverflow{};
- inline std::atomic<unsigned> batches{}, partialMaps{}, staleWrites{}, downloads{}, readRequests{}, writeRequests{};
- inline std::atomic<std::uint64_t> inlineCopies{};
+ inline std::atomic<unsigned> batches{}, partialMaps{}, inlineCopies{}, staleWrites{}, downloads{}, readRequests{}, writeRequests{};
 -inline std::atomic<std::uint64_t> downloadBytes{}, earlyBytes{};
 -inline std::atomic<unsigned> earlyIssued{}, earlyHits{}, earlyWaits{}, earlyInvalid{}, fusedFaults{};
 +inline std::atomic<std::uint64_t> downloadBytes{}, earlyBytes{}, workerBytes{};
@@ -1152,7 +1152,7 @@ diff --git a/gpu/shadps4/video_core/gow_graphics_log.h b/gpu/shadps4/video_core/
  inline std::atomic<unsigned> skipAlpha{}, skipAdd{}, skipGeometry{}, fastSkips{}, geometryCandidates{};
  inline std::atomic<unsigned> emptyTables{}, missingSharp{};
  inline std::atomic<std::uint64_t> tableKeys[512]{};
-@@ -70,15 +98,54 @@
+@@ -70,15 +97,54 @@
          if (fetch.offsets[i] == 0xffffu) result |= 1u << i;
      return result;
  }
@@ -1165,11 +1165,11 @@ diff --git a/gpu/shadps4/video_core/gow_graphics_log.h b/gpu/shadps4/video_core/
  inline void Report() {
      using namespace std;
      const auto n = window.fetch_add(1, memory_order_relaxed);
--    fprintf(stderr,"GOW2018 buffers: id=%u readRequests=%u writeRequests=%u batches=%u downloads=%u transferBytes=%llu staleWrites=%u partialMaps=%u inlineCopies=%llu prefetched=%u hits=%u hitWaits=%u invalidated=%u prefetchBytes=%llu fusedFaults=%u\n",
-+    fprintf(stderr,"GOW2018 buffers: id=%u readRequests=%u writeRequests=%u batches=%u downloads=%u transferBytes=%llu staleWrites=%u partialMaps=%u inlineCopies=%llu prefetched=%u hits=%u hitWaits=%u invalidated=%u prefetchBytes=%llu fusedFaults=%u urgentSubmits=%u urgentReady=%u workerBytes=%llu queuedLabels=%u serialLabels=%u\n",
+-    fprintf(stderr,"GOW2018 buffers: id=%u readRequests=%u writeRequests=%u batches=%u downloads=%u transferBytes=%llu staleWrites=%u partialMaps=%u inlineCopies=%u prefetched=%u hits=%u hitWaits=%u invalidated=%u prefetchBytes=%llu fusedFaults=%u\n",
++    fprintf(stderr,"GOW2018 buffers: id=%u readRequests=%u writeRequests=%u batches=%u downloads=%u transferBytes=%llu staleWrites=%u partialMaps=%u inlineCopies=%u prefetched=%u hits=%u hitWaits=%u invalidated=%u prefetchBytes=%llu fusedFaults=%u urgentSubmits=%u urgentReady=%u workerBytes=%llu queuedLabels=%u serialLabels=%u\n",
              n,readRequests.exchange(0),writeRequests.exchange(0),batches.exchange(0),
              downloads.exchange(0),(unsigned long long)downloadBytes.exchange(0),
-             staleWrites.exchange(0),partialMaps.exchange(0),(unsigned long long)inlineCopies.exchange(0),
+             staleWrites.exchange(0),partialMaps.exchange(0),inlineCopies.exchange(0),
              earlyIssued.exchange(0), earlyHits.exchange(0), earlyWaits.exchange(0),
 -            earlyInvalid.exchange(0), (unsigned long long)earlyBytes.exchange(0), fusedFaults.exchange(0));
 +            earlyInvalid.exchange(0), (unsigned long long)earlyBytes.exchange(0), fusedFaults.exchange(0),

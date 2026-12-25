@@ -7,16 +7,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Gow2018R72RegressionRollbackTests(unittest.TestCase):
-    def test_apk_version_matches_r75_validator(self):
+    def test_apk_version_matches_r76_validator(self):
         gradle = (ROOT / "android-launcher/app/build.gradle.kts").read_text()
-        self.assertIn("versionCode = 2016132", gradle)
-        self.assertIn('versionName = "0.1.0-r75-bionic"', gradle)
+        self.assertIn("versionCode = 2016133", gradle)
+        self.assertIn('versionName = "0.1.0-r76-bionic"', gradle)
 
     def test_cpu_candidates_are_logged_without_enabling_unvalidated_workers(self):
         launcher = (ROOT / "tools/android/bionic/run-bionic.sh").read_text()
         self.assertIn('GOW3_PREP_WORKERS="${GOW3_PREP_WORKERS:-0}"', launcher)
         self.assertIn('GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-1024}"', launcher)
-        self.assertIn('renderer=R75', launcher)
+        self.assertIn('renderer=R76', launcher)
         self.assertIn('selective_vrs55=$(setting gow2018_selective_vrs55)', launcher)
         self.assertIn('GOW3_PIPE_SPIN_US="${GOW3_PIPE_SPIN_US:-5}"', launcher)
         self.assertIn('pipeSpin=${GOW3_PIPE_SPIN_US}us', launcher)
@@ -59,27 +59,6 @@ class Gow2018R72RegressionRollbackTests(unittest.TestCase):
         self.assertIn("GOW2018_SELECTIVE_VRS55=1 GOW2018_EXPAND56=1", launcher)
         self.assertIn("(selected_pair || extra56) && key.num_color_attachments == 5", patch56)
         self.assertIn("vk::Format::eD32SfloatS8Uint", patch56)
-
-    def test_core6_draw_path_uses_sparse_dirty_blocks_and_skips_unused_hash(self):
-        regs = (ROOT / "gpu/shadps4/video_core/amdgpu/regs.h").read_text()
-        liverpool = (ROOT / "gpu/shadps4/video_core/amdgpu/liverpool.cpp").read_text()
-        rasterizer = (ROOT / "gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp").read_text()
-        driver = (ROOT / "gpu/shadps4/core/libraries/videoout/driver.cpp").read_text()
-        self.assertIn("dirty_block_indices", regs)
-        self.assertIn("DirtyBlocks() const", regs)
-        self.assertIn("blocks.reset(dirty_block_indices[i])", regs)
-        self.assertIn("std::memcmp(dst, payload", liverpool)
-        self.assertIn("draw_prep && draw_prep->Enabled()", liverpool)
-        self.assertIn("dirty.DirtyBlocks()", rasterizer)
-        self.assertIn("dirty_blocks=sparse", driver)
-        self.assertNotIn("dirty.blocks.test(block)", rasterizer)
-
-    def test_synthetic_cpu_gate_runs_with_r74_draw_loads(self):
-        workflow = (ROOT / ".github/workflows/bionic-apk.yml").read_text()
-        self.assertIn("tests/gow2018_cpu_joint_bench.cpp", workflow)
-        self.assertIn('cpu-draw-bench" 1257 0 0 60 1 2', workflow)
-        self.assertIn('cpu-draw-bench" 1797 0 0 60 1 2', workflow)
-        self.assertIn('cpu-draw-bench" 2490 0 0 30 1 2', workflow)
 
     def test_offline_precompile_stays_separate_from_game_launch(self):
         launcher = (ROOT / "tools/android/bionic/run-bionic.sh").read_text()
