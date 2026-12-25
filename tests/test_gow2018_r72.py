@@ -7,16 +7,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Gow2018R72RegressionRollbackTests(unittest.TestCase):
-    def test_apk_version_matches_r76_validator(self):
+    def test_apk_version_matches_r77_validator(self):
         gradle = (ROOT / "android-launcher/app/build.gradle.kts").read_text()
-        self.assertIn("versionCode = 2016133", gradle)
-        self.assertIn('versionName = "0.1.0-r76-bionic"', gradle)
+        self.assertIn("versionCode = 2016134", gradle)
+        self.assertIn('versionName = "0.1.0-r77-bionic"', gradle)
 
     def test_cpu_candidates_are_logged_without_enabling_unvalidated_workers(self):
         launcher = (ROOT / "tools/android/bionic/run-bionic.sh").read_text()
         self.assertIn('GOW3_PREP_WORKERS="${GOW3_PREP_WORKERS:-0}"', launcher)
         self.assertIn('GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-1024}"', launcher)
-        self.assertIn('renderer=R76', launcher)
+        self.assertIn('renderer=R77', launcher)
         self.assertIn('selective_vrs55=$(setting gow2018_selective_vrs55)', launcher)
         self.assertIn('GOW3_PIPE_SPIN_US="${GOW3_PIPE_SPIN_US:-5}"', launcher)
         self.assertIn('pipeSpin=${GOW3_PIPE_SPIN_US}us', launcher)

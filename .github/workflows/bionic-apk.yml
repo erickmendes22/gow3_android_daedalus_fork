@@ -88,9 +88,6 @@ jobs:
              gh run download 51773818617 -n GOW2018-Bionic-arm64 -D "$RUNNER_TEMP/gow-base" &&
              python tools/android/bionic/reuse_gow2018.py "$RUNNER_TEMP"/gow-base/*.apk; then
             echo 'ready=yes' >> "$GITHUB_OUTPUT"
-          else
-            echo 'R76 recovery requires the verified, unchanged R73 native payload' >&2
-            exit 1
           fi
       - name: Fetch native dependencies for full builds only
         if: steps.reuse.outputs.ready != 'yes'
