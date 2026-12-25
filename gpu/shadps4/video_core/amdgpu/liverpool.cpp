@@ -32,6 +32,7 @@
 #include "video_core/amdgpu/pm4_cmds.h"
 #include "video_core/renderdoc.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
+#include "video_core/renderer_vulkan/gow3_affinity.h"
 
 namespace AmdGpu {
 
@@ -132,6 +133,9 @@ void Liverpool::ProcessCommands() {
 void Liverpool::Process(std::stop_token stoken) {
     Common::SetCurrentThreadName("shadPS4:GpuCommandProcessor");
 #ifdef __ANDROID__
+    const int affinity_profile = Gow3Affinity::SelectedProfile();
+    // Profile 0 preserves the R77 policy. Diagnostic profiles use exact worker masks below.
+    if (affinity_profile == 0) {
     // Leave a unique fastest CPU available to the main thread. Preserve the
     // system mask when topology is hidden, uniform, or only one CPU is allowed.
     cpu_set_t allowed;
@@ -158,6 +162,8 @@ void Liverpool::Process(std::stop_token stoken) {
                 std::printf("GOW2018: GPU command processor avoids CPU %d\n",best);
         }
     }
+    }
+    Gow3Affinity::Apply(Gow3Affinity::Worker::GpuComm);
 #endif
 #ifndef _WIN32
     if (clockid_t clock; pthread_getcpuclockid(pthread_self(), &clock) == 0) {

@@ -57,6 +57,8 @@ jobs:
           spirv-val --version
           python -m unittest discover -s tests -p 'test_gow2018*.py'
           g++ -std=c++20 -I. tests/gow2018_thread_trace.cpp -o "$RUNNER_TEMP/thread-trace"
+          g++ -std=c++20 -I. tests/gow2018_affinity.cpp -o "$RUNNER_TEMP/affinity"
+          "$RUNNER_TEMP/affinity"
           "$RUNNER_TEMP/thread-trace"
           g++ -std=c++20 -O2 tests/gow2018_sampler62.cpp -o "$RUNNER_TEMP/sampler62"
           "$RUNNER_TEMP/sampler62"

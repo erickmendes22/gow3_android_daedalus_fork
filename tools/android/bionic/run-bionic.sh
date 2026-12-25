@@ -136,6 +136,19 @@ if [ "$(setting gow2018_readback_mode)" = 3 ]; then
 fi
 export GOW2018_CONST1K=0 GOW2018_UPLOAD=0 GOW2018_BATCH4=0 GOW2018_LABELS=0 GOW2018_IB=0 GOW2018_URGENT=0
 export GOW2018_INLINE_CONSTANTS=1 GOW3_DRAW_PIPE=1
+affinity_profile=$(setting gow2018_affinity_profile)
+[ -n "$affinity_profile" ] || affinity_profile=0
+case "$affinity_profile" in 0|1|2|3|4) ;; *) echo "Invalid GOW2018 affinity profile: $affinity_profile" >&2; exit 2 ;; esac
+export GOW3_AFFINITY_PROFILE="$affinity_profile"
+case "$affinity_profile" in
+  0) affinity_name='R77 automatic reference' ;;
+  1) affinity_name='GpuComm 6 / DrawRec 7 / VkRecorder 5' ;;
+  2) affinity_name='GpuComm 6 / DrawRec 5 / VkRecorder 7' ;;
+  3) affinity_name='GpuComm 7 / DrawRec 6 / VkRecorder 5' ;;
+  4) affinity_name='GpuComm 6 / DrawRec 7 / VkRecorder 4-5' ;;
+esac
+echo "GOW2018 thread affinity: profile=$affinity_profile ($affinity_name)"
+
 export GOW3_PIPE_SPIN_US="${GOW3_PIPE_SPIN_US:-5}"
 export GOW3_PREP_WORKERS="${GOW3_PREP_WORKERS:-0}"
 export GOW61_TRACE="${GOW61_TRACE:-0}"
@@ -143,7 +156,7 @@ export GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-1024}"
 [ -r "$runtime/parallel/libgow3gpu.so" ] || { echo 'Missing graphics runtime' >&2; exit 2; }
 export LD_LIBRARY_PATH="$runtime/parallel:$LD_LIBRARY_PATH"
 echo "GOW2018 readback: mode=$GOW3_READBACKS linearImages=$GOW3_READBACK_LINEAR asyncFault=$GOW2018_ASYNC_FAULT prefetch=$GOW2018_PREFETCH balanced=$GOW2018_BALANCED lightMask=$GOW2018_LIGHT_MASK hdrPipeline=$GOW2018_HDR_PIPELINE"
-echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R77"
+echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R78-affinity"
 echo "GOW2018 CPU memory fault window: ${GOW3_FAULT_WINDOW} KiB (scene-calibrated; override for A/B)"
 echo "GOW61 CPU counters: trace=$GOW61_TRACE (set GOW61_TRACE=1 to collect per-draw push/descriptor counts)"
 export GOW2018_FILTER_GEOMETRY=1 GOW3_DEFERRED_READBACK=1 GOW2018_WAIT_SITES=1

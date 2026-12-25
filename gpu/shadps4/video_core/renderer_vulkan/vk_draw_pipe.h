@@ -13,6 +13,7 @@
 
 #include <cstdlib>
 #include "gow3_threads.h"
+#include "video_core/renderer_vulkan/gow3_affinity.h"
 
 #include <array>
 #include <atomic>
@@ -159,6 +160,7 @@ private:
 
     void Run(std::stop_token stop) {
         Common::SetCurrentThreadName("gow3:DrawRec");
+        Gow3Affinity::Apply(Gow3Affinity::Worker::DrawRec);
         on_stage_b = true;
         stage_b_tid.store(static_cast<u32>(gettid()), std::memory_order_release);
         u64 at = 0;

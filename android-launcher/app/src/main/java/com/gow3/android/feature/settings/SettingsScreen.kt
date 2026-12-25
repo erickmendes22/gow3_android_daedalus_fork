@@ -87,6 +87,25 @@ internal fun SettingsScreen(
             save(mapOf("gow2018_depth_fix" to if (it) "1" else "0"))
         }
 
+        Text(tr("Afinidade das threads · teste", "Thread affinity · test"), color = colors.gold, fontWeight = FontWeight.Bold)
+        val affinity = (ini["gow2018_affinity_profile"] ?: "0").toIntOrNull()
+            ?.takeIf { it in 0..4 }?.toString() ?: "0"
+        val affinityProfiles = listOf(
+            "0" to tr("0 · Automático R77 · referência", "0 · R77 automatic · reference"),
+            "1" to "1 · GpuComm 6 / DrawRec 7 / VkRecorder 5",
+            "2" to "2 · GpuComm 6 / DrawRec 5 / VkRecorder 7",
+            "3" to "3 · GpuComm 7 / DrawRec 6 / VkRecorder 5",
+            "4" to "4 · GpuComm 6 / DrawRec 7 / VkRecorder 4–5",
+        )
+        for ((value, label) in affinityProfiles) {
+            Choice(label, affinity == value, Modifier.fillMaxWidth()) {
+                save(mapOf("gow2018_affinity_profile" to value))
+            }
+        }
+        Text(tr("Feche e reabra o jogo após trocar o perfil. O log registra CPUs permitidas, máscara aplicada e CPU observada; se o Android bloquear um núcleo, o log informa.",
+            "Close and reopen the game after changing profiles. The log records allowed CPUs, applied mask and observed CPU; it reports if Android blocks a core."),
+            color = colors.textMuted, fontSize = 12.sp)
+
         Text(tr("Diagnóstico", "Diagnostics"), color = colors.gold, fontWeight = FontWeight.Bold)
         Toggle(tr("Medir tempo da GPU por passe", "Measure GPU time per pass"), ini["gow2018_gpu_timing"] != "0") {
             save(mapOf("gow2018_gpu_timing" to if (it) "1" else "0"))
