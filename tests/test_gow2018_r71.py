@@ -7,13 +7,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Gow2018R72Tests(unittest.TestCase):
-    def test_r78_affinity_uses_r62_turnip_and_new_identity(self):
+    def test_r79_affinity_uses_r62_turnip_and_new_identity(self):
         gradle = (ROOT / "android-launcher/app/build.gradle.kts").read_text()
         launcher = (ROOT / "tools/android/bionic/run-bionic.sh").read_text()
         driver = json.loads((ROOT / "tools/android/bionic/driver.json").read_text())
-        self.assertIn("versionCode = 2016135", gradle)
-        self.assertIn('versionName = "0.1.0-r78-affinity-bionic"', gradle)
-        self.assertIn("renderer=R78-affinity", launcher)
+        self.assertIn("versionCode = 2016136", gradle)
+        self.assertIn('versionName = "0.1.0-r79-isolated-bionic"', gradle)
+        self.assertIn("renderer=R79-isolated", launcher)
         self.assertIn('GOW3_PIPE_SPIN_US="${GOW3_PIPE_SPIN_US:-5}"', launcher)
         self.assertEqual(driver["id"], "turnip-v41-gow2018-r62")
         self.assertEqual(driver["archive_sha256"],

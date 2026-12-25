@@ -12,9 +12,9 @@ int main() {
     assert(Requested(2, Worker::GpuComm).cpus[0] == 6);
     assert(Requested(2, Worker::DrawRec).cpus[0] == 5);
     assert(Requested(2, Worker::VkRecorder).cpus[0] == 7);
-    assert(Requested(3, Worker::GpuComm).cpus[0] == 7);
-    assert(Requested(3, Worker::DrawRec).cpus[0] == 6);
-    assert(Requested(3, Worker::VkRecorder).cpus[0] == 5);
+    assert(Requested(3, Worker::GpuComm).cpus[0] == 6);
+    assert(Requested(3, Worker::DrawRec).cpus[0] == 4 && Requested(3, Worker::DrawRec).cpus[1] == 5);
+    assert(Requested(3, Worker::VkRecorder).cpus[0] == 7);
     assert(Requested(4, Worker::GpuComm).cpus[0] == 6);
     assert(Requested(4, Worker::DrawRec).cpus[0] == 7);
     const auto recorder = Requested(4, Worker::VkRecorder);

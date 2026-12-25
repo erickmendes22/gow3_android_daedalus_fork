@@ -87,23 +87,23 @@ internal fun SettingsScreen(
             save(mapOf("gow2018_depth_fix" to if (it) "1" else "0"))
         }
 
-        Text(tr("Afinidade das threads · teste", "Thread affinity · test"), color = colors.gold, fontWeight = FontWeight.Bold)
-        val affinity = (ini["gow2018_affinity_profile"] ?: "0").toIntOrNull()
+        Text(tr("Afinidade das threads · R79", "Thread affinity · R79"), color = colors.gold, fontWeight = FontWeight.Bold)
+        val affinity = (ini["gow2018_isolation79"] ?: "1").toIntOrNull()
             ?.takeIf { it in 0..4 }?.toString() ?: "0"
         val affinityProfiles = listOf(
             "0" to tr("0 · Automático R77 · referência", "0 · R77 automatic · reference"),
             "1" to "1 · GpuComm 6 / DrawRec 7 / VkRecorder 5",
             "2" to "2 · GpuComm 6 / DrawRec 5 / VkRecorder 7",
-            "3" to "3 · GpuComm 7 / DrawRec 6 / VkRecorder 5",
+            "3" to "3 · GpuComm 6 / DrawRec 4-5 / VkRecorder 7",
             "4" to "4 · GpuComm 6 / DrawRec 7 / VkRecorder 4–5",
         )
         for ((value, label) in affinityProfiles) {
             Choice(label, affinity == value, Modifier.fillMaxWidth()) {
-                save(mapOf("gow2018_affinity_profile" to value))
+                save(mapOf("gow2018_isolation79" to value))
             }
         }
-        Text(tr("Feche e reabra o jogo após trocar o perfil. O log registra CPUs permitidas, máscara aplicada e CPU observada; se o Android bloquear um núcleo, o log informa.",
-            "Close and reopen the game after changing profiles. The log records allowed CPUs, applied mask and observed CPU; it reports if Android blocks a core."),
+        Text(tr("Perfis 1–4 reservam o 6 para GpuComm e limitam as demais threads do processo a 0–5, exceto a indicada no 7. Reinicie o jogo após trocar.",
+            "Profiles 1–4 reserve CPU 6 for GpuComm and restrict other runtime threads to 0–5 except the worker on 7. Restart the game after changes."),
             color = colors.textMuted, fontSize = 12.sp)
 
         Text(tr("Diagnóstico", "Diagnostics"), color = colors.gold, fontWeight = FontWeight.Bold)

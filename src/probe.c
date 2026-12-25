@@ -640,9 +640,31 @@ void runtime_restart(void) {
 #endif
 }
 
+#ifdef __ANDROID__
+#include <sched.h>
+#include <errno.h>
+static void setup_affinity79(void) {
+    const char *profile = getenv("GOW3_AFFINITY_PROFILE");
+    if (!profile || !profile[0] || profile[1] || profile[0]<'1' || profile[0]>'4') return;
+    cpu_set_t pool, actual;
+    CPU_ZERO(&pool);
+    for (int i=0; i<6; ++i) CPU_SET(i, &pool);
+    if (sched_setaffinity(0, sizeof(pool), &pool) ||
+        sched_getaffinity(0, sizeof(actual), &actual)) {
+        fprintf(stderr,"GOW79 pool setup failed errno=%d, fallback=auto\n", errno);
+        setenv("GOW3_AFFINITY_PROFILE","0",1);
+        return;
+    }
+    unsigned mask=0;
+    for (int i=0; i<8; ++i) if (CPU_ISSET(i,&actual)) mask |= 1u<<i;
+    fprintf(stderr,"GOW79 profile=%s gow3-probe effective=0x%x cpu=%d\n",profile,mask,sched_getcpu());
+}
+#endif
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
 #ifdef __ANDROID__
+    if (argc>1 && strcmp(argv[1],"--vulkan-only") && !getenv("GOW3_PRECOMPILE_ONLY")) setup_affinity79();
     /* The launcher tracks the runner shell. Kill the native child too when the
        app stops/restarts that shell, including during an internal game restart. */
     pid_t parent = getppid();

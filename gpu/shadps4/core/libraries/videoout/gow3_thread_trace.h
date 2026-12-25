@@ -21,6 +21,9 @@
 #include <unordered_map>
 #include <vector>
 
+#ifdef __ANDROID__
+#include "../../../video_core/renderer_vulkan/gow3_affinity.h"
+#endif
 #include <time.h>
 #include <unistd.h>
 
@@ -165,6 +168,9 @@ private:
     Sampler() {
         const char* trace = std::getenv("GOW3_THREAD_TRACE");
         enabled = trace && trace[0] == '1';
+#ifdef __ANDROID__
+        enabled = enabled || Gow3Affinity::SelectedProfile() != 0;
+#endif
         ticks_per_second = static_cast<std::uint64_t>(std::max<long>(1, sysconf(_SC_CLK_TCK)));
         if (enabled) {
             std::printf("GOW CPU thread trace enabled: interval=250ms, /proc/self/task stat\n");
@@ -218,6 +224,10 @@ private:
                 continue;
             }
             auto& task = tasks[static_cast<int>(tid_value)];
+#ifdef __ANDROID__
+            Gow3Affinity::Audit(static_cast<int>(tid_value), parsed.name.c_str(), parsed.processor,
+                                task.primed && parsed.cpu_ticks > task.previous_ticks);
+#endif
             task.name = std::move(parsed.name);
             if (task.primed && parsed.cpu_ticks >= task.previous_ticks) {
                 const auto delta = parsed.cpu_ticks - task.previous_ticks;

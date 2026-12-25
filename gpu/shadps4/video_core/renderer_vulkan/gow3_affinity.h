@@ -9,6 +9,9 @@
 #include <cerrno>
 #include <cstdio>
 #include <sched.h>
+#include <unistd.h>
+#include <mutex>
+#include <map>
 #endif
 
 namespace Gow3Affinity {
@@ -43,9 +46,9 @@ inline constexpr CpuSet Requested(int profile, Worker worker) {
     }
     if (profile == 3) {
         switch (worker) {
-        case Worker::GpuComm: return {{7, -1}, 1};
-        case Worker::DrawRec: return {{6, -1}, 1};
-        case Worker::VkRecorder: return {{5, -1}, 1};
+        case Worker::GpuComm: return {{6, -1}, 1};
+        case Worker::DrawRec: return {{4, 5}, 2};
+        case Worker::VkRecorder: return {{7, -1}, 1};
         }
     }
     if (profile == 4) {
@@ -100,7 +103,63 @@ inline void FormatCpus(const cpu_set_t& set, char* output, std::size_t capacity)
     }
 }
 
+// A child can inherit a pinned renderer's mask. Track owners by native TID,
+// including multiple recorders. Unregister before a TID can be recycled.
+struct Owners {
+    std::mutex mutex;
+    std::map<int, Worker> workers;
+};
+inline Owners& Registry() {
+    static auto* owners = new Owners;
+    return *owners;
+}
+struct Registration {
+    int tid = gettid();
+    ~Registration() {
+        auto& owners = Registry();
+        std::lock_guard guard(owners.mutex);
+        owners.workers.erase(tid);
+    }
+};
+inline void Audit(int tid, const char* name, int last, bool active) {
+    static const int profile = SelectedProfile();
+    if (!profile) return;
+    auto& owners = Registry();
+    std::lock_guard guard(owners.mutex);
+    auto it = owners.workers.find(tid);
+    const bool general = it == owners.workers.end();
+    cpu_set_t current{}, target{};
+    if (sched_getaffinity(tid, sizeof(current), &current)) {
+        if (errno != ESRCH) std::fprintf(stderr,"GOW79 audit tid=%d readError=%d\n",tid,errno);
+        return;
+    }
+    if (general) {
+        for (int i=0; i<6; ++i) CPU_SET(i, &target);
+    } else {
+        auto request = Requested(profile, it->second);
+        for (unsigned i=0; i<request.count; ++i) CPU_SET(request.cpus[i], &target);
+    }
+    bool violation = false;
+    for (int i=0; i<CPU_SETSIZE; ++i) {
+        if (CPU_ISSET(i,&current) && !CPU_ISSET(i,&target)) { violation=true; break; }
+    }
+    int error=0;
+    if (violation && sched_setaffinity(tid,sizeof(target),&target)) error=errno;
+    if (violation || (active && last==6 && !CPU_ISSET(6,&target))) {
+        cpu_set_t after{};
+        const int readError = sched_getaffinity(tid,sizeof(after),&after) ? errno : 0;
+        std::fprintf(stderr,"GOW79 audit tid=%d name=%s last=%d before6=%d before7=%d repair=%d errno=%d readError=%d after6=%d after7=%d\n",
+            tid,name,last,!!CPU_ISSET(6,&current),!!CPU_ISSET(7,&current),int(violation),error,readError,!!CPU_ISSET(6,&after),!!CPU_ISSET(7,&after));
+    }
+}
+
 inline void Apply(Worker worker) {
+    if (SelectedProfile()) {
+        thread_local Registration registration;
+        auto& owners = Registry();
+        std::lock_guard guard(owners.mutex);
+        owners.workers[registration.tid] = worker;
+    }
     const int profile = SelectedProfile();
     cpu_set_t before;
     CPU_ZERO(&before);
@@ -130,7 +189,7 @@ inline void Apply(Worker worker) {
                 if (n > 0) used += static_cast<std::size_t>(n);
             }
             if (cpu >= 0 && cpu < CPU_SETSIZE) {
-                if (CPU_ISSET(cpu, &before)) CPU_SET(cpu, &candidate);
+                CPU_SET(cpu, &candidate); // Inherited pool excludes 6 and 7. Kernel enforces cpuset.
                 if (used < sizeof(requested_text)) {
                     n = std::snprintf(requested_text + used, sizeof(requested_text) - used, "%d", cpu);
                     if (n > 0) used += static_cast<std::size_t>(n);
@@ -165,11 +224,13 @@ inline void Apply(Worker worker) {
         FormatCpus(effective, effective_text, sizeof(effective_text));
     }
     std::fprintf(stderr,
-                 "GOW affinity profile=%d thread=%s requested=%s allowed=%s target=%s effective=%s cpu_now=%d status=%s errno=%d\n",
+                 "GOW affinity profile=%d thread=%s requested=%s inherited=%s target=%s effective=%s cpu_now=%d status=%s errno=%d\n",
                  profile, WorkerName(worker), requested_text, before_text, candidate_text,
                  effective_text, sched_getcpu(), status, set_errno);
     std::fflush(stderr);
 }
+#else
+inline void Apply(Worker) {}
 #endif
 
 } // namespace Gow3Affinity
