@@ -1144,6 +1144,14 @@ void Rasterizer::PrintPipeStats() {
         }
     }
     std::printf("\n");
+    const auto shader_info = AmdGpu::TakeSearchBinaryInfoStats();
+    std::printf("Shader info lookup: direct=%llu fallback=%llu cache_hits=%llu "
+                "scan_words=%llu avoided_words=%llu\n",
+                static_cast<unsigned long long>(shader_info.direct),
+                static_cast<unsigned long long>(shader_info.fallback_scans),
+                static_cast<unsigned long long>(shader_info.cache_hits),
+                static_cast<unsigned long long>(shader_info.scanned_words),
+                static_cast<unsigned long long>(shader_info.avoided_words));
     drain_sites.clear();
     draw_pipe->drains_by_reason = {};
     window = now;

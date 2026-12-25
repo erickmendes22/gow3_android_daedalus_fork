@@ -3,6 +3,9 @@
 
 #pragma once
 
+#include <array>
+#include <cstdlib>
+
 #include "common/assert.h"
 #include "common/types.h"
 #include "shader_recompiler/params.h"
@@ -221,26 +224,110 @@ struct ComputeProgram {
     }
 };
 
-static constexpr const BinaryInfo& SearchBinaryInfo(const u32* code) {
+namespace ShaderInfoSearch {
+struct BinaryInfoCacheEntry {
+    const u32* code{};
+    const BinaryInfo* info{};
+    u32 first{};
+    u32 second{};
+    u32 words{};
+    u32 epoch{};
+};
+
+inline thread_local std::array<BinaryInfoCacheEntry, 512> binary_info_cache{};
+inline thread_local std::array<u8, 128> binary_info_cache_victim{};
+inline thread_local u32 binary_info_cache_epoch = 1;
+
+struct BinaryInfoSearchStats {
+    u64 direct{};
+    u64 cache_hits{};
+    u64 fallback_scans{};
+    u64 scanned_words{};
+    u64 avoided_words{};
+};
+inline thread_local BinaryInfoSearchStats binary_info_search_stats{};
+
+inline bool BinaryInfoStatsEnabled() {
+    static const bool enabled = std::getenv("GOW3_FRAME_STATS") != nullptr;
+    return enabled;
+}
+} // namespace ShaderInfoSearch
+
+/// Start a new lookup epoch when guest memory can have changed between submissions.
+inline void ResetSearchBinaryInfoCache() {
+    using namespace ShaderInfoSearch;
+    if (++binary_info_cache_epoch == 0) {
+        binary_info_cache.fill({});
+        binary_info_cache_victim.fill(0);
+        binary_info_cache_epoch = 1;
+    }
+}
+
+inline ShaderInfoSearch::BinaryInfoSearchStats TakeSearchBinaryInfoStats() {
+    using namespace ShaderInfoSearch;
+    const auto result = binary_info_search_stats;
+    binary_info_search_stats = {};
+    return result;
+}
+
+inline const BinaryInfo& SearchBinaryInfo(const u32* code) {
+    using namespace ShaderInfoSearch;
     constexpr u32 token_mov_vcchi = 0xBEEB03FF;
     if (code[0] == token_mov_vcchi) {
         const auto* info = std::bit_cast<const BinaryInfo*>(code + (code[1] + 1) * 2);
         if (info->Valid()) {
+            if (BinaryInfoStatsEnabled()) {
+                ++binary_info_search_stats.direct;
+            }
             return *info;
         }
     }
+
+    // PS4 shader binaries normally stay at a stable guest address for a submission. Cache
+    // the embedded BinaryInfo location so repeated draws do not scan the same program again.
+    // The epoch is advanced at each command-buffer boundary and after guest writes/dispatches.
+    constexpr u32 cache_sets = 128;
+    constexpr u32 cache_ways = 4;
+    const auto address = reinterpret_cast<uintptr_t>(code);
+    const u32 set = static_cast<u32>(((address >> 8) ^ (address >> 15) ^ (address >> 21)) &
+                                     (cache_sets - 1));
+    const u32 first = code[0];
+    const u32 second = code[1];
+    const u32 base = set * cache_ways;
+    for (u32 way = 0; way < cache_ways; ++way) {
+        const auto& entry = binary_info_cache[base + way];
+        if (entry.epoch == binary_info_cache_epoch && entry.code == code &&
+            entry.first == first && entry.second == second && entry.info && entry.info->Valid()) {
+            if (BinaryInfoStatsEnabled()) {
+                ++binary_info_search_stats.cache_hits;
+                binary_info_search_stats.avoided_words += entry.words;
+            }
+            return *entry.info;
+        }
+    }
+
     constexpr u32 signature_size = sizeof(BinaryInfo::signature_ref) / sizeof(u8);
     constexpr u32 search_limit = 0x4000;
     const u32* end = code + search_limit;
     for (const u32* it = code; it < end; ++it) {
+        if (BinaryInfoStatsEnabled()) {
+            ++binary_info_search_stats.scanned_words;
+        }
         if (const BinaryInfo* info = std::bit_cast<const BinaryInfo*>(it); info->Valid()) {
+            const u32 words = static_cast<u32>(it - code) + 1;
+            if (BinaryInfoStatsEnabled()) {
+                ++binary_info_search_stats.fallback_scans;
+            }
+            const u32 way = binary_info_cache_victim[set]++ & (cache_ways - 1);
+            binary_info_cache[base + way] = {code, info, first, second, words,
+                                             binary_info_cache_epoch};
             return *info;
         }
     }
     UNREACHABLE_MSG("Shader binary info not found.");
 }
 
-static constexpr Shader::ShaderParams GetParams(const auto& sh) {
+static Shader::ShaderParams GetParams(const auto& sh) {
     const auto* code = sh.template Address<u32*>();
     const auto& bininfo = SearchBinaryInfo(code);
     return {

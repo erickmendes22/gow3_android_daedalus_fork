@@ -71,7 +71,7 @@ try:
     print('PASS: exported log archive with launcher events before game setup')
     tap('PATCHES')
     capture('patches')
-    tap('.*540p.*(Low graphics|Gráficos baixos)')
+    tap('540p')
     capture('selected')
 finally:
     capture('last')

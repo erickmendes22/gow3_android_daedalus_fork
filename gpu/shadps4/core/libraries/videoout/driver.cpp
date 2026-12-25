@@ -474,6 +474,17 @@ void VideoOutDriver::Flip(const Request& req) {
         last_buffer_bytes = buffer_bytes;
         ++frames;
         const double window = std::chrono::duration<double>(now - window_start).count();
+        static u64 window_gpu_draws = 0;
+        static u64 window_gpu_rusage_us = 0;
+        static u64 window_gpu_clock_ns = 0;
+        const u64 gpu_rusage_us =
+            Gow3Stats::gpu_user_us.load() + Gow3Stats::gpu_sys_us.load();
+        const bool have_thread_clock = Gow3Stats::gpu_thread_clock.load() != -1;
+        if (have_thread_clock && !window_gpu_clock_ns) {
+            window_gpu_clock_ns = gpu_ns;
+        } else if (!have_thread_clock && !window_gpu_rusage_us) {
+            window_gpu_rusage_us = gpu_rusage_us;
+        }
         if (window >= 5.0) {
             const u32 compiles = Vulkan::g_gow3_compiles.exchange(0);
             const u64 compile_ns = Vulkan::g_gow3_compile_ns.exchange(0);
@@ -487,21 +498,31 @@ void VideoOutDriver::Flip(const Request& req) {
             const u64 faults = Gow3Stats::tracker_faults.exchange(0);
             // GPU command thread CPU time per draw: comparable between builds even when the scene
             // (and so the frame rate) differs a little.
-            static u64 window_draws = 0, window_gpu_us = 0;
             const u64 all_draws = Gow3Stats::draws.load();
-            const u64 gpu_us = Gow3Stats::gpu_user_us.load() + Gow3Stats::gpu_sys_us.load();
-            const double us_per_draw = all_draws > window_draws
-                                           ? double(gpu_us - window_gpu_us) / (all_draws - window_draws)
+            const u64 gpu_cpu_ns =
+                have_thread_clock && gpu_ns >= window_gpu_clock_ns
+                    ? gpu_ns - window_gpu_clock_ns
+                    : (gpu_rusage_us >= window_gpu_rusage_us
+                           ? (gpu_rusage_us - window_gpu_rusage_us) * 1000
+                           : 0);
+            const double us_per_draw = all_draws > window_gpu_draws
+                                           ? double(gpu_cpu_ns) / 1000.0 /
+                                                 (all_draws - window_gpu_draws)
                                            : 0.0;
-            const double draws_per_frame = frames ? double(all_draws - window_draws) / frames : 0.0;
-            window_draws = all_draws;
-            window_gpu_us = gpu_us;
+            const double gpu_cpu_ms_per_frame = frames
+                                                    ? double(gpu_cpu_ns) / 1e6 / frames
+                                                    : 0.0;
+            const double draws_per_frame = frames ? double(all_draws - window_gpu_draws) / frames : 0.0;
+            window_gpu_draws = all_draws;
+            window_gpu_rusage_us = gpu_rusage_us;
+            if (have_thread_clock) window_gpu_clock_ns = gpu_ns;
             GowGraphicsLog::Report();
             std::printf("Frame stats: %.1f FPS, worst frame %.1f ms (vblank %u Hz); "
                         "%u shader/pipeline compiles, %.1f ms; async: capture %.1f ms, workers "
                         "%.1f ms, sync wait %.1f ms, snapshots %.1f ms, GPU capture wait %.1f ms, "
                         "%u pending draws; %llu recorder syncs; "
-                        "%.0f write faults/s, %lld hot pages; GPU thread %.2f us/draw, "
+                        "%.0f write faults/s, %lld hot pages; GPU command CPU %.2f ms/frame, "
+                        "%.2f us/draw, "
                         "%.0f draws/frame, idle %.1f%%; blocked: recorder %.1f%%, host copies "
                         "%.1f%% (%.0f/frame), copy threads %.1f%%, GPU ticks %.1f%%; "
                         "reduced-size draws %.0f/frame of %.0f in the scene\n",
@@ -510,7 +531,7 @@ void VideoOutDriver::Flip(const Request& req) {
                         pending_draws,
                         static_cast<unsigned long long>(direct),
                         faults / window, static_cast<long long>(Gow3Stats::hot_pages.load()),
-                        us_per_draw, draws_per_frame,
+                        gpu_cpu_ms_per_frame, us_per_draw, draws_per_frame,
                         Gow3Stats::gpu_idle_ns.exchange(0) / (window * 1e7),
                         Gow3Stats::sync_recording_ns.exchange(0) / (window * 1e7),
                         Gow3Stats::host_copies_wait_ns.exchange(0) / (window * 1e7),

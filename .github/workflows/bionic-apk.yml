@@ -58,6 +58,9 @@ jobs:
           python -m unittest discover -s tests -p 'test_gow2018*.py'
           g++ -std=c++20 -I. tests/gow2018_thread_trace.cpp -o "$RUNNER_TEMP/thread-trace"
           "$RUNNER_TEMP/thread-trace"
+          g++ -std=c++20 -O3 tests/gow2018_shader_info_cache_bench.cpp -o "$RUNNER_TEMP/shader-info-cache-bench"
+          "$RUNNER_TEMP/shader-info-cache-bench" 512
+          "$RUNNER_TEMP/shader-info-cache-bench" 2048
           g++ -std=c++20 -O2 tests/gow2018_sampler62.cpp -o "$RUNNER_TEMP/sampler62"
           "$RUNNER_TEMP/sampler62"
           g++ -std=c++20 -pthread tests/test_fiber_bionic.cpp -o "$RUNNER_TEMP/fiber"

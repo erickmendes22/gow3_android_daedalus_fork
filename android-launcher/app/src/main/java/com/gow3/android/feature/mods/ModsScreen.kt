@@ -76,11 +76,11 @@ internal fun ModsScreen() {
         }
         Text(tr("O modo 5 usa a iluminação do quadro anterior. Se a exposição oscilar, teste o modo 3.",
             "Mode 5 uses lighting from the previous frame. Try mode 3 if exposure flickers."), color = colors.textMuted)
-        Toggle(tr("VRS seletivo 2×2", "Selective 2×2 VRS"), ini["gow2018_selective_vrs55"] == "1") {
+        Toggle(tr("VRS seletivo 2×2", "Selective 2×2 VRS"), ini["gow2018_selective_vrs55"] != "0") {
             save(mapOf("gow2018_selective_vrs55" to if (it) "1" else "0"))
         }
-        Text(tr("Usa os 14 pares seguros do R68; a expansão extra do R69 não é aplicada. Reinicie após alterar.",
-            "Uses R68’s 14 safe pairs; R69’s extra expansion is not applied. Restart after changing."), color = colors.textMuted)
+        Text(tr("Usa por padrão os 14 pares seguros do R68; a expansão extra do R69 não é aplicada. Desative para voltar ao modo sem VRS. Reinicie após alterar.",
+            "Enables R68’s 14 safe pairs by default; R69’s extra expansion is excluded. Turn off to disable VRS. Restart after changing."), color = colors.textMuted)
         val res = ini["render_resolution"] ?: "720p"
         Text(tr("Resolução da cena", "Scene resolution"), color = colors.gold, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
