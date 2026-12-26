@@ -64,7 +64,9 @@ public:
             std::scoped_lock lk{mutex};
             const u64 epoch = epoch_base + epochs.size() - 1;
             ++epochs.back().pending;
-            ++pending;
+            if (pending++ == 0) {
+                idle.store(false, std::memory_order_release);
+            }
             async_tasks.push_back({std::move(task), epoch});
         }
         cv.notify_one();
@@ -83,7 +85,14 @@ public:
         callback();
     }
 
+    bool Idle() const { return idle.load(std::memory_order_acquire); }
+
     void WaitAll() {
+        // Deferred signal polling can revisit an empty pool thousands of times.
+        // Only Complete publishes idle after the last task and its callbacks.
+        if (idle.load(std::memory_order_acquire)) {
+            return;
+        }
         // The waiting thread helps instead of only spinning.
         while (true) {
             Task task;
@@ -181,6 +190,9 @@ private:
             lk.lock();
         }
         draining = false;
+        if (pending == 0 && epochs.size() == 1) {
+            idle.store(true, std::memory_order_release);
+        }
     }
 
     static void Work(Job& job) {
@@ -245,6 +257,7 @@ private:
     u64 epoch_base = 0;       ///< epoch number of epochs.front()
     std::size_t pending = 0;
     bool draining = false;
+    std::atomic<bool> idle{true};
 };
 
 Pool& GetPool() {
@@ -304,6 +317,8 @@ void AfterCopies(std::function<void()> callback) {
     FlushBatch();
     GetPool().AfterCopies(std::move(callback));
 }
+
+bool Idle() { return GetPool().Idle(); }
 
 void WaitAsync() {
     // The caller's own batch runs here: handing it over only to wait for it costs a wakeup.

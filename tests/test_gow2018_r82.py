@@ -101,6 +101,19 @@ int main(){
     assert(signals==id);
     assert(s.guest_batch.empty());
  }
+ // Only contiguous runs with identical allocation and callback may merge.
+ for(int i=0;i<8;i++)src[0][i]=100+i;
+ dst[0].fill(0);
+ auto push=[&](unsigned a,unsigned b,unsigned allocation){
+   s.BatchGuestCopy({copy_item,nullptr,(u64)&src[0][a],(u64)&dst[0][b],4,allocation});
+ };
+ push(0,0,10);push(1,1,10);
+ assert(s.guest_batch.size()==1&&s.guest_batch.front().size==8);
+ push(2,2,11);push(4,3,11);push(5,5,11);
+ assert(s.guest_batch.size()==4);
+ s.WaitHostCopies();
+ assert(dst[0][0]==100&&dst[0][1]==101&&dst[0][2]==102&&dst[0][3]==104);
+ assert(dst[0][4]==0&&dst[0][5]==105);
  // Publish a partial batch on B and retire on A after the stage handoff.
  jthread b([&]{s.BatchGuestCopy({copy_item,nullptr,(u64)&id,(u64)&dst[0][0],4,0});});
  b.join();

@@ -1,0 +1,205 @@
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_draw_pipe.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_draw_pipe.h
+@@ -115,6 +115,16 @@
+         for (u32 spins = 0; consumed.load(std::memory_order_acquire) != head; ++spins) {
+             if (spins < 4096) {
+                 COMMON_CPU_RELAX();
++            } else if (reason == ReasonRasterizer) {
++                // Long OnSubmit drain. Append a private FIFO marker after the
++                // last packet, so B only has to notify once per long drain.
++                const auto seen = completion.load(std::memory_order_relaxed);
++                Begin(0);
++                Commit(DrainMarker);
++                --packets;
++                completion.wait(seen, std::memory_order_acquire);
++                ++parked;
++                break;
+             } else {
+                 std::this_thread::yield();
+             }
+@@ -138,6 +148,7 @@
+ 
+     /// Statistics (stage A): packets, drains that had to wait, cycles waited, cycles stage B
+     /// spent running packets.
++    u64 parked = 0;
+     u64 packets = 0, drains = 0, drain_cycles = 0;
+     std::atomic<u64> busy_cycles{0};
+ 
+@@ -153,7 +164,10 @@
+     }
+ 
+     void WaitForSpace(u64 at, u64 size) {
+-        while (at + size - consumed.load(std::memory_order_acquire) > Capacity) {
++        // The consumer advances monotonically. The previous position is
++        // a safe lower bound until a packet would exhaust that space.
++        if (at + size - cached_tail <= Capacity) return;
++        while (at + size - (cached_tail = consumed.load(std::memory_order_acquire)) > Capacity) {
+             COMMON_CPU_RELAX();
+         }
+     }
+@@ -163,7 +177,7 @@
+         Gow3Affinity::Apply(Gow3Affinity::Worker::DrawRec);
+         on_stage_b = true;
+         stage_b_tid.store(static_cast<u32>(gettid()), std::memory_order_release);
+-        u64 at = 0;
++        u64 at = 0, busy = 0;
+         while (true) {
+             // Packets follow each other within microseconds while a frame is decoded: spin,
+             // and sleep only after a longer pause (between frames).
+@@ -201,9 +215,17 @@
+                 consumed.store(at, std::memory_order_release);
+                 continue;
+             }
++            if (header->payload == DrainMarker) [[unlikely]] {
++                at += header->size;
++                consumed.store(at, std::memory_order_release);
++                completion.fetch_add(1, std::memory_order_release);
++                completion.notify_one();
++                continue;
++            }
+             const u64 start = Common::FencedRDTSC();
+             handler(context, reinterpret_cast<const u8*>(header + 1), header->payload);
+-            busy_cycles.fetch_add(Common::FencedRDTSC() - start, std::memory_order_relaxed);
++            busy += Common::FencedRDTSC() - start;
++            busy_cycles.store(busy, std::memory_order_relaxed);
+             at += header->size;
+             consumed.store(at, std::memory_order_release);
+         }
+@@ -213,6 +235,9 @@
+     Handler handler;
+     void* context;
+     std::unique_ptr<u8[]> ring;
++    static constexpr u32 DrainMarker = ~u32{0};
++    alignas(64) std::atomic<u32> completion{0};
++    alignas(64) u64 cached_tail = 0;
+     u64 head = 0; ///< stage A's write position
+     u32 pending_size = 0;
+     alignas(64) std::atomic<u64> published{0};
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -833,11 +833,12 @@
+         dirty.Clear();
+         pipe_synced = true;
+     }
+-    std::array<u16, AmdGpu::RegDirty::NumBlocks> blocks;
++    // Count only active mask words. Write the indices straight into
++    // the packet instead of building a second list on the stack.
+     u32 num_blocks = 0;
+-    dirty.ForEachBlock([&](u32 block) {
+-        blocks[num_blocks++] = static_cast<u16>(block);
+-    });
++    for (u32 active = dirty.active_words; active; active &= active - 1) {
++        num_blocks += std::popcount(dirty.blocks[std::countr_zero(active)]);
++    }
+     const auto stages =
+         pipeline ? pipeline->GetStages() : std::span<const Shader::Info* const>{};
+     // Constants: copied here into the ring, the recording thread only binds them.
+@@ -893,14 +894,14 @@
+     packet.db_extent = liverpool->last_db_extent;
+     packet.ring_end = constant_ring ? constant_ring->Position() : 0;
+     out += sizeof(DrawPacket);
+-    std::memcpy(out, blocks.data(), num_blocks * sizeof(u16));
++    auto* indices = reinterpret_cast<u16*>(out);
+     out += AlignPacket(num_blocks * sizeof(u16));
+-    for (u32 i = 0; i < num_blocks; ++i) {
+-        std::memcpy(out,
+-                    liverpool->regs.reg_array.data() + blocks[i] * AmdGpu::RegDirty::BlockWords,
++    dirty.ForEachBlock([&](u32 block) {
++        *indices++ = static_cast<u16>(block);
++        std::memcpy(out, liverpool->regs.reg_array.data() + block * AmdGpu::RegDirty::BlockWords,
+                     AmdGpu::RegDirty::BlockWords * sizeof(u32));
+         out += AmdGpu::RegDirty::BlockWords * sizeof(u32);
+-    }
++    });
+     u32 stage_index = 0;
+     for (const auto* stage : stages) {
+         if (!stage) {
+@@ -915,8 +916,10 @@
+                   static_cast<u32>(ring.size()),
+                   0};
+         out += sizeof(PacketStage);
+-        std::memcpy(out, ring.data(), ring.size() * sizeof(RingBinding));
+-        out += ring.size() * sizeof(RingBinding);
++        if (!ring.empty()) {
++            std::memcpy(out, ring.data(), ring.size() * sizeof(RingBinding));
++            out += ring.size() * sizeof(RingBinding);
++        }
+         std::memcpy(out, stage->user_data.data(), stage->user_data.size_bytes());
+         std::memcpy(out + stage->user_data.size_bytes(), stage->flattened_ud_buf.data(),
+                     stage->flattened_ud_buf.size() * sizeof(u32));
+@@ -1127,6 +1130,8 @@
+                 (draw_pipe->drains - last_drains) / seconds,
+                 100.0 * (draw_pipe->drain_cycles - last_drain_cycles) / cycles,
+                 100.0 * (busy - last_busy) / cycles);
++    std::printf("GOW83 long drains parked=%llu\n", (unsigned long long)draw_pipe->parked);
++    draw_pipe->parked = 0;
+     std::printf("  drains by reason/s:");
+     for (u32 r = 0; r < DrawPipe::NumReasons; ++r) {
+         if (const u64 n = draw_pipe->drains_by_reason[r]) {
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
+@@ -849,16 +849,31 @@
+     // Owned by the command producer, including across a DrawPipe drain.
+     // A thread-local tail could be stranded if the next fence runs on A.
+     void BatchGuestCopy(const Gow3Copy::Item& item) {
++        // This queue contains only RunGuestCopy slices. Both ranges must
++        // be exactly contiguous within a single allocation and fence.
++        if (!guest_batch.empty() && item.size && item.size <= 262144 &&
++            guest_bytes <= 262144 - item.size) {
++            auto& prev = guest_batch.back();
++            if (prev.run == item.run && prev.context == item.context && prev.extra == item.extra &&
++                item.source > prev.source && item.destination > prev.destination &&
++                item.source - prev.source == prev.size &&
++                item.destination - prev.destination == prev.size) {
++                prev.size += item.size;
++                guest_bytes += item.size;
++                if (guest_bytes >= 262144) FlushGuestBatch();
++                return;
++            }
++        }
+         guest_batch.push_back(item);
+         guest_bytes += item.size;
+-        if (guest_batch.size() >= 256 || guest_bytes >= 256 * 1024) FlushGuestBatch();
++        if (guest_batch.size() >= 24 || guest_bytes >= 256 * 1024) FlushGuestBatch();
+     }
+     void FlushGuestBatch() {
+         if (guest_batch.empty()) return;
+         auto work = std::make_shared<std::vector<Gow3Copy::Item>>();
+         work->swap(guest_batch);
+         guest_bytes = 0;
+-        guest_batch.reserve(256);
++        guest_batch.reserve(24);
+         Gow3Copy::Async([work] {
+             for (const auto& item : *work) item.run(item);
+         });
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
+@@ -243,7 +243,10 @@
+ }
+ 
+ void Scheduler::WaitHostCopies() {
+-    FlushGuestBatch();
++    // A synchronous tail already has to finish here. Avoid allocating
++    // and waking a worker just to steal the same small job back.
++    const bool local_tail = !guest_batch.empty() && guest_bytes <= 65536 && Gow3Copy::Idle();
++    if (!local_tail) FlushGuestBatch();
+     if (host_copies_done.load(std::memory_order_acquire) < host_copies_issued) {
+         Gow3Stats::WaitTimer timer{Gow3Stats::host_copies_wait_ns};
+         Gow3Stats::host_copy_waits.fetch_add(1, std::memory_order_relaxed);
+@@ -253,6 +256,16 @@
+         }
+     }
+     Gow3Stats::WaitTimer timer{Gow3Stats::copy_threads_wait_ns};
++    if (local_tail) {
++        std::vector<Gow3Copy::Item> tail;
++        tail.swap(guest_batch);
++        guest_bytes = 0;
++        for (const auto& item : tail) item.run(item);
++        if (guest_batch.empty()) {
++            tail.clear();
++            guest_batch.swap(tail);
++        }
++    }
+     Gow3Copy::WaitAsync();
+ }
+ 
