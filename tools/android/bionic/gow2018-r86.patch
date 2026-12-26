@@ -244,6 +244,18 @@
      draw_pipe->Commit(static_cast<u32>(out - start));
      PrintPipeStats();
  }
+@@ -1786,7 +1785,10 @@
+     const auto predicate_state = predication.CapturePredicate();
+     const bool bind_compute = scheduler.NeedGowCompute(handle,
+         (cs.pgm_hash == 0x3961879c || cs.pgm_hash == 0x4939957c ||
+-         cs.pgm_hash == 0xe691125b) && bound_images.empty() && !probe17.trace && !FrameCapture::Active());
++         cs.pgm_hash == 0xe691125b ||
++         (cs.images.empty() && (cs.pgm_hash == 0x4cce254e || cs.pgm_hash == 0x5c8ee5e0 ||
++                                cs.pgm_hash == 0x7e5599a1))) &&
++        bound_images.empty() && !probe17.trace && !FrameCapture::Active());
+     auto* detail49 = GpuProfiler::Detail();
+     if (detail49) detail49->Open({cs.pgm_hash,0,0,Gow49::Compute,0,0,
+         u32(cs_program.num_thread_x.full),u32(cs_program.num_thread_y.full),u32(cs_program.num_thread_z.full),
 --- a/gpu/shadps4/video_core/texture_cache/texture_cache.h
 +++ b/gpu/shadps4/video_core/texture_cache/texture_cache.h
 @@ -581,6 +581,13 @@
@@ -274,7 +286,18 @@
            (request.size.width == 640 && request.size.height == 360) ||
            (request.size.width == 160 && request.size.height == 90))) return true;
      if (request.pitch == cached.pitch && request.tile_mode == cached.tile_mode) return true;
-@@ -1487,6 +1490,9 @@
+@@ -258,7 +261,9 @@
+         // the non-empty path below takes readback_mutex before download_images_mutex.
+         // Retiring previously queued GPU copies is independent of host uploads.
+         bool has_new_downloads = false;
+-        {
++        // Both producers require this immutable setting. Pending GPU
++        // readbacks still retire independently below.
++        if (readback_linear_images) {
+             std::scoped_lock download_lock{download_images_mutex};
+             has_new_downloads = !download_images.empty();
+         }
+@@ -1487,6 +1492,9 @@
                                   u64(std::bit_cast<u32>(extra_lod_bias)));
  
      std::scoped_lock lock{samplers_mutex};
@@ -284,7 +307,7 @@
      const auto [it, new_sampler] = samplers.try_emplace(hash, instance, sampler, border_color_base,
                                                          is_depth, extra_lod_bias);
      if (new_sampler) {
-@@ -1495,7 +1501,8 @@
+@@ -1495,7 +1503,8 @@
          sampler_lru_cache.Touch(it->second.lru_id, gc_tick);
      }
  
@@ -294,7 +317,7 @@
  }
  
  void TextureCache::RegisterImage(ImageId image_id) {
-@@ -1794,6 +1801,7 @@
+@@ -1794,6 +1803,7 @@
          }
          --num_deletions;
          const size_t lru_id = samplers.at(hash).lru_id;
@@ -302,3 +325,24 @@
          samplers.erase(hash);
          sampler_lru_cache.Free(lru_id);
          return false;
+@@ -1870,7 +1880,7 @@
+         ReleaseMeta(meta_info.htile_addr, image.image_uid);
+     }
+ 
+-    {
++    if (readback_linear_images) {
+         std::unique_lock lk{download_images_mutex};
+         if (download_images.contains(image_id)) {
+             download_images.erase(image_id);
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
+@@ -255,6 +255,9 @@
+             std::this_thread::yield();
+         }
+     }
++    // Match WaitAsync's empty path only after host publication.
++    // Pool idleness alone misses the calling thread's unflushed batch.
++    if (!local_tail && Gow3Copy::AllCopiesIdle()) return;
+     Gow3Stats::WaitTimer timer{Gow3Stats::copy_threads_wait_ns};
+     if (local_tail) {
+         std::vector<Gow3Copy::Item> tail;

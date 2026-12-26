@@ -17,6 +17,10 @@ bool Enabled();
 /// Scheduling hint only. Callers still retire all epochs before reuse.
 bool Idle();
 
+/// Same empty check as WaitAsync, including this thread's partial batch.
+/// The caller must first synchronize with producers on other threads.
+bool AllCopiesIdle();
+
 /// Starts `task` on a copy thread now (inline when the pool is disabled). Tasks run in any
 /// order and concurrently.
 void Async(std::function<void()> task);

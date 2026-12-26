@@ -320,6 +320,8 @@ void AfterCopies(std::function<void()> callback) {
 
 bool Idle() { return GetPool().Idle(); }
 
+bool AllCopiesIdle() { return batch.items.empty() && GetPool().Idle(); }
+
 void WaitAsync() {
     // The caller's own batch runs here: handing it over only to wait for it costs a wakeup.
     if (!batch.items.empty()) {

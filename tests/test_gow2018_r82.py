@@ -114,6 +114,21 @@ int main(){
  s.WaitHostCopies();
  assert(dst[0][0]==100&&dst[0][1]==101&&dst[0][2]==102&&dst[0][3]==104);
  assert(dst[0][4]==0&&dst[0][5]==105);
+ if (Gow3Copy::Enabled()) {
+    assert(Gow3Copy::AllCopiesIdle());
+    unsigned result=0;
+    Gow3Copy::QueueCopy({copy_item,nullptr,(u64)&id,(u64)&result,4,0});
+    assert(Gow3Copy::Idle() && !Gow3Copy::AllCopiesIdle());
+    s.WaitHostCopies();
+    assert(result==id && Gow3Copy::AllCopiesIdle());
+    atomic<bool> release{}, started{};
+    Gow3Copy::Async([&]{started=true;while(!release)this_thread::yield();result=42;});
+    while(!started)this_thread::yield();
+    assert(!Gow3Copy::AllCopiesIdle());
+    release=true;
+    s.WaitHostCopies();
+    assert(result==42);
+ }
  // Publish a partial batch on B and retire on A after the stage handoff.
  jthread b([&]{s.BatchGuestCopy({copy_item,nullptr,(u64)&id,(u64)&dst[0][0],4,0});});
  b.join();
