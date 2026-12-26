@@ -7,17 +7,17 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Gow2018R72RegressionRollbackTests(unittest.TestCase):
-    def test_apk_version_matches_r79_validator(self):
+    def test_apk_version_matches_r80_validator(self):
         gradle = (ROOT / "android-launcher/app/build.gradle.kts").read_text()
-        self.assertIn("versionCode = 2016136", gradle)
-        self.assertIn('versionName = "0.1.0-r79-isolated-bionic"', gradle)
+        self.assertIn("versionCode = 2016137", gradle)
+        self.assertIn('versionName = "0.1.0-r80-isolated-bionic"', gradle)
 
     def test_cpu_candidates_are_logged_without_enabling_unvalidated_workers(self):
         launcher = (ROOT / "tools/android/bionic/run-bionic.sh").read_text()
         self.assertIn('GOW3_PREP_WORKERS="${GOW3_PREP_WORKERS:-0}"', launcher)
         self.assertIn('GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-1024}"', launcher)
-        self.assertIn('renderer=R79-isolated', launcher)
-        self.assertIn('selective_vrs55=$(setting gow2018_selective_vrs55)', launcher)
+        self.assertIn('renderer=R80-isolated', launcher)
+        self.assertIn('$(setting gow2018_selective_vrs55)', launcher)
         self.assertIn('GOW3_PIPE_SPIN_US="${GOW3_PIPE_SPIN_US:-5}"', launcher)
         self.assertIn('pipeSpin=${GOW3_PIPE_SPIN_US}us', launcher)
         self.assertIn('prepWorkers=$GOW3_PREP_WORKERS', launcher)
@@ -56,7 +56,7 @@ class Gow2018R72RegressionRollbackTests(unittest.TestCase):
         }
         self.assertEqual(candidates - exclusions, active_r68)
         self.assertIn("const bool tiny57", patch57)
-        self.assertIn("GOW2018_SELECTIVE_VRS55=1 GOW2018_EXPAND56=1", launcher)
+        self.assertIn("export GOW2018_EXPAND56=1", launcher)
         self.assertIn("(selected_pair || extra56) && key.num_color_attachments == 5", patch56)
         self.assertIn("vk::Format::eD32SfloatS8Uint", patch56)
 

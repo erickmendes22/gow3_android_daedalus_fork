@@ -87,7 +87,7 @@ internal fun SettingsScreen(
             save(mapOf("gow2018_depth_fix" to if (it) "1" else "0"))
         }
 
-        Text(tr("Afinidade das threads · R79", "Thread affinity · R79"), color = colors.gold, fontWeight = FontWeight.Bold)
+        Text(tr("Afinidade das threads · R80", "Thread affinity · R80"), color = colors.gold, fontWeight = FontWeight.Bold)
         val affinity = (ini["gow2018_isolation79"] ?: "1").toIntOrNull()
             ?.takeIf { it in 0..4 }?.toString() ?: "0"
         val affinityProfiles = listOf(
