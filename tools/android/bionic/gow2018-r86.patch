@@ -216,46 +216,6 @@
              blocks[std::countr_zero(active)] = 0;
          }
          active_words = 0;
---- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
-+++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
-@@ -836,7 +836,7 @@
-     // Count only active mask words. Write the indices straight into
-     // the packet instead of building a second list on the stack.
-     u32 num_blocks = 0;
--    for (u32 active = dirty.active_words; active; active &= active - 1) {
-+    for (u64 active = dirty.active_words; active; active &= active - 1) {
-         num_blocks += std::popcount(dirty.blocks[std::countr_zero(active)]);
-     }
-     const auto stages =
-@@ -896,7 +896,7 @@
-     out += sizeof(DrawPacket);
-     auto* indices = reinterpret_cast<u16*>(out);
-     out += AlignPacket(num_blocks * sizeof(u16));
--    dirty.ForEachBlock([&](u32 block) {
-+    dirty.ConsumeBlocks([&](u32 block) {
-         *indices++ = static_cast<u16>(block);
-         std::memcpy(out, liverpool->regs.reg_array.data() + block * AmdGpu::RegDirty::BlockWords,
-                     AmdGpu::RegDirty::BlockWords * sizeof(u32));
-@@ -938,7 +938,6 @@
-         std::memcpy(out, &liverpool->regs, sizeof(AmdGpu::Regs));
-         out += sizeof(AmdGpu::Regs);
-     }
--    dirty.Clear();
-     draw_pipe->Commit(static_cast<u32>(out - start));
-     PrintPipeStats();
- }
-@@ -1786,7 +1785,10 @@
-     const auto predicate_state = predication.CapturePredicate();
-     const bool bind_compute = scheduler.NeedGowCompute(handle,
-         (cs.pgm_hash == 0x3961879c || cs.pgm_hash == 0x4939957c ||
--         cs.pgm_hash == 0xe691125b) && bound_images.empty() && !probe17.trace && !FrameCapture::Active());
-+         cs.pgm_hash == 0xe691125b ||
-+         (cs.images.empty() && (cs.pgm_hash == 0x4cce254e || cs.pgm_hash == 0x5c8ee5e0 ||
-+                                cs.pgm_hash == 0x7e5599a1))) &&
-+        bound_images.empty() && !probe17.trace && !FrameCapture::Active());
-     auto* detail49 = GpuProfiler::Detail();
-     if (detail49) detail49->Open({cs.pgm_hash,0,0,Gow49::Compute,0,0,
-         u32(cs_program.num_thread_x.full),u32(cs_program.num_thread_y.full),u32(cs_program.num_thread_z.full),
 --- a/gpu/shadps4/video_core/texture_cache/texture_cache.h
 +++ b/gpu/shadps4/video_core/texture_cache/texture_cache.h
 @@ -581,6 +581,13 @@
@@ -346,3 +306,222 @@
      Gow3Stats::WaitTimer timer{Gow3Stats::copy_threads_wait_ns};
      if (local_tail) {
          std::vector<Gow3Copy::Item> tail;
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -837,7 +837,7 @@
+     // Count only active mask words. Write the indices straight into
+     // the packet instead of building a second list on the stack.
+     u32 num_blocks = 0;
+-    for (u32 active = dirty.active_words; active; active &= active - 1) {
++    for (u64 active = dirty.active_words; active; active &= active - 1) {
+         num_blocks += std::popcount(dirty.blocks[std::countr_zero(active)]);
+     }
+     const auto stages =
+@@ -897,7 +897,7 @@
+     out += sizeof(DrawPacket);
+     auto* indices = reinterpret_cast<u16*>(out);
+     out += AlignPacket(num_blocks * sizeof(u16));
+-    dirty.ForEachBlock([&](u32 block) {
++    dirty.ConsumeBlocks([&](u32 block) {
+         *indices++ = static_cast<u16>(block);
+         std::memcpy(out, liverpool->regs.reg_array.data() + block * AmdGpu::RegDirty::BlockWords,
+                     AmdGpu::RegDirty::BlockWords * sizeof(u32));
+@@ -939,7 +939,6 @@
+         std::memcpy(out, &liverpool->regs, sizeof(AmdGpu::Regs));
+         out += sizeof(AmdGpu::Regs);
+     }
+-    dirty.Clear();
+     draw_pipe->Commit(static_cast<u32>(out - start));
+     PrintPipeStats();
+ }
+@@ -1306,7 +1305,7 @@
+     }
+ 
+     if (needs_barrier) {
+-        runtime.FlushBarriers();
++        runtime.FlushBarriers(read_only_bindings95);
+     }
+ 
+     // gow3: screen-space (clip disabled) draws into the upscaler's output-size images.
+@@ -1629,7 +1628,7 @@
+     }
+ 
+     if (needs_barrier) {
+-        runtime.FlushBarriers();
++        runtime.FlushBarriers(read_only_bindings95);
+     }
+ 
+     // gow3: screen-space (clip disabled) draws into the upscaler's output-size images.
+@@ -1766,7 +1765,7 @@
+     }
+ 
+     if (needs_barrier) {
+-        runtime.FlushBarriers();
++        runtime.FlushBarriers(read_only_bindings95);
+     }
+ 
+     if (scheduler.InRenderingScope()) scheduler.EndRendering();
+@@ -1786,7 +1785,10 @@
+     const auto predicate_state = predication.CapturePredicate();
+     const bool bind_compute = scheduler.NeedGowCompute(handle,
+         (cs.pgm_hash == 0x3961879c || cs.pgm_hash == 0x4939957c ||
+-         cs.pgm_hash == 0xe691125b) && bound_images.empty() && !probe17.trace && !FrameCapture::Active());
++         cs.pgm_hash == 0xe691125b ||
++         (cs.images.empty() && (cs.pgm_hash == 0x4cce254e || cs.pgm_hash == 0x5c8ee5e0 ||
++                                cs.pgm_hash == 0x7e5599a1))) &&
++        bound_images.empty() && !probe17.trace && !FrameCapture::Active());
+     auto* detail49 = GpuProfiler::Detail();
+     if (detail49) detail49->Open({cs.pgm_hash,0,0,Gow49::Compute,0,0,
+         u32(cs_program.num_thread_x.full),u32(cs_program.num_thread_y.full),u32(cs_program.num_thread_z.full),
+@@ -1844,7 +1846,7 @@
+     needs_barrier = needs_barrier || runtime.IsBufferAccessed(buffer, base, size);
+ 
+     if (needs_barrier) {
+-        runtime.FlushBarriers();
++        runtime.FlushBarriers(read_only_bindings95);
+     }
+ 
+     scheduler.EndRendering();
+@@ -2059,6 +2061,7 @@
+     }
+ 
+     bool uses_dma = false;
++    read_only_bindings95 = true;
+ 
+     static const bool stats = std::getenv("GOW3_FRAME_STATS") != nullptr;
+     if (stats && ((helper_full + helper_partial + helper_serial) & 1023) == 0) {
+@@ -2158,6 +2161,7 @@
+     }
+ 
+     if (uses_dma) {
++        read_only_bindings95 = false;
+         buffer_cache.SynchronizeDmaBuffers();
+         fault_process_pending = true;
+     }
+@@ -2385,6 +2389,7 @@
+     bound_images.clear();
+     bound_buffers.clear();
+     needs_barrier = false;
++    read_only_bindings95 = false;
+ }
+ 
+ bool Rasterizer::IsComputeMetaClear(const Pipeline* pipeline) {
+@@ -2541,6 +2546,11 @@
+     const u64 alignment = instance.StorageMinAlignment();
+     for (u32 buffer_index = 0; buffer_index < stage.buffers.size(); ++buffer_index) {
+         const auto& desc = stage.buffers[buffer_index];
++        // Special storage, DMA and GDS may write outside regular buffer ranges.
++        if (desc.is_written || (desc.IsSpecial() && desc.buffer_type != Shader::BufferType::Flatbuf &&
++                                desc.buffer_type != Shader::BufferType::ClipPlanes)) {
++            read_only_bindings95 = false;
++        }
+         const RingBinding* ring = num_ring_stages ? FindRingBinding(stage, buffer_index) : nullptr;
+         if (ring) {
+             // Copied by the GPU command thread into the constant ring (read-only).
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
+@@ -486,6 +486,7 @@
+     bool fault_process_pending{};
+     bool attachment_feedback_loop{};
+     bool needs_barrier{};
++    bool read_only_bindings95{};
+     // gow3: two-stage draw pipeline (stage B state; the thread is the last member so it
+     // stops first).
+     static inline thread_local const AmdGpu::Regs* stage_regs = nullptr;
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.h
+@@ -97,7 +97,7 @@
+     bool IsBufferAccessed(const VideoCore::Buffer* handle, u64 offset, u64 size,
+                           bool check_read_access = false);
+ 
+-    void FlushBarriers();
++    void FlushBarriers(bool read_only_bindings = false);
+ 
+     void SetArenaWriteHook(void (*hook)(void*, VAddr, u64), void* context) {
+         arena_write_hook = hook;
+@@ -139,6 +139,7 @@
+     };
+     std::array<AccessMemo, 512> access_memo{};
+     u32 access_epoch = 1;
++    u32 retained_reads95{};
+ };
+ 
+ } // namespace Vulkan
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp
+@@ -1,6 +1,7 @@
+ // SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include <cstdlib>
+ #include <boost/container/small_vector.hpp>
+ #include "gow3_toggles.h"
+ #include "video_core/buffer_cache/buffer.h"
+@@ -871,11 +872,26 @@
+     memory_barrier.srcAccessMask |= src_access & WRITE_MASK;
+ }
+ 
+-void Runtime::FlushBarriers() {
++// An image transition is not itself a reason to serialize unrelated
++// buffer readers. Never discard their ranges: the next writer still needs
++// the entire WAR dependency. Submits and explicit flushes always drain.
++static bool RetainReaders95(bool enabled, bool read_only_bindings, bool images,
++                            bool shader_reads, bool writes, u32 retained) {
++    return enabled && read_only_bindings && images && shader_reads && !writes && retained < 8;
++}
++
++void Runtime::FlushBarriers(bool read_only_bindings) {
+     BeforeImageAccess();
+     vk::DependencyInfo dep_info{};
+ 
+-    if (memory_barrier.srcStageMask) {
++    static const bool enabled95 = std::getenv("GOW2018_LAYOUT57") &&
++                                  !std::getenv("GOW2018_DISABLE_RETAIN95");
++    constexpr auto shaders = vk::PipelineStageFlagBits2::eAllGraphics |
++                             vk::PipelineStageFlagBits2::eComputeShader;
++    const auto src = memory_barrier.srcStageMask;
++    const bool retain95 = RetainReaders95(enabled95, read_only_bindings, !image_barriers.empty(),
++        src && !(src & ~shaders), bool(memory_barrier.srcAccessMask), retained_reads95);
++    if (src && !retain95) {
+         dep_info.pMemoryBarriers = &memory_barrier;
+         dep_info.memoryBarrierCount = 1U;
+     }
+@@ -890,7 +906,7 @@
+ 
+     scheduler.EndRendering();
+     if (auto* p = GpuProfiler::Get(); p && p->Records(&scheduler))
+-        p->NoteBarrier(dep_info.imageMemoryBarrierCount, bool(memory_barrier.srcStageMask) && !memory_barrier.srcAccessMask);
++        p->NoteBarrier(dep_info.imageMemoryBarrierCount, dep_info.memoryBarrierCount && !memory_barrier.srcAccessMask);
+     auto* timer46 = GpuProfiler::Get();
+     const u64 tail46 = timer46 && timer46->Records(&scheduler) && timer46->InTail()
+                          ? timer46->Current() : 0;
+@@ -906,7 +922,11 @@
+     auto memory59 = memory_barrier;
+     const bool ro59=memory59.srcStageMask && !memory59.srcAccessMask;
+     const bool sampled59=timer46 && timer46->Records(&scheduler) && timer46->Sampling();
+-    if(sampled59) timer46->Row59().barrier(ro59,bool(memory59.srcStageMask));
++    if (sampled59) {
++        auto& row = timer46->Row59();
++        row.barrier(ro59 && !retain95, dep_info.memoryBarrierCount != 0);
++        row.retained95 += retain95;
++    }
+     if (ro59 && (!sampled59 || timer46->War59())) {
+         memory59.dstAccessMask = vk::AccessFlagBits2::eNone;
+     }
+@@ -923,10 +943,15 @@
+     });
+     if (tail46) timer46->Resume(tail46);
+ 
++    image_barriers.clear();
++    if (retain95) {
++        ++retained_reads95;
++        return; // Keep stage mask, access memo, epoch and all tracked ranges together.
++    }
++    retained_reads95 = 0;
+     memory_barrier.srcStageMask = vk::PipelineStageFlagBits2::eNone;
+     memory_barrier.srcAccessMask = vk::AccessFlagBits2::eNone;
+ 
+-    image_barriers.clear();
+     barrier_tracker.Clear();
+     ++access_epoch;
+ }

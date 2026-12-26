@@ -99,7 +99,7 @@
 +struct Sample59 {
 +    unsigned pushOn{1}, pushCalls{}, identical{}, pushSaved{}, descCalls{}, descIdentical{}, descSaved{};
 +    unsigned frame{}, arm{3}, draws{}, five{}, depth{}, eligible{}, selected{}, missing{},
-+        barriers{}, candidates{}, changed{}, imageOnly{}, indirect{}, direct{};
++        barriers{}, retained95{}, candidates{}, changed{}, imageOnly{}, indirect{}, direct{};
 +    std::uint64_t indices{}, largeIndices{}, requestedGroups{}, copyBytes{}, vertexWork{};
 +    double busy{}, gaps{}, mrt{}, z{}, cs{}, ci{};
 +    long long start{};
@@ -127,9 +127,9 @@
 +        else if(label.find("[R8G8B8A8Unorm A2B10G10R10UnormPack32 R8G8B8A8Unorm R16G16B16A16Sfloat R16G16Sfloat ]")!=label.npos)mrt+=ms;
 +    }
 +    void print() const {
-+        std::fprintf(stderr,"GOW59D frame=%u monoUs=%lld arm=%u busy=%.6f gaps=%.6f mrt=%.6f depth=%.6f cs=%.6f indirect=%.6f draws=%u five=%u zdraw=%u directCalls=%u indirectCalls=%u requestedGroups=%llu directIndices=%llu eligibleIndices=%llu eligible=%u selected=%u missing=%u barriers=%u ro=%u changed=%u imageOnly=%u copyBytes=%llu vertexWork=%llu pushOn=%u pushCalls=%u identical=%u pushSaved=%u descCalls=%u descIdentical=%u descSaved=%u\n",
++        std::fprintf(stderr,"GOW59D frame=%u monoUs=%lld arm=%u busy=%.6f gaps=%.6f mrt=%.6f depth=%.6f cs=%.6f indirect=%.6f draws=%u five=%u zdraw=%u directCalls=%u indirectCalls=%u requestedGroups=%llu directIndices=%llu eligibleIndices=%llu eligible=%u selected=%u missing=%u barriers=%u ro=%u changed=%u imageOnly=%u copyBytes=%llu vertexWork=%llu pushOn=%u pushCalls=%u identical=%u pushSaved=%u descCalls=%u descIdentical=%u descSaved=%u retained95=%u\n",
 +            frame,start,arm,busy,gaps,mrt,z,cs,ci,draws,five,depth,direct,indirect,
-+            (unsigned long long)requestedGroups,(unsigned long long)indices,(unsigned long long)largeIndices,eligible,selected,missing,barriers,candidates,changed,imageOnly,(unsigned long long)copyBytes,(unsigned long long)vertexWork,pushOn,pushCalls,identical,pushSaved,descCalls,descIdentical,descSaved);
++            (unsigned long long)requestedGroups,(unsigned long long)indices,(unsigned long long)largeIndices,eligible,selected,missing,barriers,candidates,changed,imageOnly,(unsigned long long)copyBytes,(unsigned long long)vertexWork,pushOn,pushCalls,identical,pushSaved,descCalls,descIdentical,descSaved,retained95);
 +    }
 +};
 +}
