@@ -309,7 +309,7 @@
      ASSERT_MSG(pipeline_result == vk::Result::eSuccess, "Failed to create graphics pipeline: {}",
                 vk::to_string(pipeline_result));
      pipeline = std::move(pipe);
-+    if (!needs_square_pass && Gow59V::selected(vs_hash) && !shader_stages.empty() &&
++    if (!needs_square_pass && Gow59V::pipeline89(vs_hash,ps_hash,key.num_color_attachments) && !shader_stages.empty() &&
 +        shader_stages.front().stage == vk::ShaderStageFlagBits::eVertex) {
 +        auto words59 = Gow59V::lookup(device, shader_stages.front().module, vs_hash);
 +        if (!words59.empty()) {
@@ -556,7 +556,7 @@
  bool Rasterizer::DrawPipeWanted() {
      const char* env = std::getenv("GOW3_DRAW_PIPE");
      if (env && env[0]) {
-@@ -1406,18 +1415,35 @@
+@@ -1406,18 +1415,37 @@
      const auto& fetch_shader = pipeline->GetFetchShader();
      const auto [vertex_offset, instance_offset] = GetDrawOffsets(regs, vs_info, fetch_shader);
  
@@ -568,12 +568,14 @@
      const u32 first_instance = instance_offset;
 +    const auto alt59 = pipeline->Single59();
 +    const bool candidate59=Gow59V::selected(vs_info.pgm_hash) &&
-+        Gow59V::eligible(num_instances,num_indices,false,bool(square));
++        Gow59V::eligible89(vs_info.pgm_hash,num_instances,num_indices,false,bool(square));
 +    auto* timer59=GpuProfiler::Get();
 +    const bool sampled59=timer59 && timer59->Records(&scheduler) && timer59->Sampling();
 +    if(sampled59) {
 +        auto& row=timer59->Row59();
-+        row.draw(num_indices,num_instances,candidate59,bool(alt59));
++        const auto* ps59=pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
++        const bool paired59=Gow59V::pipeline89(vs_info.pgm_hash,ps59?ps59->pgm_hash:0,state.num_color_attachments);
++        row.draw(num_indices,num_instances,candidate59 && paired59,bool(alt59));
 +        if (Gow59V::selected(vs_info.pgm_hash)) row.vertexWork+=u64(num_indices)*num_instances;
 +    }
 +    const vk::Pipeline handle=alt59 && candidate59 && (!sampled59 || timer59->Vertex59()) ?

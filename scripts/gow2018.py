@@ -18,7 +18,7 @@ MODES = {'720p': (1280, 720), '540p': (960, 540), '360p': (640, 360)}
 # Model draw groups. The two dispatch paths enter only after the original
 # distance and visibility checks. Native streaming, blend and draw submission
 # at 0x2fc790 are retained. Offsets are relative to CUSA07408 01.35.
-LOD_SCALES = {"1": (0xcf1128,1.125), "2": (0xcecba8,1.25), "3": (0xcc1720,1.5)}
+LOD_SCALES = {"1": (0xcf1128,1.125), "2": (0xcecba8,1.25), "3": (0xcc0770,2.0)}
 
 def model_lod(level):
     # Both sites use rcx=count, rax=table, rsi=3*count, xmm1=surface distance.

@@ -225,6 +225,27 @@ inline bool try87(std::vector<W>& code, uint64_t id, const Profile87& row) {
     code.swap(next);
     return true;
 }
+// Exact post-R57 module only. LocalSize = (64,1,1), %88 = LocalInvocationID.x.
+// For lanes 0..63, (lane*6554)>>16 is floor(lane/10), the remainder
+// is always <10, and the first five rows are precisely lanes <50.
+// Keep the workgroup shape, shared memory, barriers and fetches unchanged.
+inline bool tile89(std::vector<W>& code,uint64_t id) {
+    if (id!=0x2b5ba6df || code.size()!=6434 || code[3]!=1011 ||
+        fingerprint87(code)!=0x7958a68324a3f6edull) return false;
+    auto next=code;
+    const W limit=next[3]++;
+    next[2318]=(5u<<16)|176u; // OpULessThan, same boolean result %105
+    next[2321]=88;
+    next[2322]=limit;
+    next.erase(next.begin()+2298,next.begin()+2308);
+    next.insert(next.begin()+2174,{(4u<<16)|43u,10u,limit,50u});
+    if (!order(next,720897u) || fingerprint87(next)!=0xc7202813d4ec36a1ull) return false;
+    code.swap(next);
+    static std::atomic_flag logged{};
+    if (!logged.test_and_set(std::memory_order_relaxed))
+        std::fprintf(stderr,"GOW89 tile predicate selected\n");
+    return true;
+}
 inline bool apply87(std::vector<W>& code, uint64_t id) {
     if (!enabled()) return false;
     for (const auto& row : profiles87) {
@@ -263,7 +284,7 @@ inline void prepare(std::vector<W>& code,uint64_t id) {
             code.swap(copy);
             std::fprintf(stderr,"GOW57 schedule shader=%08x mode=%u words=%zu\n",entry.shader,entry.mode,code.size());
         }
-        apply87(code, id);
+        if (!tile89(code,id)) apply87(code, id);
         return;
     }
     if (apply87(code, id)) return;

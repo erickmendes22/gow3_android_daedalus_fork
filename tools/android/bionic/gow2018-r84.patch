@@ -75,11 +75,12 @@
              std::chrono::steady_clock::now().time_since_epoch()).count();
 --- a/gpu/shadps4/video_core/renderer_vulkan/gow59_vertex.h
 +++ b/gpu/shadps4/video_core/renderer_vulkan/gow59_vertex.h
-@@ -9,12 +9,13 @@
+@@ -9,12 +9,35 @@
  inline bool selected(uint64_t id) {
      switch(id) {
      case 0x41a05242: case 0x719ac81d: case 0x5f895df0: case 0xab7ca2ff:
 -    case 0x43139654: case 0x2928a54d: return true;
++    case 0x6183e5d0: case 0xd5ec8e4d: case 0x2213b4ba: case 0xeda26ff7:
 +    case 0x43139654: case 0x2928a54d:
 +    case 0xdc96e4e1: case 0x62a8f3dc: case 0xd81b9b00: return true;
      default:return false;
@@ -89,5 +90,26 @@
 -    return !indirect && !square && instances==1 && count>=3072;
 +    return !indirect && !square && instances==1 && count>=512;
  }
++// Limit new vertex variants to fragment pairs tested together.
++inline bool pipeline89(uint64_t vs,uint64_t ps,unsigned colors) {
++    if (vs==0xeda26ff7)
++        return colors==0 && (ps==0x03ef4724 || ps==0x3a10cf77 ||
++                             ps==0x5741fa66 || ps==0xa9e3bbe9);
++    if (vs==0x6183e5d0) return colors==5 && ps==0xd2a7adbc;
++    if (vs==0xd5ec8e4d) return colors==0 && (ps==0x48f5231a || ps==0x572ce611 || ps==0xe53a2d5d);
++    if (vs==0x2213b4ba) return colors==5 && (ps==0x7141ab56 || ps==0xd9b13d6c);
++    return selected(vs);
++}
++// The identity depends on a single direct instance, not the index count.
++// Keep the old size gate for shaders lacking small-draw replay coverage.
++inline bool eligible89(uint64_t vs,W instances,W count,bool indirect,bool square) {
++    if (!count || instances!=1 || indirect || square) return false;
++    switch(vs) {
++    case 0x41a05242: case 0x719ac81d: case 0x5f895df0: case 0xab7ca2ff:
++    case 0x43139654: case 0x2928a54d: case 0x6183e5d0: case 0xd5ec8e4d:
++    case 0x2213b4ba: case 0xeda26ff7: return true;
++    default: return selected(vs) && eligible(instances,count,indirect,square);
++    }
++}
  // Vulkan InstanceIndex = BaseInstance + local instance index.
  // Use only with one direct instance. Never fold the base offset to zero.
