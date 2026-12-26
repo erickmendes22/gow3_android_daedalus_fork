@@ -50,7 +50,9 @@ class Regression(unittest.TestCase):
             lookup=between(cache,"    auto& hot = hot_samplers86","    const auto [it, new_sampler]")
             remember=between(cache,"    hot = {hash, gc_tick","\n}")
             clear=between(cache,"        hot_samplers86[hash %","        samplers.erase(hash);")
-            code=STUB+forward+r"""
+            copy=between(cpu,"static inline void CopyRegisterWords92","void Liverpool::ApplyGraphicsRegisterPacket")
+            self.assertEqual(cpu.count("CopyRegisterWords92("),7)
+            code=STUB+forward+"using u8=uint8_t;\n"+copy+r"""
 namespace vk{using Sampler=u64;}
 struct Cache{
 """ +between(h,"    struct HotSampler86","    std::mutex samplers_mutex;")+r"""
@@ -86,6 +88,19 @@ int main(){
         w.mem_space.v=PM4CmdWaitRegMem::MemSpace::Register;assert(!ok());w.mem_space.v={};
         w.swap.v=1;assert(!ok());w.swap.v=0;
         w.addr=0xffc;assert(!ok());w.addr=0x1002;assert(!ok());w.addr=0x1008;assert(!ok());
+    }
+    // Check bitwise equality and both guard regions, including unaligned
+    // sources, for graphics and compute register packet widths.
+    array<u8,2048> src{},dst{},reference{};
+    for(auto& b:src)b=gen();
+    for(unsigned words=0;words<=384;words++){
+        for(unsigned off=0;off<16;off++){
+            auto from=src.data()+src.size()-4*words-off;
+            dst.fill(0xac);reference=dst;
+            memcpy(reference.data()+off,from,4*words);
+            CopyRegisterWords92(dst.data()+off,from,words);
+            assert(dst==reference);
+        }
     }
     Cache c;
     for(u64 i=0;i<256;i++)c.backing[i]={i+1};

@@ -349,10 +349,37 @@ inline bool apply91(std::vector<W>& code,uint64_t id) {
         if (id==row.shader) return fold91(code,id,row);
     return false;
 }
+// R92 profiles match only the final R91 output, including descriptor
+// permutations. Preserve the earlier schedules and all memory operations.
+inline constexpr Profile87 profiles92[] = {
+    {0x4939957cu, 4519, 720908, 0x27260b0a35ad9422ull, 0x2bab7d5c94126c38ull},
+    {0x4939957cu, 4519, 720908, 0x5d72e4f31bcd053aull, 0x3056895c2995a1b8ull},
+    {0x4939957cu, 4519, 720908, 0x711434c890601ff2ull, 0x0e99aebbeb512928ull},
+    {0x4939957cu, 4519, 720908, 0xcc7ebf1b49ab98daull, 0x1f91ab52d1f2c6c8ull},
+    {0x4d59bde3u, 23162, 196637, 0xef442a3d76e0511bull, 0x287200fb997c2889ull},
+    {0xd34b6825u, 23751, 196637, 0x05286139e72d1ed9ull, 0x80fd2b8c4be821a7ull},
+    {0xd4eee789u, 7412, 720913, 0xd9dec38c0a1ad5e4ull, 0x8985c0ae0ce6ce6eull},
+    {0xe691125bu, 6068, 196620, 0x0336d0d827a68decull, 0x1c1398c62bcc094cull},
+    {0xe691125bu, 6068, 196620, 0xd0f7621ce940a530ull, 0xc5000fc04e1e0d78ull},
+    {0xe691125bu, 6068, 196620, 0xec08c89b71aa2ad0ull, 0xe7ec805a38fa7680ull},
+    {0xf03d9e45u, 15556, 524340, 0xeaae73cd5a603c34ull, 0xb5b5e2cd27a0948eull},
+    {0xf2da155fu, 4239, 65557, 0xf6fed90a66902483ull, 0x29590c2bd3b8004bull},
+    {0xf6531655u, 4495, 131124, 0xd257095b398b9699ull, 0x5ec55f1081d3d8e9ull},
+};
+inline bool targeted92(uint64_t id) {
+    for (const auto& row : profiles92) if (id==row.shader) return true;
+    return false;
+}
+inline bool apply92(std::vector<W>& code,uint64_t id) {
+    if (!enabled()) return false;
+    for (const auto& row : profiles92)
+        if (try87(code,id,row)) return true;
+    return false;
+}
 inline bool candidate(uint64_t id) {
     if (tiles58(id)) return true;
     if(!enabled())return false;
-    if (targeted87(id) || targeted90(id) || targeted91(id)) return true;
+    if (targeted87(id) || targeted90(id) || targeted91(id) || targeted92(id)) return true;
     for(auto entry:entries)if(entry.shader==id)return true;
     return false;
 }
@@ -376,11 +403,13 @@ inline void prepare(std::vector<W>& code,uint64_t id) {
         if (!tile89(code,id)) apply87(code, id);
         apply90(code,id);
         apply91(code,id);
+        apply92(code,id);
         return;
     }
     const bool changed87 = apply87(code, id);
     const bool changed90 = apply90(code,id);
-    if (apply91(code,id) || changed90 || changed87) return;
+    const bool changed91 = apply91(code,id);
+    if (apply92(code,id) || changed91 || changed90 || changed87) return;
     static std::atomic<unsigned> misses{};
     if(misses.fetch_add(1,std::memory_order_relaxed)<32)
         std::fprintf(stderr,"GOW57 original shader=%08x words=%zu\n",W(id),code.size());

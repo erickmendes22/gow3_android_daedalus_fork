@@ -30,6 +30,18 @@ int main(int argc, char**) {
         const auto keep=unrelated;
         assert(!apply87(unrelated,item.shader) && unrelated==keep);
     }
+    for(const auto& row:profiles92) {
+        assert(row.before!=row.after && row.words && row.mode);
+        assert(!(row.mode & 262144u)); // keep loads and images ordered
+        assert(targeted92(row.shader) && candidate(row.shader)==(argc>1));
+        assert(sources.insert(row.before).second);
+        std::vector<W> wrong(row.words,0);
+        wrong[0]=0x07230203;
+        const auto keep=wrong;
+        assert(!apply92(wrong,row.shader) && wrong==keep);
+        prepare(wrong,row.shader);
+        assert(wrong==keep);
+    }
     std::set<uint64_t> extended;
     for(const auto& row:profiles90) {
         assert(row.mode && row.words && row.before!=row.after);

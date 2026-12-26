@@ -36,7 +36,85 @@
  struct ComputeLabel {
      VAddr address;
      u64 value;
-@@ -1920,6 +1938,17 @@
+@@ -640,6 +658,22 @@
+     return checksum;
+ }
+ 
++// PM4 register payloads are disjoint from the destination. Copy the first
++// and last pair for 2..4 words. For 3 words they overlap at an identical
++// value. Never read padding or assume 64-bit alignment at a ring boundary.
++static inline void CopyRegisterWords92(void* dst, const void* src, u32 words) {
++    if (words > 4) {
++        std::memcpy(dst, src, words * sizeof(u32));
++    } else if (words >= 2) {
++        const auto tail = (words - 2) * sizeof(u32);
++        std::memcpy(dst, src, 2 * sizeof(u32));
++        std::memcpy(static_cast<u8*>(dst) + tail, static_cast<const u8*>(src) + tail,
++                    2 * sizeof(u32));
++    } else if (words) {
++        std::memcpy(dst, src, sizeof(u32));
++    }
++}
++
+ void Liverpool::ApplyGraphicsRegisterPacket(Regs& regs, const PM4Header* header, u64& checksum,
+                                              RegDirty* dirty, bool update_checksum) {
+     const u32 count = header->type3.NumWords();
+@@ -664,15 +698,13 @@
+         break;
+     case PM4ItOpcode::SetConfigReg: {
+         const auto* set_data = reinterpret_cast<const PM4CmdSetData*>(header);
+-        std::memcpy(&regs.reg_array[Regs::ConfigRegWordOffset + set_data->reg_offset], payload,
+-                    (count - 1) * sizeof(u32));
++        CopyRegisterWords92(&regs.reg_array[Regs::ConfigRegWordOffset + set_data->reg_offset], payload, count - 1);
+         mark(Regs::ConfigRegWordOffset + set_data->reg_offset, count - 1);
+         break;
+     }
+     case PM4ItOpcode::SetContextReg: {
+         const auto* set_data = reinterpret_cast<const PM4CmdSetData*>(header);
+-        std::memcpy(&regs.reg_array[Regs::ContextRegWordOffset + set_data->reg_offset], payload,
+-                    (count - 1) * sizeof(u32));
++        CopyRegisterWords92(&regs.reg_array[Regs::ContextRegWordOffset + set_data->reg_offset], payload, count - 1);
+         mark(Regs::ContextRegWordOffset + set_data->reg_offset, count - 1);
+         break;
+     }
+@@ -681,16 +713,14 @@
+         // The compute program range goes to the queue's cs_state, not to regs.
+         if (!(set_data->reg_offset >= 0x200 &&
+               set_data->reg_offset <= (0x200 + sizeof(ComputeProgram) / 4))) {
+-            std::memcpy(&regs.reg_array[Regs::ShRegWordOffset + set_data->reg_offset], payload,
+-                        (count - 1) * sizeof(u32));
++            CopyRegisterWords92(&regs.reg_array[Regs::ShRegWordOffset + set_data->reg_offset], payload, count - 1);
+             mark(Regs::ShRegWordOffset + set_data->reg_offset, count - 1);
+         }
+         break;
+     }
+     case PM4ItOpcode::SetUconfigReg: {
+         const auto* set_data = reinterpret_cast<const PM4CmdSetData*>(header);
+-        std::memcpy(&regs.reg_array[Regs::UconfigRegWordOffset + set_data->reg_offset], payload,
+-                    (count - 1) * sizeof(u32));
++        CopyRegisterWords92(&regs.reg_array[Regs::UconfigRegWordOffset + set_data->reg_offset], payload, count - 1);
+         mark(Regs::UconfigRegWordOffset + set_data->reg_offset, count - 1);
+         break;
+     }
+@@ -1101,7 +1131,7 @@
+                     ASSERT(set_size <= sizeof(ComputeProgram));
+                     auto* addr = reinterpret_cast<u32*>(&mapped_queues[GfxQueueId].cs_state) +
+                                  (set_data->reg_offset - 0x200);
+-                    std::memcpy(addr, header + 2, set_size);
++                    CopyRegisterWords92(addr, header + 2, set_size / sizeof(u32));
+                 } // other SH registers: ApplyGraphicsRegisterPacket
+                 break;
+             }
+@@ -1817,7 +1847,7 @@
+                 ASSERT(set_size <= sizeof(ComputeProgram));
+                 auto* addr = reinterpret_cast<u32*>(&mapped_queues[vqid + 1].cs_state) +
+                              (set_data->reg_offset - 0x200);
+-                std::memcpy(addr, header + 2, set_size);
++                CopyRegisterWords92(addr, header + 2, set_size / sizeof(u32));
+             } else {
+                 std::memcpy(&regs.reg_array[Regs::ShRegWordOffset + set_data->reg_offset],
+                             header + 2, set_size);
+@@ -1920,6 +1950,17 @@
              // label targeting the same address is waiting on the recorder.
              if (rasterizer && !rasterizer->DrawPipeIdle() &&
                  wait_reg_mem->mem_space.Value() == PM4CmdWaitRegMem::MemSpace::Memory) {
@@ -54,7 +132,7 @@
                  u32 pending{};
                  if (PendingFenceValue(wait_reg_mem->Address<VAddr>(), pending)) {
                      rasterizer->DrainDrawPipe(static_cast<u32>(opcode));
-@@ -1948,7 +1977,7 @@
+@@ -1948,7 +1989,7 @@
                          pending_fences.pop_front();
                      }
                      pending_fences.push_back({label.address, label.value, label.bytes,
