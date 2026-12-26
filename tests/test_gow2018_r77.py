@@ -58,6 +58,19 @@ int main() {
         assert(!dirty.reset);
         dirty.ForEachBlock([](auto){assert(false);});
     }
+    // Exercise mask boundaries, full words and counts larger than the register file.
+    for (u32 at=0; at<Regs::NumRegs; at+=127) {
+        for (u32 length : {1u,32u,2047u,2048u,2049u,8193u,~0u}) {
+            dirty.Mark(at,length);
+            u32 next=at/RegDirty::BlockWords;
+            dirty.ForEachBlock([&](u32 b){assert(b==next++);});
+            const u32 end=at+std::min(length,Regs::NumRegs-at);
+            assert(next==(end+RegDirty::BlockWords-1)/RegDirty::BlockWords);
+            dirty.Clear();
+            assert(!dirty.active_words);
+            for (auto mask : dirty.blocks) assert(!mask);
+        }
+    }
     dirty.Mark(0,Regs::NumRegs);
     unsigned n=0;
     dirty.ForEachBlock([&](u32 b){assert(b==n++);});

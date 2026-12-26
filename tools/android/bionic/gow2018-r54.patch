@@ -191,16 +191,28 @@
  
 --- a/gpu/shadps4/video_core/gow_graphics_log.h
 +++ b/gpu/shadps4/video_core/gow_graphics_log.h
-@@ -7,6 +7,8 @@
+@@ -7,6 +7,20 @@
  
  namespace GowGraphicsLog {
  // Only manual captures. Synchronize with the probe before it closes passes.txt.
 +inline std::atomic<unsigned> map54{}, invalid54{}, extend54{};
 +inline std::atomic<unsigned> hdr_reason[7]{};
++// Window totals for consecutive HDR readbacks, grouped by previous ticket readiness.
++struct HdrTiming {
++    std::atomic<unsigned> samples{};
++    std::atomic<unsigned long long> gap_us{}, flush_us{}, wait_us{};
++    void Add(unsigned long long gap, unsigned long long flush, unsigned long long wait) {
++        gap_us.fetch_add(gap, std::memory_order_relaxed);
++        flush_us.fetch_add(flush, std::memory_order_relaxed);
++        wait_us.fetch_add(wait, std::memory_order_relaxed);
++        samples.fetch_add(1, std::memory_order_relaxed);
++    }
++};
++inline HdrTiming hdr_timing[2]{};
  inline std::atomic<bool> rbActive{};
  inline std::mutex rbLock;
  inline std::FILE* rbFile{};
-@@ -132,6 +134,11 @@
+@@ -132,6 +146,17 @@
      fprintf(stderr, "GOW2018 balanced: id=%u ready=%u offset=%u sparse=%u refresh=%u reusedPages=%u\n",
              n, balancedReady.exchange(0), balancedOffset.exchange(0), balancedSparse.exchange(0),
              balancedRefresh.exchange(0), balancedReuse.exchange(0));
@@ -209,19 +221,38 @@
 +    std::fprintf(stderr,"GOW54 HDR missing=%u arena=%u addr=%u mapping=%u frame=%u race=%u write=%u\n",
 +        hdr_reason[0].exchange(0), hdr_reason[1].exchange(0), hdr_reason[2].exchange(0),
 +        hdr_reason[3].exchange(0), hdr_reason[4].exchange(0), hdr_reason[5].exchange(0), hdr_reason[6].exchange(0));
++    for (unsigned waited = 0; waited < 2; ++waited) {
++        auto& t = hdr_timing[waited];
++        std::fprintf(stderr,"GOW HDR timing id=%u waited=%u n=%u gapUs=%llu flushUs=%llu waitUs=%llu\n",
++                     n, waited, t.samples.exchange(0), t.gap_us.exchange(0),
++                     t.flush_us.exchange(0), t.wait_us.exchange(0));
++    }
      std::fprintf(stderr,"GOW45 HDR A previousWaitUs=%llu\n",(unsigned long long)hdrWaitUs.exchange(0));
      const auto pages = lightPages.exchange(0);
      const auto us = lightUs.exchange(0);
 --- a/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
 +++ b/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
-@@ -397,2 +397,5 @@
+@@ -116,6 +116,7 @@
+     // Its dedicated staging slot is never shared with speculative tickets.
+     bool hdr_enabled{}, hdr_tagged{};
+     VAddr hdr_addr{}, previous_addr{};
++    std::chrono::steady_clock::time_point previous_flush_end{};
+     u64 previous_tick{}, previous_epoch{}, previous_frame{}, hdr_offset{};
+     const Buffer* previous_arena{};
+     Buffer storage;
+@@ -397,7 +398,10 @@
+             return;
+         }
+     }
 -    if (early && !fault) early->epoch.fetch_add(1, std::memory_order_release);
 +    if (early && !fault) {
 +        early->epoch.fetch_add(1, std::memory_order_release);
 +        GowGraphicsLog::invalid54.fetch_add(1, std::memory_order_relaxed);
 +    }
      static const u64 window = [] {
-@@ -422,6 +425,7 @@
+         const char* env = std::getenv("GOW3_FAULT_WINDOW");
+         // The R65 critical-scene trace showed long protection work across largely
+@@ -427,6 +431,7 @@
          }
      }, fuse ? window : 0, lighting);
      if (extend && (!fuse || flushed)) {
@@ -229,19 +260,39 @@
          memory_tracker->ExtendWriteFault(Common::AlignDown(device_addr, window), window);
      } else if (fuse) {
          GowGraphicsLog::fusedFaults.fetch_add(1, std::memory_order_relaxed);
-@@ -684,7 +688,9 @@
+@@ -702,18 +707,35 @@
+         h.previous_epoch = epoch;
          h.previous_frame = frame;
          h.hdr_offset = next_offset;
++        using HdrClock = std::chrono::steady_clock;
++        const auto previous_end = h.previous_flush_end;
++        const auto flush_begin = HdrClock::now();
          scheduler.Flush();
 -        if (ticket && !scheduler.IsFree(ticket)) {
+-            const auto start = std::chrono::steady_clock::now();
+-            GowGraphicsLog::earlyWaits.fetch_add(1, std::memory_order_relaxed);
+-            scheduler.Wait(ticket);
+-            GowGraphicsLog::hdrWaitUs.fetch_add(std::chrono::duration_cast<std::chrono::microseconds>(
+-                std::chrono::steady_clock::now() - start).count(), std::memory_order_relaxed);
++        const auto flush_end = HdrClock::now();
++        h.previous_flush_end = flush_end;
 +        const bool candidate = ticket && old_arena == arena && addr == old_addr &&
 +            epoch == old_epoch && frame == old_frame + 1;
-+        if (candidate && !scheduler.IsFree(ticket)) {
-             const auto start = std::chrono::steady_clock::now();
-             GowGraphicsLog::earlyWaits.fetch_add(1, std::memory_order_relaxed);
-             scheduler.Wait(ticket);
-@@ -692,9 +698,10 @@
-                 std::chrono::steady_clock::now() - start).count(), std::memory_order_relaxed);
++        if (candidate) {
++            const bool waited = !scheduler.IsFree(ticket);
++            const auto micros = [](auto delta) {
++                return std::chrono::duration_cast<std::chrono::microseconds>(delta).count();
++            };
++            u64 wait_us = 0;
++            if (waited) {
++                const auto start = HdrClock::now();
++                GowGraphicsLog::earlyWaits.fetch_add(1, std::memory_order_relaxed);
++                scheduler.Wait(ticket);
++                wait_us = micros(HdrClock::now() - start);
++                GowGraphicsLog::hdrWaitUs.fetch_add(wait_us, std::memory_order_relaxed);
++            }
++            GowGraphicsLog::hdr_timing[waited].Add(micros(flush_begin - previous_end),
++                                                    micros(flush_end - flush_begin), wait_us);
          }
          bool reused = false;
 -        if (ticket && old_arena == arena && addr == old_addr &&
@@ -253,7 +304,7 @@
              h.storage.Invalidate(old_offset, 16);
              reused = memory->TryWriteBacking(dst, h.storage.mapped_data.data() + old_offset, 16);
          }
-@@ -704,6 +711,9 @@
+@@ -723,6 +745,9 @@
              GowGraphicsLog::earlyBytes.fetch_add(16, std::memory_order_relaxed);
              GowGraphicsLog::TraceRange("hdr_prev", addr, 16);
          } else {
@@ -263,7 +314,7 @@
              scheduler.Wait(h.previous_tick);
              h.storage.Invalidate(next_offset, 16);
              const bool ok = memory->TryWriteBacking(dst, h.storage.mapped_data.data() + next_offset, 16);
-@@ -1004,7 +1014,10 @@
+@@ -1023,7 +1048,10 @@
  }
  
  void BufferCache::MapMemory(VAddr addr, u64 size) {

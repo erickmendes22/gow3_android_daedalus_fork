@@ -224,11 +224,25 @@ struct RegDirty {
         if (count == 0 || word >= Regs::NumRegs) {
             return;
         }
-        const u32 last = std::min(word + count, Regs::NumRegs) - 1;
-        for (u32 block = word / BlockWords; block <= last / BlockWords; ++block) {
-            active_words |= u32{1} << (block / 64);
-            blocks[block / 64] |= u64{1} << (block % 64);
+        // PM4 writes usually touch a single 64-block mask. Update one range
+        // per mask, including full-width writes without a shift by 64.
+        const u32 first = word / BlockWords;
+        const u32 last = (word + std::min(count, Regs::NumRegs - word) - 1) / BlockWords;
+        const u32 lo = first / 64, hi = last / 64;
+        const u64 start = ~u64{0} << (first % 64);
+        const u64 end = ~u64{0} >> (63 - last % 64);
+        active_words |= u32{1} << lo;
+        if (lo == hi) {
+            blocks[lo] |= start & end;
+            return;
         }
+        blocks[lo] |= start;
+        for (u32 i = lo + 1; i < hi; ++i) {
+            blocks[i] = ~u64{0};
+            active_words |= u32{1} << i;
+        }
+        active_words |= u32{1} << hi;
+        blocks[hi] |= end;
     }
     template <typename T>
     void MarkField(const Regs& regs, const T& field) {
