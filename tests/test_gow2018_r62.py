@@ -7,7 +7,7 @@ class R62(unittest.TestCase):
         plan=load().plan
         base=list(plan('60','720p','0','1','sun'))
         sites={0x10097e0+32*i for i in range(4)}
-        for mode,dims in [('540p',(960,540)),('360p',(640,360))]:
+        for mode,dims in [('540p',(960,540)),('360p',(640,360)),('288p',(512,288))]:
             rows=list(plan('60','720p','0','1','sun',mode))
             self.assertEqual([r for r in rows if r[0] not in sites],[r for r in base if r[0] not in sites])
             for a,old,new in rows:

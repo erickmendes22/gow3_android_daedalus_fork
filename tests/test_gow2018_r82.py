@@ -158,7 +158,12 @@ struct Test {
    u64 CurrentTick(){return next;}
    void Flush(){next++;}
    bool IsFree(u64 t){return t<=e.storage.ready;}
-   void Wait(u64 t){assert(t<next);e.storage.ready=max(t,e.storage.ready);}
+   bool coalesce=false;
+   void Wait(u64 t){
+     assert(t<next);
+     e.storage.ready=max(t,e.storage.ready);
+     if(coalesce && t+2<next)e.storage.ready=t+1;
+   }
  }scheduler{data};
  struct Mem{
    int out=-1;bool fail=false;
@@ -189,7 +194,9 @@ int main(){
     ++Gow3Stats::gpu_frames;
     t.mem.out=-1;t.mem.fail=i%41==0;
     if(i>3)h.storage.ready=max(h.storage.ready,i-1-i%3);
-    u64 want=!valid?i:valid>=2&&h.storage.ready==i-2?i-2:i-1;
+    u64 want=!valid?i:valid>=2&&h.storage.ready<=i-2?i-2:i-1;
+    t.scheduler.coalesce=(i%5==0);
+    if(valid>=2 && h.storage.ready<i-2 && t.scheduler.coalesce)want=i-1;
     t.demand();
     assert(t.mem.out==(t.mem.fail?-1:int(want%251)));
     valid=t.mem.fail?0:valid+1;

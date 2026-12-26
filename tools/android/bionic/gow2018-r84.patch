@@ -1,0 +1,93 @@
+--- a/gpu/shadps4/video_core/amdgpu/liverpool.cpp
++++ b/gpu/shadps4/video_core/amdgpu/liverpool.cpp
+@@ -329,7 +329,9 @@
+         return false;
+     }
+     const auto addr = packet.Address<VAddr>();
+-    if (!addr || (addr & (sel == DataSelect::Data64 ? 7u : 3u))) {
++    if (packet.header.predicate.Value() != PM4Predicate::PredDisable ||
++        packet.dst_sel.Value() > 1 || addr >= (u64{1} << 39) ||
++        !addr || (addr & (sel == DataSelect::Data64 ? 7u : 3u))) {
+         GowGraphicsLog::badAddress.fetch_add(1, std::memory_order_relaxed);
+         return false;
+     }
+@@ -1675,7 +1677,15 @@
+             if (!busy) GowGraphicsLog::labelIdle.fetch_add(1, std::memory_order_relaxed);
+             else if ((header->type3.NumWords() + 1) * sizeof(u32) < sizeof(PM4CmdReleaseMem))
+                 GowGraphicsLog::shortLabel.fetch_add(1, std::memory_order_relaxed);
+-            else queued_label = CanQueueLabel(*reinterpret_cast<const PM4CmdReleaseMem*>(header));
++            else {
++                // Bound producer lead across graphics and compute fences together.
++                while (!pending_fences.empty() &&
++                       rasterizer->DrawPipeReached(pending_fences.front().position)) {
++                    pending_fences.pop_front();
++                }
++                queued_label = pending_fences.empty() &&
++                    CanQueueLabel(*reinterpret_cast<const PM4CmdReleaseMem*>(header));
++            }
+         }
+         if (busy && !queued_label) {
+             switch (opcode) {
+--- a/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
++++ b/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
+@@ -742,7 +742,17 @@
+             if (waited) {
+                 const auto start = HdrClock::now();
+                 GowGraphicsLog::earlyWaits.fetch_add(1, std::memory_order_relaxed);
+-                scheduler.Wait(ticket);
++                // When both slots are late, wait for the first acceptable
++                // completion. Prefer the newer result if both retired together.
++                if (older && older < ticket) {
++                    scheduler.Wait(older);
++                    if (!scheduler.IsFree(ticket)) {
++                        read_slot = older_slot;
++                        GowGraphicsLog::hdrSecondReady.fetch_add(1, std::memory_order_relaxed);
++                    }
++                } else {
++                    scheduler.Wait(ticket);
++                }
+                 wait_us = micros(HdrClock::now() - start);
+                 GowGraphicsLog::hdrWaitUs.fetch_add(wait_us, std::memory_order_relaxed);
+             }
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_gpu_profiler.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_gpu_profiler.cpp
+@@ -111,7 +111,7 @@
+     // Sample every 23rd frame. Do not reset a slice until its submission retires.
+     const bool sample = (++frame_counter % 23) == 1;
+     const bool want_detail=(capture && frame_counter%23==12) ||
+-        (!capture && export55.dir && frame_counter%115==12);
++        (!capture && export55.dir && frame_counter%460==12);
+     if (detail && used[slice]) {
+         pending[slice]=true;
+         ticks[slice]=scheduler.CurrentTick();
+@@ -152,8 +152,10 @@
+     if (!detail) {
+         auto& row = samples59[slice];
+         row = {};
+-        row.pushOn=((seq59/8) ^ (seq59/16)) & 1;
+-        row.arm=Sample59::treatment(seq59++);
++        // Only explicit captures need experimental control frames.
++        row.pushOn=capture ? (((seq59/8) ^ (seq59/16)) & 1) : 1;
++        row.arm=capture ? Sample59::treatment(seq59) : 3;
++        ++seq59;
+         row.frame=frame_counter;
+         row.start=std::chrono::duration_cast<std::chrono::microseconds>(
+             std::chrono::steady_clock::now().time_since_epoch()).count();
+--- a/gpu/shadps4/video_core/renderer_vulkan/gow59_vertex.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/gow59_vertex.h
+@@ -9,12 +9,13 @@
+ inline bool selected(uint64_t id) {
+     switch(id) {
+     case 0x41a05242: case 0x719ac81d: case 0x5f895df0: case 0xab7ca2ff:
+-    case 0x43139654: case 0x2928a54d: return true;
++    case 0x43139654: case 0x2928a54d:
++    case 0xdc96e4e1: case 0x62a8f3dc: case 0xd81b9b00: return true;
+     default:return false;
+     }
+ }
+ inline bool eligible(W instances,W count,bool indirect,bool square) {
+-    return !indirect && !square && instances==1 && count>=3072;
++    return !indirect && !square && instances==1 && count>=512;
+ }
+ // Vulkan InstanceIndex = BaseInstance + local instance index.
+ // Use only with one direct instance. Never fold the base offset to zero.

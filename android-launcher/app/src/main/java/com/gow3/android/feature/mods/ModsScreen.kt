@@ -95,7 +95,7 @@ internal fun ModsScreen() {
         if (res == "720p") {
             Text(tr("Reflexos e refração", "Reflections and refraction"), color = colors.gold)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                for ((value, label) in listOf("auto" to "720p", "540p" to "540p", "360p" to "360p")) {
+                for ((value, label) in listOf("auto" to "720p", "540p" to "540p", "360p" to "360p", "288p" to "288p")) {
                     Choice(label, reflections == value, Modifier.weight(1f)) {
                         save(mapOf("gow2018_reflections" to value))
                     }

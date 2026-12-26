@@ -26,7 +26,7 @@ def plan(fps, resolution, low, fog="0", shadows="all", reflections="auto", ssr="
         raise ValueError('Invalid fog or shadow mode')
     if ssr not in ('0','1') or ao not in ('0','1') or dof not in ('0','1'):
         raise ValueError('Invalid AO, SSR or DOF mode')
-    if reflections not in ('auto', '540p', '360p'):
+    if reflections not in ('auto', '540p', '360p', '288p'):
         raise ValueError('Invalid reflection resolution')
     # Only the 720p main-render mode has validated surface RVAs. The
     # experimental choices never change the main render dimensions.
@@ -50,7 +50,7 @@ def plan(fps, resolution, low, fog="0", shadows="all", reflections="auto", ssr="
         if resolution == '720p':
             # CUSA07408 01.35 fixed-size mirror and opaque refraction pairs.
             # Change only width and height, preserving format, flags and names.
-            rw,rh = (w,h) if reflections == 'auto' else MODES[reflections]
+            rw,rh = (w,h) if reflections == 'auto' else (512,288) if reflections == '288p' else MODES[reflections]
             for at in (0x10097e0, 0x1009800, 0x1009820, 0x1009840):
                 yield at, struct.pack('<II',1920,1080), struct.pack('<II',rw,rh)
     if fog == '1':

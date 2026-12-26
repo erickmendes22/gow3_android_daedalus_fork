@@ -51,7 +51,7 @@ done
                     mode, pipe, vrs, profile, tu, old, legacy = case
                     b = int(mode == 3)
                     game = int(action == "game")
-                    expected = [0, 0, 0, 1, 0, 0, 0, b, 0, b, b, b, 1-b, 1-b, 0, game*profile, 0]
+                    expected = [0, 0, 0, 1, game*(1-b), 0, 0, b, 0, b, b, b, 1-b, 1-b, 0, game*profile, 0]
                     self.assertEqual(result, [str(variant), *map(str, expected)], case)
 
     def test_turnip_depth_preference(self):
