@@ -81,12 +81,14 @@
          (ps_hash == 0x1001f50a && vs_hash == 0xcc6f5cb7) ||
          (ps_hash == 0x3fc2e8e7 && vs_hash == 0x8478bf93) ||
          (ps_hash == 0x5cadb8bf && vs_hash == 0x682fe85e) ||
-@@ -498,7 +503,16 @@
+@@ -498,7 +503,18 @@
  
      const auto binary_directory = Common::FS::GetUserPath(Common::FS::PathType::CacheDir) /
          Common::ElfInfo::Instance().GameSerial() /
 -        (coarse ? "pipeline-binaries-pairs56-2x2" : "pipeline-binaries");
-+        (Gow57::enabled() && (Gow57::targeted92(vs_hash) || Gow57::targeted92(ps_hash)) ?
++        (Gow57::enabled() && (Gow57::targeted94(vs_hash) || Gow57::targeted94(ps_hash)) ?
++         (coarse ? "pipeline-binaries-r94-coarse" : "pipeline-binaries-r94") :
++         Gow57::enabled() && (Gow57::targeted92(vs_hash) || Gow57::targeted92(ps_hash)) ?
 +         (coarse ? "pipeline-binaries-r92-coarse" : "pipeline-binaries-r92") :
 +         Gow57::enabled() && (Gow57::targeted91(vs_hash) || Gow57::targeted91(ps_hash)) ?
 +         (coarse ? "pipeline-binaries-r91-coarse" : "pipeline-binaries-r91") :

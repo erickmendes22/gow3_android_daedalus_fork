@@ -376,10 +376,62 @@ inline bool apply92(std::vector<W>& code,uint64_t id) {
         if (try87(code,id,row)) return true;
     return false;
 }
+// Match the post-R92 module. A single-instance vertex module has a
+// different input signature and must also match its fragment consumer.
+inline constexpr Profile87 profiles94[] = {
+    {0x2f0badd7u, 5943, 720983, 0x2e3c4171ea14956eull, 0xb761fe1dfbe0b114ull},
+    {0x2f0badd7u, 5900, 720983, 0x28553d2d75a89dcfull, 0x0e22c55b2601b08dull},
+    {0x300d5710u, 18973, 524389, 0xb3ae6c813aa0ff02ull, 0x3c7a6f82d14cfef2ull},
+    {0x3fc2e8e7u, 7487, 196637, 0x511d64bb79c5cbd8ull, 0xc9fa4426d48e4ef8ull},
+    {0xf6fc825fu, 3913, 65565, 0x4bb2a99a62f31bf2ull, 0x83b829721ac61b2aull},
+    {0xf9f6e0eeu, 9305, 196629, 0x3597bc0ea69434d8ull, 0x697c271962ee83caull},
+    {0xf9f6e0eeu, 9319, 720959, 0xc082f13dcfbf86a2ull, 0xb79f258de4ff3bcaull},
+    {0x0759b638u, 3951, 65576, 0xad31384341c01fb0ull, 0xb4709ce27d92afcaull},
+    {0xb15f7fbeu, 20974, 720917, 0xf5519b099ab726a2ull, 0x404cae4a40ed55ecull},
+    {0x476cce24u, 3982, 720988, 0x71b195def3899afaull, 0x40df9b658d6ebfb0ull},
+    {0xf98f0f10u, 4600, 196709, 0xfe1378bddbab585bull, 0x8223e792f2b7dff1ull},
+    {0x4e59d6c2u, 17732, 720997, 0xcb7ffeb810ea64f8ull, 0x74d5e8b7d80e7602ull},
+    {0xcb236f8du, 4113, 92, 0x3ab2a1e6d23295a3ull, 0xe603d3ad1dcf92f1ull},
+    {0xb497eb89u, 7609, 65576, 0x26236645b6af3338ull, 0xcf2a84298133fcc2ull},
+    {0x5b4f9b58u, 3922, 196709, 0x4e39d15791259b46ull, 0x054ab0592292dbf2ull},
+    {0x78cadf3du, 21492, 131089, 0xc67c3edf9402f868ull, 0xa5786bc0355c83caull},
+    {0x36a43e99u, 21259, 199300, 0xb2a09bedf9aadaefull, 0x6a18fd13b1b1d377ull},
+};
+struct Pair94 {
+    Profile87 vertex;
+    W fragment, colors;
+};
+inline constexpr Pair94 pairs94[] = {
+    {{0xab7ca2ffu, 7776, 65588, 0xcacf849de89baa77ull, 0xaf82a08604c59f25ull}, 0x03ef4724u, 0},
+    {{0xab7ca2ffu, 7776, 65588, 0x5da337a193659616ull, 0x8d8224b52b9c9cd0ull}, 0x03ef4724u, 0},
+    {{0x081ffbcau, 5294, 65628, 0x0a223aad9d9679b4ull, 0xb9367a89a58816dcull}, 0xbb2884b7u, 5},
+    {{0x2213b4bau, 14457, 720997, 0x43a72e34c42cd29eull, 0x37048443c577e8f0ull}, 0xd9b13d6cu, 5},
+    {{0x2213b4bau, 14457, 720997, 0x32c7216a17c80ffbull, 0xea096bd0b7161877ull}, 0xd9b13d6cu, 5},
+};
+inline bool targeted94(uint64_t id) {
+    for (const auto& row : profiles94) if (id==row.shader) return true;
+    return false;
+}
+inline bool apply94(std::vector<W>& code,uint64_t id) {
+    if (!enabled()) return false;
+    for (const auto& row : profiles94)
+        if (try87(code,id,row)) return true;
+    return false;
+}
+inline bool tryPair94(std::vector<W>& code,uint64_t vs,uint64_t ps,unsigned colors,const Pair94& row) {
+    return ps==row.fragment && colors==row.colors && try87(code,vs,row.vertex);
+}
+inline bool single94(std::vector<W>& code,uint64_t vs,uint64_t ps,unsigned colors) {
+    if (!enabled()) return false;
+    for (const auto& row : pairs94)
+        if (tryPair94(code,vs,ps,colors,row))
+            return true;
+    return false;
+}
 inline bool candidate(uint64_t id) {
     if (tiles58(id)) return true;
     if(!enabled())return false;
-    if (targeted87(id) || targeted90(id) || targeted91(id) || targeted92(id)) return true;
+    if (targeted87(id) || targeted90(id) || targeted91(id) || targeted92(id) || targeted94(id)) return true;
     for(auto entry:entries)if(entry.shader==id)return true;
     return false;
 }
@@ -404,12 +456,14 @@ inline void prepare(std::vector<W>& code,uint64_t id) {
         apply90(code,id);
         apply91(code,id);
         apply92(code,id);
+        apply94(code,id);
         return;
     }
     const bool changed87 = apply87(code, id);
     const bool changed90 = apply90(code,id);
     const bool changed91 = apply91(code,id);
-    if (apply92(code,id) || changed91 || changed90 || changed87) return;
+    const bool changed92 = apply92(code,id);
+    if (apply94(code,id) || changed92 || changed91 || changed90 || changed87) return;
     static std::atomic<unsigned> misses{};
     if(misses.fetch_add(1,std::memory_order_relaxed)<32)
         std::fprintf(stderr,"GOW57 original shader=%08x words=%zu\n",W(id),code.size());

@@ -42,6 +42,27 @@ int main(int argc, char**) {
         prepare(wrong,row.shader);
         assert(wrong==keep);
     }
+    for(const auto& row:profiles94) {
+        assert(row.before!=row.after && row.words && row.mode);
+        assert(!(row.mode & 262144u)); // keep loads and images ordered
+        assert(targeted94(row.shader) && candidate(row.shader)==(argc>1));
+        assert(sources.insert(row.before).second);
+        std::vector<W> wrong(row.words,0);
+        wrong[0]=0x07230203;
+        const auto keep=wrong;
+        assert(!apply94(wrong,row.shader) && wrong==keep);
+        prepare(wrong,row.shader);
+        assert(wrong==keep);
+    }
+    for(const auto& pair:pairs94) {
+        const auto& row=pair.vertex;
+        assert(row.before!=row.after && row.words && row.mode && !(row.mode & 262144u));
+        assert(pair.fragment && (pair.colors==0 || pair.colors==5));
+        std::vector<W> wrong(row.words,0);
+        wrong[0]=0x07230203;
+        const auto keep=wrong;
+        assert(!single94(wrong,row.shader,pair.fragment,pair.colors) && wrong==keep);
+    }
     std::set<uint64_t> extended;
     for(const auto& row:profiles90) {
         assert(row.mode && row.words && row.before!=row.after);
@@ -105,6 +126,13 @@ int main(int argc, char**) {
     auto expected=code;
     std::swap_ranges(expected.begin()+5,expected.begin()+10,expected.begin()+10);
     Profile87 test{12,W(code.size()),1,fingerprint87(code),fingerprint87(expected)};
+    const Pair94 fixture{test,33,5};
+    auto single=original;
+    assert(!tryPair94(single,12,33,0,fixture) && single==original);
+    assert(!tryPair94(single,12,34,5,fixture) && single==original);
+    assert(!tryPair94(single,13,33,5,fixture) && single==original);
+    assert(tryPair94(single,12,33,5,fixture) && single==expected);
+    assert(!tryPair94(single,12,33,5,fixture) && single==expected);
     assert(!try87(code,13,test) && code==original);
     auto bad=test;
     bad.after^=1;
