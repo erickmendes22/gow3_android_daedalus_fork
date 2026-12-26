@@ -18,7 +18,7 @@ def coords(lane, tail):
 
 class R58(unittest.TestCase):
     def test_coverage(self):
-        for width, height in [(120, 68), (160, 90)]:
+        for width, height in [(120, 68), (128, 72), (160, 90)]:
             seen = set()
             for y in range(0, height, 8):
                 for x in range(0, width, 8):

@@ -14,8 +14,8 @@ class Geometry(unittest.TestCase):
     def test_pair(self):
         g=load()
         with self.assertRaises(ValueError):
-            list(g.plan("60","720p","1",model="3"))
-        for resolution,level in itertools.product((*g.MODES,'native'),("1","2")):
+            list(g.plan("60","720p","1",model="4"))
+        for resolution,level in itertools.product((*g.MODES,'native'),("1","2","3")):
             base=list(g.plan("60",resolution,"1"))
             edits=list(g.plan("60",resolution,"1",model=level))
             self.assertEqual([e for e in edits if e in base], base)
@@ -32,7 +32,7 @@ class Geometry(unittest.TestCase):
                          "requires x86-64 AVX")
     def test_actual_machine_code(self):
         g=load()
-        for level in ("1","2"):
+        for level in ("1","2","3"):
             with tempfile.TemporaryDirectory() as d:
                 p=Path(d)
                 a,b=list(g.model_lod(level))
@@ -91,7 +91,8 @@ int main(){
      float d=k/10.f;
      int original=d<0?-1:k/100<n?k/100:n-1;
      int want=original;
-     if(n>=2&&original==0&&(mask&3)==3&&d*SCALE>=10)want=1;
+     if(original>=0 && original+1<n && ((mask>>original)&3)==3 &&
+        d*SCALE>=rows[original+1].lo)want=original+1;
      for(auto fn:{&one,&two}){
        int chosen=fn(rows,n,d);
        assert(chosen==want);

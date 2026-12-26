@@ -84,17 +84,17 @@ internal fun ModsScreen() {
         val res = ini["render_resolution"] ?: "720p"
         Text(tr("Qualidade dos modelos", "Model quality"), color = colors.gold, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            for ((value, label) in listOf("0" to tr("Original", "Original"), "1" to tr("Média", "Medium"), "2" to tr("Baixa", "Low"))) {
+            for ((value, label) in listOf("0" to tr("Original", "Original"), "1" to tr("Média", "Medium"), "2" to tr("Baixa", "Low"), "3" to tr("Mín.", "Min"))) {
                 Choice(label, (ini["gow2018_model_lod"] ?: "0") == value, Modifier.weight(1f)) {
                     save(mapOf("gow2018_model_lod" to value))
                 }
             }
         }
-        Text(tr("Antecipa a primeira troca de malha em grupos compatíveis. A troca pode ficar visível. Reinicie o jogo.",
-            "Switches eligible groups to the second mesh earlier. Transitions may be visible. Restart the game."), color = colors.textMuted)
+        Text(tr("Antecipa as trocas de malha em grupos compatíveis, um nível por vez. A troca pode ficar visível. Reinicie o jogo.",
+            "Switches eligible groups to the next mesh earlier. Transitions may be visible. Restart the game."), color = colors.textMuted)
         Text(tr("Resolução da cena", "Scene resolution"), color = colors.gold, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            for ((value, label) in listOf("720p" to "720p", "540p" to "540p", "360p" to "360p")) {
+            for ((value, label) in listOf("720p" to "720p", "576p" to "576p", "540p" to "540p", "360p" to "360p")) {
                 Choice(label, res == value, Modifier.weight(1f)) {
                     save(mapOf("render_resolution" to value))
                 }
@@ -102,10 +102,10 @@ internal fun ModsScreen() {
         }
         Text(tr("Afeta a carga de pixels dos passes MRT e de profundidade. O ganho real de GPU deve ser conferido com tempos do mesmo cenário no log.",
             "Changes pixel work in MRT and depth passes. Confirm actual GPU gains with same-scene timings in the log."), color = colors.textMuted, fontSize = 13.sp)
-        if (res == "720p") {
+        if (res == "720p" || res == "576p") {
             Text(tr("Reflexos e refração", "Reflections and refraction"), color = colors.gold)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                for ((value, label) in listOf("auto" to "720p", "540p" to "540p", "360p" to "360p", "288p" to "288p")) {
+                for ((value, label) in listOf("auto" to res, "540p" to "540p", "360p" to "360p", "288p" to "288p")) {
                     Choice(label, reflections == value, Modifier.weight(1f)) {
                         save(mapOf("gow2018_reflections" to value))
                     }
@@ -122,12 +122,6 @@ internal fun ModsScreen() {
         }
         Toggle(tr("Profundidade de campo (DOF)", "Depth of field (DOF)"), dof) {
             save(mapOf("gow2018_dof" to if (it) "1" else "0"))
-        }
-        Toggle(tr("Desfoque de movimento", "Motion blur"), ini["gow2018_motion_blur"] != "0") {
-            save(mapOf("gow2018_motion_blur" to if (it) "1" else "0"))
-        }
-        Toggle(tr("Granulação de filme", "Film grain"), ini["gow2018_grain"] != "0") {
-            save(mapOf("gow2018_grain" to if (it) "1" else "0"))
         }
         Text(tr("Sombras", "Shadows"), color = colors.gold)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {

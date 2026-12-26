@@ -79,11 +79,15 @@ int main(){
         vector<u16> ids;
         d.ForEachBlock([&](u32 block){ids.push_back(block);});
         auto n=encode(data,&m,d);
+        assert(!d.active_words && !d.reset);
+        for(auto mask:d.blocks)assert(mask==0);
         auto start=AlignPacket(ids.size()*sizeof(u16));
-        assert(n==start+128*ids.size());
+        constexpr auto words=AmdGpu::RegDirty::BlockWords;
+        constexpr auto bytes=words*sizeof(u32);
+        assert(n==start+bytes*ids.size());
         for(unsigned i=0;i<ids.size();i++){
             assert(reinterpret_cast<u16*>(data)[i]==ids[i]);
-            assert(!memcmp(data+start+i*128,&m.regs.reg_array[32*ids[i]],128));
+            assert(!memcmp(data+start+i*bytes,&m.regs.reg_array[words*ids[i]],bytes));
         }
     }
     Receiver receiver;
