@@ -45,8 +45,6 @@ public:
 
     /// Waits for a tick to be hit on the GPU
     void Wait(u64 tick);
-    // The caller just refreshed the counter. Still perform the actual timeline wait.
-    void WaitAfterPoll(u64 tick);
 
 protected:
     const Instance& instance;

@@ -691,10 +691,7 @@ public:
 
     /// Waits for the given tick to trigger on the GPU.
     void Wait(u64 tick, std::source_location caller = std::source_location::current(),
-              u64 submit_ns = 0, bool just_polled = false);
-    void WaitAfterPoll(u64 tick, std::source_location caller = std::source_location::current()) {
-        Wait(tick, caller, 0, true);
-    }
+              u64 submit_ns = 0);
 
     /// Attempts to execute operations whose tick the GPU has caught up with.
     void PopPendingOperations();

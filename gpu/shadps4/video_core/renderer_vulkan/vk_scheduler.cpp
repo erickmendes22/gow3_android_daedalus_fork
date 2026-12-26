@@ -208,17 +208,10 @@ void Scheduler::WaitDeferredSignals() {
     }
     Gow3Stats::WaitTimer timer{Gow3Stats::deferred_signal_wait_ns};
     KickRecording(true);
-    // Help immediately, then periodically. Avoid a pool lock and a scheduler
-    // syscall on every poll while the recorder is about to publish the signal.
-    for (u32 spin = 0; deferred_signals_done->load(std::memory_order_acquire) < issued; ++spin) {
-        if ((spin & 31u) == 0) {
-            Gow3Copy::WaitAsync();
-        }
-        if (spin < 512 || (spin & 31u) != 0) {
-            COMMON_CPU_RELAX();
-        } else {
-            std::this_thread::yield();
-        }
+    while (deferred_signals_done->load(std::memory_order_acquire) < issued) {
+        // Helps the copy threads the signals wait for.
+        Gow3Copy::WaitAsync();
+        std::this_thread::yield();
     }
 }
 
@@ -358,7 +351,7 @@ void Scheduler::WaitSubmitted(std::source_location caller) {
     }
 }
 
-void Scheduler::Wait(u64 tick, std::source_location caller, u64 submit_ns, bool just_polled) {
+void Scheduler::Wait(u64 tick, std::source_location caller, u64 submit_ns) {
     const bool diagnose = WaitDiagnostics::TrackWaits();
     auto start = diagnose ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     if (tick >= work_semaphore.CurrentTick()) {
@@ -368,11 +361,7 @@ void Scheduler::Wait(u64 tick, std::source_location caller, u64 submit_ns, bool 
     }
     Gow3Stats::WaitTimer timer{Gow3Stats::tick_wait_ns};
     const auto submitted = diagnose ? std::chrono::steady_clock::now() : start;
-    if (just_polled) {
-        work_semaphore.WaitAfterPoll(tick);
-    } else {
-        work_semaphore.Wait(tick);
-    }
+    work_semaphore.Wait(tick);
     if (diagnose) {
         const auto completed = std::chrono::steady_clock::now();
         WaitDiagnostics::Get().Add(caller.file_name(), caller.line(),

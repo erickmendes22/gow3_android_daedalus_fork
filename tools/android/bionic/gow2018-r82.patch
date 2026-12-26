@@ -1,0 +1,237 @@
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
+@@ -20,6 +20,7 @@
+ #include <queue>
+ 
+ #include "gow3_toggles.h"
++#include "gow3_copy.h"
+ #include "gow59_push.h"
+ #include "gow61_desc.h"
+ #include "common/assert.h"
+@@ -845,6 +846,24 @@
+     /// submission that reads them. Waits for all.
+     void WaitHostCopies();
+ 
++    // Owned by the command producer, including across a DrawPipe drain.
++    // A thread-local tail could be stranded if the next fence runs on A.
++    void BatchGuestCopy(const Gow3Copy::Item& item) {
++        guest_batch.push_back(item);
++        guest_bytes += item.size;
++        if (guest_batch.size() >= 256 || guest_bytes >= 256 * 1024) FlushGuestBatch();
++    }
++    void FlushGuestBatch() {
++        if (guest_batch.empty()) return;
++        auto work = std::make_shared<std::vector<Gow3Copy::Item>>();
++        work->swap(guest_batch);
++        guest_bytes = 0;
++        guest_batch.reserve(256);
++        Gow3Copy::Async([work] {
++            for (const auto& item : *work) item.run(item);
++        });
++    }
++
+     /// Runs `copy` on the recording thread in order with the commands (the thread spins for
+     /// work anyway, so small copies cost no wakeup); WaitHostCopies() covers it.
+     template <typename Func>
+@@ -857,8 +876,7 @@
+     }
+ 
+     /// gow3: runs `signal` once the guest memory copies issued so far are done, without
+-    /// waiting here: the recording thread reaches it after the copies queued before it and hands
+-    /// it to the copy threads' completion (Gow3Copy::AfterCopies).
++    /// waiting here: the copy pool retires ordered epochs via Gow3Copy::AfterCopies.
+     void SignalAfterHostCopies(std::function<void()> signal);
+ 
+     /// gow3: before a guest-visible write that is not deferred (WriteData, end-of-shader
+@@ -1039,6 +1057,8 @@
+     std::atomic<size_t> queued_chunks{0}; ///< recorder_queue.size() for lock-free polling
+     bool recorder_sleeping = false; ///< waiting on recorder_cv (guarded by recorder_mutex)
+     bool direct_mode = false; ///< the command buffer is recorded on the caller's thread
++    std::vector<Gow3Copy::Item> guest_batch;
++    u64 guest_bytes = 0;
+     u64 host_copies_issued = 0;
+     std::atomic<u64> host_copies_done{0};
+     std::atomic<u64> deferred_signals_issued{0}; ///< by the thread recording (A or B)
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
+@@ -215,15 +215,18 @@
+         signal();
+         return;
+     }
+-    Gow3Copy::FlushBatch();
++    // EOP depends on host reads, not the unrelated commands behind them.
++    // Any legacy recorder copy must retire first. AfterCopies also flushes
++    // the producer TLS batch and orders callbacks across pool epochs.
++    FlushGuestBatch();
++    if (host_copies_done.load(std::memory_order_acquire) < host_copies_issued) {
++        WaitHostCopies();
++    }
+     deferred_signals_issued.fetch_add(1, std::memory_order_relaxed);
+-    Record([signal = std::move(signal), done = deferred_signals_done](vk::CommandBuffer) mutable {
+-        Gow3Copy::AfterCopies([signal = std::move(signal), done = std::move(done)] {
+-            signal();
+-            done->fetch_add(1, std::memory_order_release);
+-        });
++    Gow3Copy::AfterCopies([signal = std::move(signal), done = deferred_signals_done] {
++        signal();
++        done->fetch_add(1, std::memory_order_release);
+     });
+-    KickRecording(true);
+ }
+ 
+ void Scheduler::WaitDeferredSignals() {
+@@ -233,15 +236,14 @@
+         return;
+     }
+     Gow3Stats::WaitTimer timer{Gow3Stats::deferred_signal_wait_ns};
+-    KickRecording(true);
+     while (deferred_signals_done->load(std::memory_order_acquire) < issued) {
+         // Helps the copy threads the signals wait for.
+         Gow3Copy::WaitAsync();
+-        std::this_thread::yield();
+     }
+ }
+ 
+ void Scheduler::WaitHostCopies() {
++    FlushGuestBatch();
+     if (host_copies_done.load(std::memory_order_acquire) < host_copies_issued) {
+         Gow3Stats::WaitTimer timer{Gow3Stats::host_copies_wait_ns};
+         Gow3Stats::host_copy_waits.fetch_add(1, std::memory_order_relaxed);
+@@ -480,6 +482,7 @@
+     }
+     // Queue pending CPU batches before blocking on the recorder. The
+     // submission still waits for every host copy and deferred fence.
++    FlushGuestBatch();
+     Gow3Copy::FlushBatch();
+     const bool sample_submit = GpuProfiler::Get() && GpuProfiler::Get()->Records(this) &&
+                                GpuProfiler::Get()->Sampling();
+--- a/gpu/shadps4/video_core/amdgpu/liverpool.cpp
++++ b/gpu/shadps4/video_core/amdgpu/liverpool.cpp
+@@ -558,7 +558,9 @@
+     FIBER_ENTER(ccb_task_name);
+ 
+     while (!ccb.empty()) {
+-        ProcessCommands();
++        // Fast empty mailbox check for every packet. The slow path still
++        // takes the submit mutex and drains before touching shared caches.
++        if (num_commands.load(std::memory_order_acquire)) [[unlikely]] ProcessCommands();
+ 
+         const auto* header = reinterpret_cast<const PM4Header*>(ccb.data());
+         const u32 type = header->type;
+@@ -895,7 +897,9 @@
+ 
+     const auto base_addr = reinterpret_cast<uintptr_t>(dcb.data());
+     while (!dcb.empty()) {
+-        ProcessCommands();
++        // Fast empty mailbox check for every packet. The slow path still
++        // takes the submit mutex and drains before touching shared caches.
++        if (num_commands.load(std::memory_order_acquire)) [[unlikely]] ProcessCommands();
+ 
+         const auto* header = reinterpret_cast<const PM4Header*>(dcb.data());
+         const u32 type = header->type;
+@@ -1615,7 +1619,7 @@
+     auto base_addr = reinterpret_cast<VAddr>(acb.data());
+     size_t acb_size = acb.size_bytes();
+     while (!acb.empty()) {
+-        ProcessCommands();
++        if (num_commands.load(std::memory_order_acquire)) [[unlikely]] ProcessCommands();
+ 
+         auto* header = reinterpret_cast<const PM4Header*>(acb.data());
+         u32 next_dw_off = header->type3.NumWords() + 1;
+--- a/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
++++ b/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
+@@ -114,7 +114,9 @@
+     unsigned trials{}, successes{};
+     u64 pause_until{};
+     u64 split_tick{};
+-    // Only the confirmed HDR-A output can use one update of latency.
++    // HDR-A only. Keep the last two consecutive submissions, using the
++    // older one only when the previous one is still running.
++    u64 older_tick{}, older_offset{};
+     // Its dedicated staging slot is never shared with speculative tickets.
+     bool hdr_enabled{}, hdr_tagged{};
+     VAddr hdr_addr{}, previous_addr{};
+@@ -495,7 +497,7 @@
+         return;
+     }
+     if (scheduler.IsRecordingDeferred() && !Gow3Toggle::Disabled(Gow3Toggle::PoolSmallCopies)) {
+-        scheduler.RecordHostCopy([item] { item.run(item); });
++        scheduler.BatchGuestCopy(item);
+         return;
+     }
+     Gow3Copy::QueueCopy(item);
+@@ -684,11 +686,11 @@
+         const auto frame = Gow3Stats::gpu_frames.load(std::memory_order_relaxed);
+         const auto epoch = h.hdr55.token(addr);
+         const auto ticket = h.previous_tick;
+-        // Alternate two disjoint, cache-line-separated slots. Submit the
+-        // current copy before waiting on the previous one. Both slots are in
++        // Rotate three disjoint HDR slots. Submit the
++        // current copy before waiting on the previous one. All slots are in
+         // HDR-only storage; no speculative/async tickets in this mode.
+         const u64 old_offset = h.hdr_offset;
+-        const u64 next_offset = old_offset ^ Early::Window;
++        const u64 next_offset = (old_offset + Early::Window) % (3 * Early::Window);
+         const auto* old_arena = h.previous_arena;
+         const u64 old_frame = h.previous_frame, old_epoch = h.previous_epoch;
+         const auto old_addr = h.previous_addr;
+@@ -718,8 +720,21 @@
+         h.previous_flush_end = flush_end;
+         const bool candidate = ticket && old_arena == arena && addr == old_addr &&
+             epoch == old_epoch && frame == old_frame + 1;
++        const auto older = h.older_tick;
++        const auto older_slot = h.older_offset;
++        h.older_tick = candidate ? ticket : 0;
++        h.older_offset = old_offset;
++        u64 read_slot = old_offset;
+         if (candidate) {
+-            const bool waited = !scheduler.IsFree(ticket);
++            bool waited = !scheduler.IsFree(ticket);
++            if (waited && older && older < ticket && scheduler.IsFree(older)) {
++                // Recheck the requested tick after the second timeline poll.
++                if (!scheduler.IsFree(ticket)) {
++                    read_slot = older_slot;
++                    GowGraphicsLog::hdrSecondReady.fetch_add(1, std::memory_order_relaxed);
++                }
++                waited = false;
++            }
+             const auto micros = [](auto delta) {
+                 return std::chrono::duration_cast<std::chrono::microseconds>(delta).count();
+             };
+@@ -739,8 +754,8 @@
+         if (candidate &&
+             epoch == h.hdr55.token(addr)) {
+             attempted54 = true;
+-            h.storage.Invalidate(old_offset, 16);
+-            reused = memory->TryWriteBacking(dst, h.storage.mapped_data.data() + old_offset, 16);
++            h.storage.Invalidate(read_slot, 16);
++            reused = memory->TryWriteBacking(dst, h.storage.mapped_data.data() + read_slot, 16);
+         }
+         if (reused) {
+             GowGraphicsLog::earlyHits.fetch_add(1, std::memory_order_relaxed);
+@@ -748,6 +763,7 @@
+             GowGraphicsLog::earlyBytes.fetch_add(16, std::memory_order_relaxed);
+             GowGraphicsLog::TraceRange("hdr_prev", addr, 16);
+         } else {
++            h.older_tick = 0;
+             unsigned reason = !ticket ? 0 : old_arena != arena ? 1 : addr != old_addr ? 2 :
+                 epoch != old_epoch ? 3 : frame != old_frame + 1 ? 4 : !attempted54 ? 5 : 6;
+             GowGraphicsLog::hdr_reason[reason].fetch_add(1, std::memory_order_relaxed);
+--- a/gpu/shadps4/video_core/gow_graphics_log.h
++++ b/gpu/shadps4/video_core/gow_graphics_log.h
+@@ -20,6 +20,7 @@
+         samples.fetch_add(1, std::memory_order_relaxed);
+     }
+ };
++inline std::atomic<unsigned> hdrSecondReady{};
+ inline HdrTiming hdr_timing[2]{};
+ inline std::atomic<bool> rbActive{};
+ inline std::mutex rbLock;
+@@ -151,6 +152,7 @@
+     std::fprintf(stderr,"GOW54 HDR missing=%u arena=%u addr=%u mapping=%u frame=%u race=%u write=%u\n",
+         hdr_reason[0].exchange(0), hdr_reason[1].exchange(0), hdr_reason[2].exchange(0),
+         hdr_reason[3].exchange(0), hdr_reason[4].exchange(0), hdr_reason[5].exchange(0), hdr_reason[6].exchange(0));
++    std::fprintf(stderr, "GOW82 HDR window=%u secondReady=%u\n", n, hdrSecondReady.exchange(0));
+     for (unsigned waited = 0; waited < 2; ++waited) {
+         auto& t = hdr_timing[waited];
+         std::fprintf(stderr,"GOW HDR timing id=%u waited=%u n=%u gapUs=%llu flushUs=%llu waitUs=%llu\n",
