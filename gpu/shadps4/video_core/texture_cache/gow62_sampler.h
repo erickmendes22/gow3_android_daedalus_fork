@@ -3,6 +3,11 @@
 #include <algorithm>
 #include <cstring>
 namespace Gow62 {
+inline bool single_mip(bool enabled, bool depth, bool anisotropic, bool normalized,
+                       bool blend, bool linear_min, bool linear_mip, float low, float high) {
+    return enabled && !depth && !anisotropic && normalized && blend &&
+           linear_min && linear_mip && low < high;
+}
 inline float aniso_cap(const char* v) {
     if (!v) return 0;
     if (!std::strcmp(v,"1")) return 1;

@@ -66,6 +66,16 @@ internal fun SettingsScreen(
         Text(tr("Usa mipmaps mais simples; não reduz o tamanho dos arquivos nem garante economia de RAM.",
             "Uses coarser mipmaps; does not reduce file size or guarantee RAM savings."), color = colors.textMuted)
 
+        Text(tr("Filtragem entre níveis de textura", "Texture mip filtering"), color = colors.textPrimary)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            for ((value, label) in listOf("0" to tr("Original", "Original"), "1" to tr("Bilinear", "Bilinear"))) {
+                Choice(label, (ini["gow2018_single_mip"] ?: "0") == value, Modifier.weight(1f)) {
+                    save(mapOf("gow2018_single_mip" to value))
+                }
+            }
+        }
+        Text(tr("Bilinear usa um nível por amostra e pode deixar as transições visíveis. Reinicie o jogo.",
+            "Bilinear samples one mip level and can show transitions. Restart the game."), color = colors.textMuted)
         Text(tr("Preparação offline de shaders", "Offline shader preparation"), color = colors.gold, fontWeight = FontWeight.Bold)
         Text(tr("Reconstrói no driver os pipelines já salvos neste aparelho, sem executar o EBOOT nem entrar no gameplay. O cache é específico para este driver e GPU.",
             "Rebuilds saved pipelines on this device's driver without running the EBOOT or entering gameplay. The cache is specific to this driver and GPU."), color = colors.textMuted)
@@ -87,7 +97,7 @@ internal fun SettingsScreen(
             save(mapOf("gow2018_depth_fix" to if (it) "1" else "0"))
         }
 
-        Text(tr("Afinidade das threads · R84", "Thread affinity · R84"), color = colors.gold, fontWeight = FontWeight.Bold)
+        Text(tr("Afinidade das threads · R85", "Thread affinity · R85"), color = colors.gold, fontWeight = FontWeight.Bold)
         val affinity = (ini["gow2018_isolation79"] ?: "1").toIntOrNull()
             ?.takeIf { it in 0..4 }?.toString() ?: "0"
         val affinityProfiles = listOf(

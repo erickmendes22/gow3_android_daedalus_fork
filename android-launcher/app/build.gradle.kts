@@ -21,8 +21,8 @@ android {
         if (bionicRuntime) {
             applicationId = "com.daedalus.gow2018"
             minSdk = 30
-            versionCode = 2016141
-            versionName = "0.1.0-r84-isolated-bionic"
+            versionCode = 2016142
+            versionName = "0.1.0-r85-isolated-bionic"
             manifestPlaceholders["appLabel"] = "God of War (2018)"
         }
 

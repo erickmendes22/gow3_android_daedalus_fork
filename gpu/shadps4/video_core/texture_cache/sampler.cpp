@@ -32,6 +32,18 @@ Sampler::Sampler(const Vulkan::Instance& instance, const AmdGpu::Sampler& sample
                                      force_anisotropy ? float(forced) : 1.0f);
     const float max_anisotropy =
         anisotropy_enable ? Gow62::cap(requested, instance.MaxSamplerAnisotropy(), cap62, eligible62) : 1.0f;
+    static const char* mode = std::getenv("GOW2018_SINGLE_MIP");
+    const bool single = Gow62::single_mip(mode && std::strcmp(mode, "1") == 0,
+        is_depth, anisotropy_enable, !sampler.force_unnormalized.Value(),
+        sampler.filter_mode.Value() == AmdGpu::FilterMode::Blend,
+        sampler.xy_min_filter.Value() == AmdGpu::Filter::Bilinear ||
+        sampler.xy_min_filter.Value() == AmdGpu::Filter::AnisoLinear,
+        sampler.mip_filter.Value() == AmdGpu::MipFilter::Linear, sampler.MinLod(), sampler.MaxLod());
+    if (single) {
+        static thread_local unsigned count = 0;
+        if (++count == 1 || count % 128 == 0)
+            std::fprintf(stderr, "GOW single mip samplers=%u\n", count);
+    }
     const float lod62 = eligible62 ? bias62 : 0.0f;
     if (eligible62 && ((max_anisotropy < requested && cap62 > 0) || lod62 > 0)) {
         static thread_local unsigned affected=0;
@@ -69,7 +81,7 @@ Sampler::Sampler(const Vulkan::Instance& instance, const AmdGpu::Sampler& sample
         .pNext = custom_color ? &*custom_color : nullptr,
         .magFilter = LiverpoolToVK::Filter(sampler.xy_mag_filter),
         .minFilter = LiverpoolToVK::Filter(sampler.xy_min_filter),
-        .mipmapMode = LiverpoolToVK::MipFilter(sampler.mip_filter),
+        .mipmapMode = single ? vk::SamplerMipmapMode::eNearest : LiverpoolToVK::MipFilter(sampler.mip_filter),
         .addressModeU = LiverpoolToVK::ClampMode(sampler.clamp_x),
         .addressModeV = LiverpoolToVK::ClampMode(sampler.clamp_y),
         .addressModeW = LiverpoolToVK::ClampMode(sampler.clamp_z),

@@ -82,6 +82,16 @@ internal fun ModsScreen() {
         Text(tr("Usa os 14 pares seguros do R68; a expansão extra do R69 não é aplicada. Reinicie após alterar.",
             "Uses R68’s 14 safe pairs; R69’s extra expansion is not applied. Restart after changing."), color = colors.textMuted)
         val res = ini["render_resolution"] ?: "720p"
+        Text(tr("Qualidade dos modelos", "Model quality"), color = colors.gold, fontWeight = FontWeight.Bold)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            for ((value, label) in listOf("0" to tr("Original", "Original"), "1" to tr("Média", "Medium"), "2" to tr("Baixa", "Low"))) {
+                Choice(label, (ini["gow2018_model_lod"] ?: "0") == value, Modifier.weight(1f)) {
+                    save(mapOf("gow2018_model_lod" to value))
+                }
+            }
+        }
+        Text(tr("Antecipa a primeira troca de malha em grupos compatíveis. A troca pode ficar visível. Reinicie o jogo.",
+            "Switches eligible groups to the second mesh earlier. Transitions may be visible. Restart the game."), color = colors.textMuted)
         Text(tr("Resolução da cena", "Scene resolution"), color = colors.gold, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             for ((value, label) in listOf("720p" to "720p", "540p" to "540p", "360p" to "360p")) {
@@ -112,6 +122,12 @@ internal fun ModsScreen() {
         }
         Toggle(tr("Profundidade de campo (DOF)", "Depth of field (DOF)"), dof) {
             save(mapOf("gow2018_dof" to if (it) "1" else "0"))
+        }
+        Toggle(tr("Desfoque de movimento", "Motion blur"), ini["gow2018_motion_blur"] != "0") {
+            save(mapOf("gow2018_motion_blur" to if (it) "1" else "0"))
+        }
+        Toggle(tr("Granulação de filme", "Film grain"), ini["gow2018_grain"] != "0") {
+            save(mapOf("gow2018_grain" to if (it) "1" else "0"))
         }
         Text(tr("Sombras", "Shadows"), color = colors.gold)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {

@@ -14,12 +14,32 @@ CALL = bytes.fromhex('e86ef2b300')
 SITE = 0x130edd
 MODES = {'720p': (1280, 720), '540p': (960, 540), '360p': (640, 360)}
 
+
+# Model draw groups. The two dispatch paths enter only after the original
+# distance and visibility checks. Native streaming, blend and draw submission
+# at 0x2fc790 are retained. Offsets are relative to CUSA07408 01.35.
+LOD_SCALES = {"1": (0xcf1128,1.125), "2": (0xcecba8,1.25)}
+
+def model_lod(level):
+    # Both sites use rcx=count, rax=table, rsi=3*count, xmm1=surface distance.
+    # Search backwards in 12-byte rows. Return negative on no match. Only
+    # row zero with a nonempty draw range AND a nonempty successor may shift.
+    factor,_ = LOD_SCALES[level]
+    first = bytes.fromhex("e80a00000085d20f8867010000eb2c89ca488d04b0ffca78204883e80cc5f82e0872f285d27512ffc9740e8b7808663b780a7305e9912a0000c390")
+    # The bias helper caps the input at the first transition. It can only
+    # select row 0 or 1. Keep the actual outer visibility limits unchanged.
+    second = (bytes.fromhex("e84fd5ffff85d20f888c010000eb218b7814663b78167315c5f2590d") +
+              struct.pack("<i", factor-0x2fff18) +
+              bytes.fromhex("c5f25d480cc5f82e480c0f93c2c39090"))
+    yield 0x2fd43d,bytes.fromhex("4889cf8d51ff488d44b0f448ffc7c5f82e08731f48ffcfffca4883c0f44883ff017febe94c01000066662e0f1f84000000000085d20f8839010000"),first
+    yield 0x2ffef8,bytes.fromhex("4889cf8d51ff488d44b0f448ffc7c5f82e08731448ffcfffca4883c0f44883ff017febe97101000085d20f8869010000"),second
+
 def verify(path):
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     if digest != SHA:
         raise ValueError(f'Unsupported eboot SHA-256 {digest}. Expected CUSA07408 01.35')
 
-def plan(fps, resolution, low, fog="0", shadows="all", reflections="auto", ssr="1", ao="1", dof="1"):
+def plan(fps, resolution, low, fog="0", shadows="all", reflections="auto", ssr="1", ao="1", dof="1", motion="1", grain="1", model="0"):
     if fps not in ('30', '60') or resolution not in (*MODES, 'native') or low not in ('0','1'):
         raise ValueError('Invalid GOW 2018 settings')
     if fog not in ('0','1') or shadows not in ('all','sun','off'):
@@ -28,6 +48,10 @@ def plan(fps, resolution, low, fog="0", shadows="all", reflections="auto", ssr="
         raise ValueError('Invalid AO, SSR or DOF mode')
     if reflections not in ('auto', '540p', '360p', '288p'):
         raise ValueError('Invalid reflection resolution')
+    if motion not in ('0','1') or grain not in ('0','1'):
+        raise ValueError('Invalid motion blur or film grain mode')
+    if model != "0" and model not in LOD_SCALES:
+        raise ValueError('Invalid model detail')
     # Only the 720p main-render mode has validated surface RVAs. The
     # experimental choices never change the main render dimensions.
     # The XML's 0x400000 load base is absent from G3PATCH2 offsets.
@@ -77,6 +101,17 @@ def plan(fps, resolution, low, fog="0", shadows="all", reflections="auto", ssr="
     # scripting, focus distances and the shared post pass remain unchanged.
     if dof == '0':
         yield 0x345b7d, bytes.fromhex('7506'), bytes.fromhex('6690')
+    if model != "0":
+        yield from model_lod(model)
+    if motion == '0':
+        # The renderer reads camera strength * user motion blur at 0x3467cc.
+        # Take its native zero-strength branch to 0x347eec, rejoining
+        # at 0x346948. Keep motion vectors and temporal consumers intact.
+        yield 0x346932, bytes.fromhex('0f84b4150000'), bytes.fromhex('90e9b4150000')
+    if grain == '0':
+        # Zero the three film-grain coefficients at the final RGB multiplies.
+        # Preserve the adjacent float and user profile (including photo mode).
+        yield 0x34728a, bytes.fromhex('c5ea59c8c5e259d0c5da59c0'), bytes.fromhex('c5f057c9c5e857d2c5f857c0')
     if low == '1':
         yield 0x3111bc,b'\x01',b'\x00'
         yield 0x420e5d,bytes.fromhex('8b0559810702'),bytes.fromhex('b80000803f90')
@@ -111,11 +146,11 @@ def verify_link(boot,start):
     if op != b'\xff\x25' or len(targets)!=1 or names[targets[0]] != b'CBiu4mCE1DA#libSceVideoOut':
         raise ValueError('Expected sceVideoOutSetFlipRate')
 
-def build(game,out,fps,resolution,low,fog="0",shadows="all",reflections="auto", ssr="1", ao="1", dof="1"):
+def build(game,out,fps,resolution,low,fog="0",shadows="all",reflections="auto", ssr="1", ao="1", dof="1", motion="1", grain="1", model="0"):
     target = out/'patches.bin'
     target.unlink(missing_ok=True)
     verify(game/'eboot.bin')
-    writes = list(plan(fps,resolution,low,fog,shadows,reflections,ssr,ao,dof))
+    writes = list(plan(fps,resolution,low,fog,shadows,reflections,ssr,ao,dof,motion,grain,model))
     data = bytearray(struct.pack('<8sQQ',b'G3PATCH2',0,len(writes)))
     with (out/'boot-linked.bin').open('rb') as boot, (out/'eboot.elf').open('rb') as elf:
         magic,size,entry = struct.unpack('<8sQQ',boot.read(24))
@@ -123,6 +158,12 @@ def build(game,out,fps,resolution,low,fog="0",shadows="all",reflections="auto", 
         if magic != b'G3PROBE5' or entry != 0x19c0 or start <= 0:
             raise ValueError('Wrong linked image')
         verify_link(boot,start)
+        if model != "0":
+            address,scale=LOD_SCALES[model]
+            for f,offset in ((boot,start),(elf,0x4000)):
+                f.seek(offset+address)
+                if f.read(4)!=struct.pack('<f',scale):
+                    raise ValueError('Wrong model LOD constant')
         for at,old,new in writes:
             for f,offset in ((boot,start),(elf,0x4000)):
                 f.seek(offset+at)
@@ -130,6 +171,7 @@ def build(game,out,fps,resolution,low,fog="0",shadows="all",reflections="auto", 
                     raise ValueError(f'Original bytes mismatch at RVA {at:#x}')
             data.extend(struct.pack('<QQ',at,len(new))+new)
     print(f'GOW62 eboot reflections_requested={reflections} applied={reflections if resolution == "720p" else "auto"} main={resolution} AO={ao} SSR={ssr if ao == "1" else "0"}')
+    print(f'GOW post motion={motion} grain={grain} model_lod={model}')
     print(f'GOW63 eboot DOF_camera={dof}')
     print(f'Bachata S4 0.2.8 | 39-bit map=0x4f80000000 | fog_off={fog} shadows={shadows}')
     for at,old,new in writes:
