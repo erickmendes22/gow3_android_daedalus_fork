@@ -292,10 +292,67 @@ inline bool apply90(std::vector<W>& code,uint64_t id) {
         if (try87(code,id,row)) return true;
     return false;
 }
+// Remove an already true left input of OpLogicalAnd only on exact modules.
+// In directly guarded blocks the only incoming edge tests that input.
+// For depth cutouts, the edge is bypass || !sampleRejected. The first
+// phi returns true on bypass and !sampleRejected on the other edge.
+// Preserve both branches, derivatives, texture operations and demotes.
+struct Guard91 {
+    W shader, words, mode, count;
+    uint64_t before, after;
+    W offsets[12];
+};
+inline constexpr Guard91 guards91[] = {
+    {0x03ef4724u, 1437, 0, 1, 0xb2c95cf73a67f109ull, 0x459aae1612153e0cull, {1387}},
+    {0x0e2f1fb6u, 1498, 0, 1, 0xbcfe588f1fef9dcfull, 0x9e37cdd47378d844ull, {1448}},
+    {0x11b8c154u, 2189, 0, 1, 0x265c0520692ce5aeull, 0x74686e107e459da9ull, {2139}},
+    {0x22304504u, 18096, 1, 10, 0x67067ff8beec3607ull, 0xc5f15d8503a0ab42ull, {17019, 14244, 13706, 13159, 12691, 12649, 9760, 8444, 7953, 7911}},
+    {0x3a10cf77u, 1437, 0, 1, 0x42cd4f0da62e59d7ull, 0x78d8a74737121c56ull, {1387}},
+    {0x4cce254eu, 791, 0, 1, 0x8da8a028ff7df762ull, 0x1e6008083697133dull, {754}},
+    {0x4e666ee8u, 19558, 720972, 10, 0x126fd24f134cd149ull, 0xd529dd635e4262f9ull, {18420, 15463, 14813, 14154, 13569, 13522, 10521, 9065, 8462, 8420}},
+    {0x572ce611u, 1543, 0, 1, 0x2c8818a9fff19c39ull, 0x66678856cb333539ull, {1493}},
+    {0x5741fa66u, 1437, 0, 1, 0x8feb78656d04fa45ull, 0x226875c915f8c100ull, {1387}},
+    {0x5fe5af59u, 27042, 196609, 2, 0x9aafe4a1f2405574ull, 0x9e061336d3b950aaull, {26750, 8930}},
+    {0x962f9378u, 1437, 0, 1, 0x237f298c309c60b6ull, 0x727150f4649f9bf9ull, {1387}},
+    {0x9ec17c26u, 15695, 131116, 10, 0xa9cf2933b17a7abbull, 0x6d733d758027bd0full, {14618, 11833, 11295, 10748, 10275, 10233, 7344, 6028, 5537, 5495}},
+    {0xa9edd531u, 8416, 196609, 2, 0x617e45f75d76bbfcull, 0x70818e098b240efaull, {5495, 3527}},
+    {0xb15f7fbeu, 20984, 65601, 10, 0xf8290f5af72ecc57ull, 0xf5519b099ab726a2ull, {19800, 16941, 16324, 15698, 15151, 15104, 12066, 10650, 10080, 10038}},
+    {0xe97b3b64u, 1437, 0, 1, 0x992c382fa2515758ull, 0xe898ea500fd0f237ull, {1387}},
+    {0xf004c2e5u, 1759, 0, 1, 0x5e89809fcf9cd941ull, 0x0fcf80923e249462ull, {1466}},
+    {0xf3401786u, 10406, 65568, 3, 0xb37f1e4dbea97835ull, 0xba1a9719065a4c7full, {7159, 5469, 5380}},
+};
+inline bool targeted91(uint64_t id) {
+    for (const auto& row : guards91) if (row.shader==id) return true;
+    return false;
+}
+inline bool fold91(std::vector<W>& code,uint64_t id,const Guard91& row) {
+    if (id!=row.shader || code.size()!=row.words || !row.count || row.count>12 ||
+        fingerprint87(code)!=row.before) return false;
+    auto next=code;
+    // Descending offsets keep the remaining instruction positions stable.
+    size_t end=next.size();
+    for (W i=0;i<row.count;++i) {
+        const size_t pos=row.offsets[i];
+        if (pos<5 || pos>end || end-pos<5 || next[pos]!=((5u<<16)|167u)) return false;
+        next[pos]=(4u<<16)|83u; // OpCopyObject; keep type, result and right operand.
+        next.erase(next.begin()+pos+3);
+        end=pos;
+    }
+    if (row.mode && !order(next,row.mode)) return false;
+    if (fingerprint87(next)!=row.after) return false;
+    code.swap(next);
+    return true;
+}
+inline bool apply91(std::vector<W>& code,uint64_t id) {
+    if (!enabled()) return false;
+    for (const auto& row : guards91)
+        if (id==row.shader) return fold91(code,id,row);
+    return false;
+}
 inline bool candidate(uint64_t id) {
     if (tiles58(id)) return true;
     if(!enabled())return false;
-    if (targeted87(id) || targeted90(id)) return true;
+    if (targeted87(id) || targeted90(id) || targeted91(id)) return true;
     for(auto entry:entries)if(entry.shader==id)return true;
     return false;
 }
@@ -318,10 +375,12 @@ inline void prepare(std::vector<W>& code,uint64_t id) {
         }
         if (!tile89(code,id)) apply87(code, id);
         apply90(code,id);
+        apply91(code,id);
         return;
     }
     const bool changed87 = apply87(code, id);
-    if (apply90(code,id) || changed87) return;
+    const bool changed90 = apply90(code,id);
+    if (apply91(code,id) || changed90 || changed87) return;
     static std::atomic<unsigned> misses{};
     if(misses.fetch_add(1,std::memory_order_relaxed)<32)
         std::fprintf(stderr,"GOW57 original shader=%08x words=%zu\n",W(id),code.size());

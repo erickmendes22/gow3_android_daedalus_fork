@@ -43,6 +43,49 @@ int main(int argc, char**) {
         assert(unknown==keep);
     }
     assert(!extended.empty() && !targeted90(0));
+    // In each depth profile, the controlling edge and the first phi
+    // agree, including the bypass path with an unused second phi.
+    for (bool bypass:{false,true}) for(bool reject:{false,true})
+    for (bool unused:{false,true}) for (bool alpha:{false,true}) {
+        bool first=bypass || !reject;
+        bool second=bypass ? unused : reject;
+        bool taken=bypass || !second;
+        assert(taken==first);
+        if (taken) assert((first && alpha)==alpha);
+    }
+    std::set<uint64_t> seen91;
+    for (const auto& row:guards91) {
+        assert(row.before!=row.after && row.count && row.count<=12);
+        assert(seen91.insert(row.shader).second);
+        assert(targeted91(row.shader) && candidate(row.shader)==(argc>1));
+        size_t end=row.words;
+        for (W j=0;j<row.count;++j) {
+            assert(row.offsets[j]>=5 && row.offsets[j]+5<=end);
+            end=row.offsets[j];
+        }
+        std::vector<W> wrong(row.words,0);
+        wrong[0]=0x07230203;
+        auto saved=wrong;
+        assert(!apply91(wrong,row.shader) && wrong==saved);
+    }
+    // The later edit is applied first so both offsets remain valid.
+    const std::vector<W> input={0x07230203,0x10000,0,15,0,
+        (5u<<16)|167,1,5,3,4,(5u<<16)|167,1,7,5,6};
+    const std::vector<W> output={0x07230203,0x10000,0,15,0,
+        (4u<<16)|83,1,5,4,(4u<<16)|83,1,7,6};
+    Guard91 two{42,W(input.size()),0,2,fingerprint87(input),fingerprint87(output),{10,5}};
+    auto working=input;
+    assert(!fold91(working,41,two) && working==input);
+    auto broken=two;
+    broken.after^=1;
+    assert(!fold91(working,42,broken) && working==input);
+    for(W at:{0u,4u,6u,10u,999u}) {
+        broken=two;
+        broken.offsets[1]=at;
+        assert(!fold91(working,42,broken) && working==input);
+    }
+    assert(fold91(working,42,two) && working==output);
+    assert(!fold91(working,42,two) && working==output);
     std::vector<W> code={0x07230203,0x10000,0,15,0,
         (5u<<16)|128,1,5,3,4,(5u<<16)|128,1,6,4,3,
         (5u<<16)|128,1,7,5,6,(3u<<16)|62,2,7};
