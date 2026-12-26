@@ -3,6 +3,12 @@
 #include "gow3_threads.h"
 
 #include <algorithm>
+#ifdef __ANDROID__
+#include <cerrno>
+#include <cstdio>
+#include <sched.h>
+#include <unistd.h>
+#endif
 #include <atomic>
 #include <condition_variable>
 #include <cstdlib>
@@ -30,6 +36,9 @@ public:
         if (const char* env = std::getenv("GOW3_COPY_THREADS")) {
             count = static_cast<unsigned>(std::clamp(std::atoi(env), 0, 16));
         }
+#ifdef __ANDROID__
+        std::fprintf(stderr, "GOW copy pool workers=%u creator_cpus=%u\n", count, Gow3Threads::Available());
+#endif
         epochs.emplace_back();
         for (unsigned i = 0; i < count; ++i) {
             threads.emplace_back([this, i] { Loop(i); });
@@ -185,6 +194,20 @@ private:
     }
 
     void Loop(unsigned index) {
+#ifdef __ANDROID__
+        // Do this before processing any jobs, including those queued by a pinned creator.
+        const char* profile = std::getenv("GOW3_AFFINITY_PROFILE");
+        if (profile && profile[0] >= '1' && profile[0] <= '4' && !profile[1]) {
+            cpu_set_t pool{};
+            if (sched_getaffinity(getpid(), sizeof(pool), &pool) == 0) {
+                for (int cpu = 6; cpu < CPU_SETSIZE; ++cpu) CPU_CLR(cpu, &pool);
+                if (sched_setaffinity(0, sizeof(pool), &pool) != 0)
+                    std::fprintf(stderr, "GOW copy worker=%u affinityError=%d\n", index, errno);
+            } else {
+                std::fprintf(stderr, "GOW copy worker=%u poolReadError=%d\n", index, errno);
+            }
+        }
+#endif
         Common::SetCurrentThreadName(("gow3:Copy" + std::to_string(index)).c_str());
         u64 seen = 0;
         std::unique_lock lk{mutex};

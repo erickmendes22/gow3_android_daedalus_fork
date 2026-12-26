@@ -206,7 +206,7 @@ void Scheduler::WaitDeferredSignals() {
         Gow3Toggle::Disabled(Gow3Toggle::OrderedGuestWrites)) {
         return;
     }
-    Gow3Stats::WaitTimer timer{Gow3Stats::host_copies_wait_ns};
+    Gow3Stats::WaitTimer timer{Gow3Stats::deferred_signal_wait_ns};
     KickRecording(true);
     while (deferred_signals_done->load(std::memory_order_acquire) < issued) {
         // Helps the copy threads the signals wait for.

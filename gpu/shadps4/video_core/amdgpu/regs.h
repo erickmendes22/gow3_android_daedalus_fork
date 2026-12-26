@@ -203,10 +203,13 @@ struct RegDirty {
     static constexpr u32 NumBlocks = Regs::NumRegs / BlockWords;
     static constexpr u32 MaskWords = (NumBlocks + 63) / 64;
     std::array<u64, MaskWords> blocks{};
+    static_assert(MaskWords <= 32);
+    u32 active_words{};
     // Iterate only set bits, in the original ascending register-block order.
     template <typename F>
     void ForEachBlock(F&& visit) const {
-        for (u32 i = 0; i < MaskWords; ++i) {
+        for (u32 active = active_words; active; active &= active - 1) {
+            const u32 i = std::countr_zero(active);
             u64 mask = blocks[i];
             while (mask != 0) {
                 const u32 bit = std::countr_zero(mask);
@@ -223,6 +226,7 @@ struct RegDirty {
         }
         const u32 last = std::min(word + count, Regs::NumRegs) - 1;
         for (u32 block = word / BlockWords; block <= last / BlockWords; ++block) {
+            active_words |= u32{1} << (block / 64);
             blocks[block / 64] |= u64{1} << (block % 64);
         }
     }
@@ -233,7 +237,10 @@ struct RegDirty {
         Mark(u32(offset / sizeof(u32)), u32((sizeof(T) + sizeof(u32) - 1) / sizeof(u32)));
     }
     void Clear() {
-        blocks.fill(0);
+        for (u32 active = active_words; active; active &= active - 1) {
+            blocks[std::countr_zero(active)] = 0;
+        }
+        active_words = 0;
         reset = false;
     }
 };

@@ -646,7 +646,10 @@ void runtime_restart(void) {
 static void setup_affinity79(void) {
     const char *profile = getenv("GOW3_AFFINITY_PROFILE");
     if (!profile || !profile[0] || profile[1] || profile[0]<'1' || profile[0]>'4') return;
-    cpu_set_t pool, actual;
+    // Size the copy pool from the launch mask, before narrowing the main thread.
+    // A lazy first call from GpuComm or DrawRec would otherwise see only one CPU.
+    cpu_set_t pool, actual, launch;
+    const int have_launch = sched_getaffinity(0, sizeof(launch), &launch) == 0;
     CPU_ZERO(&pool);
     for (int i=0; i<6; ++i) CPU_SET(i, &pool);
     if (sched_setaffinity(0, sizeof(pool), &pool) ||
@@ -654,6 +657,15 @@ static void setup_affinity79(void) {
         fprintf(stderr,"GOW79 pool setup failed errno=%d, fallback=auto\n", errno);
         setenv("GOW3_AFFINITY_PROFILE","0",1);
         return;
+    }
+    if (have_launch && !getenv("GOW3_COPY_THREADS")) {
+        int cpus = 0;
+        for (int i=0; i<CPU_SETSIZE; ++i) cpus += !!CPU_ISSET(i,&launch);
+        int helpers = cpus/4;
+        if (helpers < 1) helpers = 1;
+        if (helpers > 4) helpers = 4;
+        char value[2] = {(char)('0'+helpers), 0};
+        setenv("GOW3_COPY_THREADS",value,0);
     }
     unsigned mask=0;
     for (int i=0; i<8; ++i) if (CPU_ISSET(i,&actual)) mask |= 1u<<i;

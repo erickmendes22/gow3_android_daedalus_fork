@@ -1153,6 +1153,9 @@ bool Rasterizer::FilterDrawPasses() const {
         mode == Mode::Resolve || regs.primitive_type == AmdGpu::PrimitiveType::None) {
         return false;
     }
+    if (mode != Mode::Disable) {
+        return true;
+    }
     const bool depth_copy =
         regs.depth_render_override.force_z_dirty && regs.depth_render_override.force_z_valid &&
         regs.depth_buffer.DepthValid() && regs.depth_buffer.DepthWriteValid() &&
@@ -1162,7 +1165,7 @@ bool Rasterizer::FilterDrawPasses() const {
         regs.depth_render_override.force_stencil_valid && regs.depth_buffer.StencilValid() &&
         regs.depth_buffer.StencilWriteValid() &&
         regs.depth_buffer.StencilAddress() != regs.depth_buffer.StencilWriteAddress();
-    return !(mode == Mode::Disable && (depth_copy || stencil_copy));
+    return !(depth_copy || stencil_copy);
 }
 
 void Rasterizer::Draw(bool is_indexed, u32 index_offset, const PreparedDraw* prepared) {
@@ -1172,12 +1175,14 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset, const PreparedDraw* pre
     // gow3: with the draw pipeline this thread only selects the pipeline and hands the draw
     // to the recording thread (DrawRecord there); draws FilterDraw handles itself run here.
     const bool pipelined = UseDrawPipe();
-    if (pipelined && !FilterDrawPasses() &&
+    // No register changes between the two early decisions. Recheck after pipeline lookup.
+    const bool passes = pipelined && FilterDrawPasses();
+    if (pipelined && !passes &&
         !Gow3Toggle::Disabled(Gow3Toggle::PipelinedMemoryWrites)) {
         PostDraw(nullptr, nullptr, false, 0, DrawPredication{});
         return;
     }
-    if (!pipelined || !FilterDrawPasses()) {
+    if (!passes) {
         DrainDrawPipe(DrawPipe::ReasonDraw);
         FrameCapture::Poll();
         scheduler.PopPendingOperations();

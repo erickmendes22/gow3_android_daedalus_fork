@@ -348,7 +348,8 @@ void VideoOutDriver::Flip(const Request& req) {
         // previous values are reset with them).
         static u64 last_wait[7];
         const u64 wait_now[7] = {Gow3Stats::t_readback_wait.load(), Gow3Stats::tick_wait_ns.load(),
-                                 Gow3Stats::sync_recording_ns.load(), Gow3Stats::host_copies_wait_ns.load(),
+                                 Gow3Stats::sync_recording_ns.load(), Gow3Stats::host_copies_wait_ns.load() +
+                                     Gow3Stats::deferred_signal_wait_ns.load(),
                                  u64(Vulkan::g_gow3_compile_ns.load()), u64(Vulkan::g_gow3_compiles.load()),
                                  Gow3Stats::t_gc.load()};
         if (stall) {
@@ -497,6 +498,10 @@ void VideoOutDriver::Flip(const Request& req) {
             window_draws = all_draws;
             window_gpu_us = gpu_us;
             GowGraphicsLog::Report();
+            const auto host_ns = Gow3Stats::host_copies_wait_ns.exchange(0);
+            const auto signal_ns = Gow3Stats::deferred_signal_wait_ns.exchange(0);
+            std::printf("GOW copy wait frames=%llu recorder_ms=%.3f deferred_signal_ms=%.3f\n",
+                        static_cast<unsigned long long>(frames), host_ns / 1e6, signal_ns / 1e6);
             std::printf("Frame stats: %.1f FPS, worst frame %.1f ms (vblank %u Hz); "
                         "%u shader/pipeline compiles, %.1f ms; async: capture %.1f ms, workers "
                         "%.1f ms, sync wait %.1f ms, snapshots %.1f ms, GPU capture wait %.1f ms, "
@@ -513,7 +518,7 @@ void VideoOutDriver::Flip(const Request& req) {
                         us_per_draw, draws_per_frame,
                         Gow3Stats::gpu_idle_ns.exchange(0) / (window * 1e7),
                         Gow3Stats::sync_recording_ns.exchange(0) / (window * 1e7),
-                        Gow3Stats::host_copies_wait_ns.exchange(0) / (window * 1e7),
+                        (host_ns + signal_ns) / (window * 1e7),
                         frames ? double(Gow3Stats::host_copy_waits.exchange(0)) / frames : 0.0,
                         Gow3Stats::copy_threads_wait_ns.exchange(0) / (window * 1e7),
                         Gow3Stats::tick_wait_ns.exchange(0) / (window * 1e7),
