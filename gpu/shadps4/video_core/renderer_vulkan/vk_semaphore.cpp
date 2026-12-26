@@ -49,8 +49,11 @@ void Semaphore::Wait(u64 tick) {
     if (IsFree(tick)) {
         return;
     }
-    // Update the GPU tick and try again
     Refresh();
+    WaitAfterPoll(tick);
+}
+
+void Semaphore::WaitAfterPoll(u64 tick) {
     if (IsFree(tick)) {
         return;
     }
