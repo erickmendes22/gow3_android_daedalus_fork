@@ -1,0 +1,215 @@
+--- a/gpu/shadps4/video_core/buffer_cache/buffer_cache.h
++++ b/gpu/shadps4/video_core/buffer_cache/buffer_cache.h
+@@ -126,6 +126,7 @@
+     void ProcessFaultBuffer();
+     void RecordEarlyReadbacks(VAddr demand = ~VAddr{0});
+     void SubmitUrgentReadback();
++    void SubmitHdrOutput();
+     void ResetReadbackBudget();
+ 
+     /// Synchronizes all buffers needed for DMA.
+@@ -188,6 +189,7 @@
+     Buffer gds_buffer;
+     RangeSet gpu_modified_ranges;
+     bool OwnsReadbackQueue() const;
++    void RecordHdrCopy(const Buffer* arena, VAddr addr, u64 offset);
+     struct Early;
+     std::unique_ptr<Early> early;
+ 
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -1793,6 +1793,9 @@
+     DebugState.IncDispatch();
+ 
+     ResetBindings(true);
++    if (cs.pgm_hash == 0x1c223321 && !pred.predicated) {
++        buffer_cache.SubmitHdrOutput();
++    }
+     scheduler.KickRecording();
+ }
+ 
+--- a/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
++++ b/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
+@@ -116,7 +116,27 @@
+     u64 split_tick{};
+     // Only the confirmed HDR-A output can use one update of latency.
+     // Its dedicated staging slot is never shared with speculative tickets.
+-    bool hdr_enabled{}, hdr_tagged{};
++    bool hdr_enabled{}, hdr_tagged{}, hdr_bound{};
++    // Only valid between a tagged GPU dispatch and the matching demand.
++    struct HdrSubmission {
++        const Buffer* arena{};
++        VAddr addr{};
++        u64 epoch{}, frame{}, tick{}, offset{};
++        std::chrono::steady_clock::time_point begin{}, end{};
++        bool valid{};
++        void InvalidateWrite(VAddr base, u64 size) {
++            if (valid && size && (base <= addr ? addr - base < size : base - addr < 16)) {
++                valid = false;
++            }
++        }
++        bool Matches(const Buffer* source, VAddr address, u64 generation,
++                     u64 current_frame, u64 destination) const {
++            return valid && tick && arena == source && addr == address &&
++                   epoch == generation && frame == current_frame && offset == destination;
++        }
++    } submitted;
++    unsigned hdr_budget{};
++    u64 last_early_frame = ~u64{0};
+     VAddr hdr_addr{}, previous_addr{};
+     std::chrono::steady_clock::time_point previous_flush_end{};
+     u64 previous_tick{}, previous_epoch{}, previous_frame{}, hdr_offset{};
+@@ -134,6 +154,7 @@
+     }
+     void Changed(VAddr addr, u64 size, u64 tick, bool written) {
+         if (!size) return;
++        submitted.InvalidateWrite(addr, size);
+         const auto end = addr + size;
+         for (auto& t : tickets) {
+             if (t.valid && addr < t.base + Window && t.base < end) {
+@@ -383,6 +404,7 @@
+         if (hi > lo) tagged |= memory_tracker->TagLighting(lo, hi - lo);
+     });
+     if (tagged && early && early->hdr_enabled && shader == 0x1c223321 && size == 16) {
++        early->hdr_bound = true;
+         early->hdr_addr = addr;
+         early->hdr_tagged = true;
+     }
+@@ -495,6 +517,14 @@
+         return;
+     }
+     if (scheduler.IsRecordingDeferred() && !Gow3Toggle::Disabled(Gow3Toggle::PoolSmallCopies)) {
++        // The slice was reserved exclusively for this job. On DrawRec it can
++        // be filled before recording the transfer, with no recorder callback.
++        // Keep large transfers and GpuComm on the original path.
++        if (Vulkan::DrawPipe::OnStageB() && item.size <= 256_KB) {
++            RunGuestCopy(item);
++            GowGraphicsLog::stageCopies.fetch_add(1, std::memory_order_relaxed);
++            return;
++        }
+         scheduler.RecordHostCopy([item] { item.run(item); });
+         return;
+     }
+@@ -650,6 +680,47 @@
+     }
+ }
+ 
++void BufferCache::RecordHdrCopy(const Buffer* arena, VAddr addr, u64 offset) {
++    const std::array<vk::BufferCopy, 1> region{{vk::BufferCopy{
++        .srcOffset = addr - arena->cpu_addr, .dstOffset = offset, .size = 16}}};
++    runtime.CopyBuffer(arena, &early->storage, region);
++    scheduler.Record([](vk::CommandBuffer cmd) {
++        const vk::MemoryBarrier2 barrier{
++            .srcStageMask = vk::PipelineStageFlagBits2::eCopy,
++            .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
++            .dstStageMask = vk::PipelineStageFlagBits2::eHost,
++            .dstAccessMask = vk::AccessFlagBits2::eHostRead,
++        };
++        cmd.pipelineBarrier2(vk::DependencyInfo{.memoryBarrierCount = 1, .pMemoryBarriers = &barrier});
++    });
++}
++
++// Advance the same 16-byte readback, never the guest-visible result. Only
++// speculate after a measured stall on a consecutive frame with stable mapping.
++void BufferCache::SubmitHdrOutput() {
++    if (!early || !early->hdr_bound || !early->hdr_enabled) return;
++    auto& h = *early;
++    h.hdr_bound = false;
++    if (!h.hdr_budget || !h.previous_tick || !h.hdr_tagged ||
++        !Vulkan::DrawPipe::OnStageB() || scheduler.InRenderingScope()) return;
++    const auto frame = Gow3Stats::gpu_frames.load(std::memory_order_relaxed);
++    const auto addr = h.hdr_addr;
++    if (frame != h.previous_frame + 1 || frame == h.last_early_frame ||
++        addr != h.previous_addr || h.hdr55.token(addr) != h.previous_epoch) return;
++    const auto* arena = address_space[addr >> arena_page_bits];
++    if (!arena || arena != h.previous_arena || !arena->IsInBounds(addr, 16)) return;
++    --h.hdr_budget;
++    h.last_early_frame = frame;
++    const auto offset = h.hdr_offset ^ Early::Window;
++    RecordHdrCopy(arena, addr, offset);
++    const auto tick = scheduler.CurrentTick();
++    const auto begin = std::chrono::steady_clock::now();
++    h.submitted = {arena, addr, h.previous_epoch, frame, tick, offset, begin, {}, true};
++    scheduler.Flush();
++    h.submitted.end = std::chrono::steady_clock::now();
++    GowGraphicsLog::hdrEarlyIssued.fetch_add(1, std::memory_order_relaxed);
++}
++
+ void BufferCache::DownloadMemory(const Buffer* arena, VAddr device_addr, u64 size) {
+     boost::container::small_vector<vk::BufferCopy, 1> copies;
+     u64 total_size_bytes = 0;
+@@ -693,28 +764,29 @@
+         const u64 old_frame = h.previous_frame, old_epoch = h.previous_epoch;
+         const auto old_addr = h.previous_addr;
+         auto* dst = std::bit_cast<u8*>(addr);
+-        copies.front().dstOffset = next_offset;
+-        runtime.CopyBuffer(arena, &h.storage, copies);
+-        scheduler.Record([](vk::CommandBuffer cmd) {
+-            const vk::MemoryBarrier2 barrier{
+-                .srcStageMask = vk::PipelineStageFlagBits2::eCopy,
+-                .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
+-                .dstStageMask = vk::PipelineStageFlagBits2::eHost,
+-                .dstAccessMask = vk::AccessFlagBits2::eHostRead,
+-            };
+-            cmd.pipelineBarrier2(vk::DependencyInfo{.memoryBarrierCount = 1, .pMemoryBarriers = &barrier});
+-        });
+-        h.previous_tick = scheduler.CurrentTick();
++        using HdrClock = std::chrono::steady_clock;
++        const auto previous_end = h.previous_flush_end;
++        auto& pending = h.submitted;
++        const bool early_match = pending.Matches(arena, addr, epoch, frame, next_offset);
++        pending.valid = false;
++        h.hdr_bound = false;
++        if (!early_match) {
++            RecordHdrCopy(arena, addr, next_offset);
++        } else {
++            GowGraphicsLog::hdrEarlyHits.fetch_add(1, std::memory_order_relaxed);
++            const auto lead = std::chrono::duration_cast<std::chrono::microseconds>(
++                HdrClock::now() - pending.end).count();
++            GowGraphicsLog::hdrLeadUs.fetch_add(lead, std::memory_order_relaxed);
++        }
++        h.previous_tick = early_match ? pending.tick : scheduler.CurrentTick();
+         h.previous_arena = arena;
+         h.previous_addr = addr;
+         h.previous_epoch = epoch;
+         h.previous_frame = frame;
+         h.hdr_offset = next_offset;
+-        using HdrClock = std::chrono::steady_clock;
+-        const auto previous_end = h.previous_flush_end;
+-        const auto flush_begin = HdrClock::now();
+-        scheduler.Flush();
+-        const auto flush_end = HdrClock::now();
++        const auto flush_begin = early_match ? pending.begin : HdrClock::now();
++        if (!early_match) scheduler.Flush();
++        const auto flush_end = early_match ? pending.end : HdrClock::now();
+         h.previous_flush_end = flush_end;
+         const bool candidate = ticket && old_arena == arena && addr == old_addr &&
+             epoch == old_epoch && frame == old_frame + 1;
+@@ -729,6 +801,7 @@
+                 GowGraphicsLog::earlyWaits.fetch_add(1, std::memory_order_relaxed);
+                 scheduler.WaitAfterPoll(ticket);
+                 wait_us = micros(HdrClock::now() - start);
++                if (wait_us >= 500) h.hdr_budget = 12;
+                 GowGraphicsLog::hdrWaitUs.fetch_add(wait_us, std::memory_order_relaxed);
+             }
+             GowGraphicsLog::hdr_timing[waited].Add(micros(flush_begin - previous_end),
+--- a/gpu/shadps4/video_core/gow_graphics_log.h
++++ b/gpu/shadps4/video_core/gow_graphics_log.h
+@@ -21,6 +21,8 @@
+     }
+ };
+ inline HdrTiming hdr_timing[2]{};
++inline std::atomic<unsigned> hdrEarlyIssued{}, hdrEarlyHits{}, stageCopies{};
++inline std::atomic<unsigned long long> hdrLeadUs{};
+ inline std::atomic<bool> rbActive{};
+ inline std::mutex rbLock;
+ inline std::FILE* rbFile{};
+@@ -151,6 +153,8 @@
+     std::fprintf(stderr,"GOW54 HDR missing=%u arena=%u addr=%u mapping=%u frame=%u race=%u write=%u\n",
+         hdr_reason[0].exchange(0), hdr_reason[1].exchange(0), hdr_reason[2].exchange(0),
+         hdr_reason[3].exchange(0), hdr_reason[4].exchange(0), hdr_reason[5].exchange(0), hdr_reason[6].exchange(0));
++    std::fprintf(stderr, "GOW81 window=%u drawRecCopies=%u hdrIssued=%u hdrMatched=%u leadUs=%llu\n",
++                 n, stageCopies.exchange(0), hdrEarlyIssued.exchange(0), hdrEarlyHits.exchange(0), hdrLeadUs.exchange(0));
+     for (unsigned waited = 0; waited < 2; ++waited) {
+         auto& t = hdr_timing[waited];
+         std::fprintf(stderr,"GOW HDR timing id=%u waited=%u n=%u gapUs=%llu flushUs=%llu waitUs=%llu\n",

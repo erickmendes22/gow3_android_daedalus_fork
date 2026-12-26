@@ -584,6 +584,21 @@ u64 Liverpool::HashRegisterPacket(u64 checksum, const u32* words, u32 count) {
     return checksum;
 }
 
+// Shared by the scanner and the command thread. Compute-register packets
+// still pass through the queue-specific dispatch path.
+static inline bool WriteGraphicsSh(Regs& regs, const PM4Header* header, u32 count,
+                                   RegDirty* dirty) {
+    const auto* data = reinterpret_cast<const PM4CmdSetData*>(header);
+    const u32 offset = data->reg_offset;
+    if (offset >= 0x200 && offset <= 0x200 + sizeof(ComputeProgram) / 4) {
+        return false;
+    }
+    const u32 word = Regs::ShRegWordOffset + offset;
+    std::memcpy(&regs.reg_array[word], header + 2, (count - 1) * sizeof(u32));
+    if (dirty) dirty->Mark(word, count - 1);
+    return true;
+}
+
 void Liverpool::ApplyGraphicsRegisterPacket(Regs& regs, const PM4Header* header, u64& checksum,
                                              RegDirty* dirty, bool update_checksum) {
     const u32 count = header->type3.NumWords();
@@ -620,17 +635,9 @@ void Liverpool::ApplyGraphicsRegisterPacket(Regs& regs, const PM4Header* header,
         mark(Regs::ContextRegWordOffset + set_data->reg_offset, count - 1);
         break;
     }
-    case PM4ItOpcode::SetShReg: {
-        const auto* set_data = reinterpret_cast<const PM4CmdSetData*>(header);
-        // The compute program range goes to the queue's cs_state, not to regs.
-        if (!(set_data->reg_offset >= 0x200 &&
-              set_data->reg_offset <= (0x200 + sizeof(ComputeProgram) / 4))) {
-            std::memcpy(&regs.reg_array[Regs::ShRegWordOffset + set_data->reg_offset], payload,
-                        (count - 1) * sizeof(u32));
-            mark(Regs::ShRegWordOffset + set_data->reg_offset, count - 1);
-        }
+    case PM4ItOpcode::SetShReg:
+        WriteGraphicsSh(regs, header, count, dirty);
         break;
-    }
     case PM4ItOpcode::SetUconfigReg: {
         const auto* set_data = reinterpret_cast<const PM4CmdSetData*>(header);
         std::memcpy(&regs.reg_array[Regs::UconfigRegWordOffset + set_data->reg_offset], payload,
@@ -883,6 +890,13 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 saved_index_base.reset();
             }
 
+            // SetShReg is pipelined. With preparation off, a graphics-only
+            // write has no work left in the opcode switch after copying it.
+            if (opcode == PM4ItOpcode::SetShReg && !update_checksum &&
+                WriteGraphicsSh(regs, header, count, &pipe_dirty)) {
+                dcb = NextPacket(dcb, count + 1);
+                continue;
+            }
             ApplyGraphicsRegisterPacket(regs, header, gfx_reg_checksum, &pipe_dirty, update_checksum);
             // DmaData to 0x3022C does nothing here (skipped below): no need to wait.
             if (rasterizer && !PipelinedOpcode(opcode) &&
