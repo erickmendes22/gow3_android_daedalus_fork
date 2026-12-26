@@ -200,7 +200,7 @@ if [ "$action" = game ] || [ "$action" = precompile ]; then
         export GOW2018_TILES58=1
     fi
     echo "GOW58 tiles=${GOW2018_TILES58:-0}"
-    if [ "${render57:-720p}" = 720p ] || [ "$render57" = 576p ]; then
+    if [ "${render57:-720p}" = 720p ]; then
         export GOW2018_LAYOUT57=1
     fi
     echo "GOW57 schedule=${GOW2018_SCHEDULE57:-0} layout=${GOW2018_LAYOUT57:-0}"

@@ -47,8 +47,8 @@ internal fun SettingsScreen(
         Text(tr("Resolução, cache, driver e diagnóstico", "Resolution, cache, driver and diagnostics"), color = colors.gold, fontSize = 12.sp)
 
         LaunchSettings(ini) { key, value -> save(mapOf(key to value)) }
-        Text(tr("A proteção de layout de texturas fica ativa automaticamente em 720p e 576p.",
-            "Texture layout protection turns on automatically at 720p and 576p."), color = colors.textMuted)
+        Text(tr("A proteção de layout de texturas fica ativa automaticamente em 720p.",
+            "Texture layout protection turns on automatically at 720p."), color = colors.textMuted)
 
         Text(tr("Texturas", "Textures"), color = colors.gold, fontWeight = FontWeight.Bold)
         Text(tr("Filtro anisotrópico · limite", "Anisotropic filtering · cap"), color = colors.textPrimary)

@@ -7,12 +7,14 @@ from test_gow2018_surfaces import load
 class Post(unittest.TestCase):
     def test_surface_and_no_cosmetic_overrides(self):
         g=load()
+        self.assertEqual(set(g.MODES), {'720p','540p','360p'})
+        self.assertRaises(ValueError, list, g.plan('60','576p','0'))
         for mode,low,dof in itertools.product((*g.MODES, 'native'),'01','01'):
             edits=list(g.plan('60',mode,low,'1','off','360p','0','0',dof,model='3'))
             by_addr={a:new for a,old,new in edits}
             self.assertTrue({0x346932,0x34728a}.isdisjoint(by_addr))
-            if mode=='576p':
-                self.assertEqual(by_addr[0xcec710],struct.pack('<4I',1024,576,1024,576))
+            if mode=='720p':
+                self.assertEqual(by_addr[0xcec710],struct.pack('<4I',1280,720,1280,720))
                 for i in range(4):
                     self.assertEqual(by_addr[0x10097e0+32*i],struct.pack('<II',640,360))
             used=set()

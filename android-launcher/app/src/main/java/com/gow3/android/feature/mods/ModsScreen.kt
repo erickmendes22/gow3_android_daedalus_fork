@@ -94,7 +94,7 @@ internal fun ModsScreen() {
             "Switches eligible groups to the next mesh earlier. Transitions may be visible. Restart the game."), color = colors.textMuted)
         Text(tr("Resolução da cena", "Scene resolution"), color = colors.gold, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            for ((value, label) in listOf("720p" to "720p", "576p" to "576p", "540p" to "540p", "360p" to "360p")) {
+            for ((value, label) in listOf("720p" to "720p", "540p" to "540p", "360p" to "360p")) {
                 Choice(label, res == value, Modifier.weight(1f)) {
                     save(mapOf("render_resolution" to value))
                 }
@@ -102,10 +102,10 @@ internal fun ModsScreen() {
         }
         Text(tr("Afeta a carga de pixels dos passes MRT e de profundidade. O ganho real de GPU deve ser conferido com tempos do mesmo cenário no log.",
             "Changes pixel work in MRT and depth passes. Confirm actual GPU gains with same-scene timings in the log."), color = colors.textMuted, fontSize = 13.sp)
-        if (res == "720p" || res == "576p") {
+        if (res == "720p") {
             Text(tr("Reflexos e refração", "Reflections and refraction"), color = colors.gold)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                for ((value, label) in listOf("auto" to res, "540p" to "540p", "360p" to "360p", "288p" to "288p")) {
+                for ((value, label) in listOf("auto" to "720p", "540p" to "540p", "360p" to "360p", "288p" to "288p")) {
                     Choice(label, reflections == value, Modifier.weight(1f)) {
                         save(mapOf("gow2018_reflections" to value))
                     }
