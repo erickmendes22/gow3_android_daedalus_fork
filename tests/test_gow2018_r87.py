@@ -30,6 +30,19 @@ int main(int argc, char**) {
         const auto keep=unrelated;
         assert(!apply87(unrelated,item.shader) && unrelated==keep);
     }
+    std::set<uint64_t> extended;
+    for(const auto& row:profiles90) {
+        assert(row.mode && row.words && row.before!=row.after);
+        assert(extended.insert(row.before).second);
+        assert(targeted90(row.shader) && candidate(row.shader)==(argc>1));
+        std::vector<W> unknown(row.words,0);
+        unknown[0]=0x07230203;
+        const auto keep=unknown;
+        assert(!apply90(unknown,row.shader) && unknown==keep);
+        prepare(unknown,row.shader);
+        assert(unknown==keep);
+    }
+    assert(!extended.empty() && !targeted90(0));
     std::vector<W> code={0x07230203,0x10000,0,15,0,
         (5u<<16)|128,1,5,3,4,(5u<<16)|128,1,6,4,3,
         (5u<<16)|128,1,7,5,6,(3u<<16)|62,2,7};

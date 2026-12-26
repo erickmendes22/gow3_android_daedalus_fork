@@ -56,6 +56,21 @@ int main(){
     note(1,2,0x6183e5d0,w);
     auto replaced=lookup(1,2,0x6183e5d0);
     assert(replaced.size()==w.size() && replaced.back()==4425 && w.back()==43);
+    // Filling the new cache cannot displace an older hot module.
+    constexpr W extra=0xe9c859f0;
+    assert(pipeline89(extra,0x40883607,5) && !pipeline89(extra,0x40883607,0));
+    assert(!pipeline89(extra,0,5) && !pipeline89(extra,0x5741fa66,5));
+    assert(pipeline89(0x1f86810a,0,0) && !pipeline89(0x1f86810a,0,1));
+    assert(eligible89(extra,1,3,false,false));
+    assert(!eligible89(extra,2,3,false,false) && !eligible89(extra,1,3,true,false));
+    assert(!eligible89(extra,1,3,false,true) && !eligible89(extra,1,0,false,false));
+    for(int i=100;i<197;i++)note(1,i,extra,w);
+    assert(lookup(1,100,extra).empty() && !lookup(1,101,extra).empty());
+    assert(lookup(1,2,0x6183e5d0)==replaced);
+    note(1,2,extra,w);
+    assert(lookup(1,2,0x6183e5d0).empty() && lookup(1,2,extra)==replaced);
+    note(1,2,0x6183e5d0,w);
+    assert(lookup(1,2,extra).empty());
     note(1,2,0,w);
     assert(lookup(1,2,0x6183e5d0).empty());
 }

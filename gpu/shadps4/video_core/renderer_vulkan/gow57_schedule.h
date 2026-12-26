@@ -260,10 +260,42 @@ inline bool apply87(std::vector<W>& code, uint64_t id) {
     return false;
 }
 
+// Match the entire module after the earlier schedules. A cache hit and a
+// fresh compilation must produce identical words. Never chain two entries.
+inline constexpr Profile87 profiles90[] = {
+    {0x04476fa2u, 15683, 524332, 0x75c6701ac6f04b83ull, 0xda484499f442fbe3ull},
+    {0x19ccd2fbu, 4125, 196673, 0xf8da8aa8565eac2cull, 0x2767f0487ef1a85eull},
+    {0x1a0cbb24u, 9125, 65601, 0x31ef96dadf40dee6ull, 0x9a2e2f954091eb32ull},
+    {0x1a0cbb24u, 9125, 65601, 0x6c86f789335ea5fdull, 0x9c318931845a851dull},
+    {0x2284cc6au, 18022, 131137, 0xf73ed85d4733934eull, 0x49488afbb23c229eull},
+    {0x275a17abu, 3867, 720972, 0x259b36f8dab06714ull, 0x81e6bd6d816d7cb0ull},
+    {0x2928a54du, 5514, 65580, 0x4d6d1d392cf45269ull, 0x65c86ee802beb1d7ull},
+    {0x2f0badd7u, 5919, 131073, 0x5eefff7bbeb67646ull, 0xdcc178c72d229d30ull},
+    {0x3b20bb15u, 21607, 720972, 0x7afa003b5320035aull, 0x613c0f79f35f996cull},
+    {0x4f774430u, 3734, 1, 0x63822444d635f42bull, 0xb24c0904f7e8e5fdull},
+    {0x5aaf6262u, 21530, 131074, 0xce6b930edf0236e6ull, 0x74966feb0ec7ac26ull},
+    {0x7141ab56u, 3727, 1, 0xf35f18393579999dull, 0x9a82c321d34590f1ull},
+    {0x7e5599a1u, 7691, 131148, 0x52287d62d4b43190ull, 0xd2dd104a15700e7cull},
+    {0xa64a8844u, 4015, 720972, 0xd5be6e4d55620cd4ull, 0xb421a8f3a3279f94ull},
+    {0xb000835bu, 7950, 65568, 0xef583ead9dfda7d7ull, 0x6480704aa82858d9ull},
+    {0xcb004ce6u, 17064, 196609, 0x84a5ee71f11e4770ull, 0x42b1693b2d2a8616ull},
+    {0xeaa12ab6u, 15186, 65537, 0x4c6a7d7723786d92ull, 0x47fbe2198c87e41aull},
+    {0xf4dd8677u, 16084, 720972, 0x77a8b7d6b7ab96bdull, 0xfdf2f57583d9e64dull},
+};
+inline bool targeted90(uint64_t id) {
+    for (const auto& row : profiles90) if (id == row.shader) return true;
+    return false;
+}
+inline bool apply90(std::vector<W>& code,uint64_t id) {
+    if (!enabled()) return false;
+    for (const auto& row : profiles90)
+        if (try87(code,id,row)) return true;
+    return false;
+}
 inline bool candidate(uint64_t id) {
     if (tiles58(id)) return true;
     if(!enabled())return false;
-    if (targeted87(id)) return true;
+    if (targeted87(id) || targeted90(id)) return true;
     for(auto entry:entries)if(entry.shader==id)return true;
     return false;
 }
@@ -285,9 +317,11 @@ inline void prepare(std::vector<W>& code,uint64_t id) {
             std::fprintf(stderr,"GOW57 schedule shader=%08x mode=%u words=%zu\n",entry.shader,entry.mode,code.size());
         }
         if (!tile89(code,id)) apply87(code, id);
+        apply90(code,id);
         return;
     }
-    if (apply87(code, id)) return;
+    const bool changed87 = apply87(code, id);
+    if (apply90(code,id) || changed87) return;
     static std::atomic<unsigned> misses{};
     if(misses.fetch_add(1,std::memory_order_relaxed)<32)
         std::fprintf(stderr,"GOW57 original shader=%08x words=%zu\n",W(id),code.size());

@@ -75,8 +75,30 @@
              std::chrono::steady_clock::now().time_since_epoch()).count();
 --- a/gpu/shadps4/video_core/renderer_vulkan/gow59_vertex.h
 +++ b/gpu/shadps4/video_core/renderer_vulkan/gow59_vertex.h
-@@ -9,12 +9,35 @@
+@@ -6,15 +6,70 @@
+ #include <algorithm>
+ namespace Gow59V {
+ using W=uint32_t;
++inline bool extra90(uint64_t id) {
++    switch(id) {
++    case 0x081ffbca:
++    case 0x1f86810a:
++    case 0x352e2a31:
++    case 0x682fe85e:
++    case 0x80326d5c:
++    case 0x8478bf93:
++    case 0xb806ad4c:
++    case 0xba9515f2:
++    case 0xcc6f5cb7:
++    case 0xe9c859f0:
++    case 0xeb1b83a0:
++    case 0xf1978316:
++        return true;
++    default: return false;
++    }
++}
  inline bool selected(uint64_t id) {
++    if (extra90(id)) return true;
      switch(id) {
      case 0x41a05242: case 0x719ac81d: case 0x5f895df0: case 0xab7ca2ff:
 -    case 0x43139654: case 0x2928a54d: return true;
@@ -89,7 +111,7 @@
  inline bool eligible(W instances,W count,bool indirect,bool square) {
 -    return !indirect && !square && instances==1 && count>=3072;
 +    return !indirect && !square && instances==1 && count>=512;
- }
++}
 +// Limit new vertex variants to fragment pairs tested together.
 +inline bool pipeline89(uint64_t vs,uint64_t ps,unsigned colors) {
 +    if (vs==0xeda26ff7)
@@ -98,18 +120,67 @@
 +    if (vs==0x6183e5d0) return colors==5 && ps==0xd2a7adbc;
 +    if (vs==0xd5ec8e4d) return colors==0 && (ps==0x48f5231a || ps==0x572ce611 || ps==0xe53a2d5d);
 +    if (vs==0x2213b4ba) return colors==5 && (ps==0x7141ab56 || ps==0xd9b13d6c);
++    if (vs==0x081ffbca) return colors==5 && (ps==0xbb2884b7);
++    if (vs==0x1f86810a) return colors==0 && (ps==0x00000000);
++    if (vs==0x352e2a31) return colors==0 && (ps==0x572ce611 || ps==0x700eff7f);
++    if (vs==0x682fe85e) return colors==5 && (ps==0x5cadb8bf || ps==0xb3e24424 || ps==0xf72f848a);
++    if (vs==0x80326d5c) return colors==0 && (ps==0xf5eeee1e || ps==0xf7b9ea89);
++    if (vs==0x8478bf93) return colors==5 && (ps==0x3fc2e8e7 || ps==0xa9edd531 || ps==0xd5f4d7c7);
++    if (vs==0xb806ad4c) return colors==0 && (ps==0x03ef4724 || ps==0x3dc48118 || ps==0xd68cc433);
++    if (vs==0xba9515f2) return colors==0 && (ps==0x1ce569d1 || ps==0x22432cc5 || ps==0x7b65da8e);
++    if (vs==0xcc6f5cb7) return colors==5 && (ps==0x1001f50a || ps==0x3b5bb927 || ps==0x6343af8e);
++    if (vs==0xe9c859f0) return colors==5 && (ps==0x40883607 || ps==0xf2da155f || ps==0xfde5d848);
++    if (vs==0xeb1b83a0) return colors==5 && (ps==0x9ba4b2a3 || ps==0xc2b5d7d4 || ps==0xe7ae5040);
++    if (vs==0xf1978316) return colors==5 && (ps==0x300d5710);
 +    return selected(vs);
 +}
 +// The identity depends on a single direct instance, not the index count.
 +// Keep the old size gate for shaders lacking small-draw replay coverage.
 +inline bool eligible89(uint64_t vs,W instances,W count,bool indirect,bool square) {
 +    if (!count || instances!=1 || indirect || square) return false;
++    if (extra90(vs)) return true;
 +    switch(vs) {
 +    case 0x41a05242: case 0x719ac81d: case 0x5f895df0: case 0xab7ca2ff:
 +    case 0x43139654: case 0x2928a54d: case 0x6183e5d0: case 0xd5ec8e4d:
 +    case 0x2213b4ba: case 0xeda26ff7: return true;
 +    default: return selected(vs) && eligible(instances,count,indirect,square);
 +    }
-+}
+ }
  // Vulkan InstanceIndex = BaseInstance + local instance index.
  // Use only with one direct instance. Never fold the base offset to zero.
+@@ -43,23 +98,29 @@
+ };
+ template<class D,class M> struct Book {
+     static inline std::mutex lock;
+-    static inline std::vector<Record<D,M>> records;
++    static inline std::vector<Record<D,M>> records, extra;
+ };
+ template<class D,class M,class S>
+ inline void note(D device,M module,uint64_t id,const S& spv) {
+-    auto& rows=Book<D,M>::records;
++    using B=Book<D,M>;
+     std::lock_guard guard(Book<D,M>::lock);
+-    std::erase_if(rows,[&](auto& r){return r.device==device && r.module==module;});
+-    if(!selected(id) || spv.size()>65536)return;
++    // Handles can be recycled across both sets. Keep the original capacity
++    // available even while warming a large cache of material permutations.
++    auto same=[&](const auto& r){return r.device==device && r.module==module;};
++    std::erase_if(B::records,same);
++    std::erase_if(B::extra,same);
++    const bool extended=extra90(id);
++    auto& rows=extended ? B::extra : B::records;
++    if(!selected(id) || spv.size()>(extended ? 16384u : 65536u))return;
+     std::vector<W> words(spv.begin(),spv.end());
+     if(!specialize(words))return;
+-    if(rows.size()>=256)rows.erase(rows.begin());
++    if(rows.size()>=(extended ? 96u : 256u))rows.erase(rows.begin());
+     rows.push_back({device,module,id,std::move(words)});
+ }
+ template<class D,class M>
+ inline std::vector<W> lookup(D device,M module,uint64_t id) {
+     std::lock_guard guard(Book<D,M>::lock);
+-    for(const auto& r:Book<D,M>::records)
++    for(const auto& r:(extra90(id) ? Book<D,M>::extra : Book<D,M>::records))
+         if(r.device==device && r.module==module && r.hash==id)return r.words;
+     return {};
+ }
