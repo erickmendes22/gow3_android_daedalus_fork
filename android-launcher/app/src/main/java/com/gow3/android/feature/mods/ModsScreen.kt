@@ -90,8 +90,8 @@ internal fun ModsScreen() {
                 }
             }
         }
-        Text(tr("Antecipa as trocas de malha em grupos compatíveis, um nível por vez. A troca pode ficar visível. Reinicie o jogo.",
-            "Switches eligible groups to the next mesh earlier. Transitions may be visible. Restart the game."), color = colors.textMuted)
+        Text(tr("Antecipa as trocas de malha em grupos compatíveis, um nível por vez. Em Mín., algumas transições ficam mais curtas e podem ficar visíveis. Reinicie o jogo.",
+            "Switches eligible groups to the next mesh earlier. Min shortens some transitions and may cause visible popping. Restart the game."), color = colors.textMuted)
         Text(tr("Resolução da cena", "Scene resolution"), color = colors.gold, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             for ((value, label) in listOf("720p" to "720p", "540p" to "540p", "360p" to "360p")) {

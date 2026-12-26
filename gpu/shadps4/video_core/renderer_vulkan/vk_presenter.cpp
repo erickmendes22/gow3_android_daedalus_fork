@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdio>
+#include "gow88_output.h"
 #include "common/debug.h"
 #include "common/elf_info.h"
 #include "common/io_file.h"
@@ -307,6 +309,7 @@ void Presenter::RecreateFrame(Frame* frame, u32 width, u32 height) {
     };
     auto view = Check<"create frame image view">(device.createImageView(view_info));
     frame->image_view = view;
+    frame->source_format = format;
     frame->width = width;
     frame->height = height;
 
@@ -540,6 +543,16 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     // the post process pass still sRGB encoded and has to be decoded there instead.
     pp_settings.srgb_input =
         attribute.attrib.pixel_format == Libraries::VideoOut::PixelFormat::A2R10G10B10Srgb;
+    if (native_android) {
+        static thread_local vk::Extent2D input88{}, output88{};
+        if (input88 != image_size || output88.width != frame->width || output88.height != frame->height) {
+            input88 = image_size;
+            output88 = vk::Extent2D{frame->width, frame->height};
+            std::fprintf(stderr, "GOW88 input=%ux%u post=%ux%u srgb=%d hdr=%d\n",
+                         image_size.width, image_size.height, frame->width, frame->height,
+                         int(pp_settings.srgb_input), int(frame->is_hdr));
+        }
+    }
     pp_pass.Render(cmdbuf, image_view, image_size, *frame, pp_settings);
     if (frame_dump) {
         // The presented image as the swapchain blit reads it (General after the pass).
@@ -803,18 +816,47 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
         cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands,
                                vk::PipelineStageFlagBits::eTransfer, vk::DependencyFlagBits::eByRegion,
                                {}, {}, pre_barriers);
-        const vk::ClearColorValue black{std::array<float, 4>{0.0f, 0.0f, 0.0f, 1.0f}};
-        cmdbuf.clearColorImage(swapchain_image, vk::ImageLayout::eTransferDstOptimal, black, color_range);
-        const vk::MemoryBarrier clear_done{
-            .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
-            .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
-        };
-        cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eTransfer,
-                               vk::DependencyFlagBits::eByRegion, clear_done, {}, {});
-        cmdbuf.blitImage(frame->image, vk::ImageLayout::eTransferSrcOptimal, swapchain_image,
-                         vk::ImageLayout::eTransferDstOptimal,
-                         MakeImageBlitFit(frame->width, frame->height, extent.width, extent.height),
-                         vk::Filter::eLinear);
+        const auto area = MakeImageBlitFit(frame->width, frame->height, extent.width, extent.height);
+#ifdef __ANDROID__
+        const bool full = Gow88::covers(area, extent.width, extent.height);
+        const bool direct = full && frame->width == extent.width && frame->height == extent.height &&
+                            !frame->is_hdr && frame->source_format == vk::Format::eR8G8B8A8Unorm &&
+                            frame->source_format == swapchain.GetSurfaceFormat().format;
+#else
+        constexpr bool full = false, direct = false;
+#endif
+#ifdef __ANDROID__
+        static thread_local int previous88 = -1;
+        const int mode88 = direct ? 2 : full ? 1 : 0;
+        if (previous88 != mode88) {
+            std::fprintf(stderr, "GOW88 output=%ux%u AHB=%ux%u copy=%d clear=%d\n",
+                         frame->width, frame->height, extent.width, extent.height, int(direct), int(!full));
+            previous88 = mode88;
+        }
+#endif
+        if (!full) {
+            const vk::ClearColorValue black{std::array<float, 4>{0.0f, 0.0f, 0.0f, 1.0f}};
+            cmdbuf.clearColorImage(swapchain_image, vk::ImageLayout::eTransferDstOptimal, black, color_range);
+            const vk::MemoryBarrier clear_done{
+                .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+                .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
+            };
+            cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eTransfer,
+                                   vk::DependencyFlagBits::eByRegion, clear_done, {}, {});
+        }
+        if (direct) {
+            const vk::ImageCopy copy{
+                .srcSubresource = MakeImageSubresourceLayers(),
+                .dstSubresource = MakeImageSubresourceLayers(),
+                .extent = {extent.width, extent.height, 1},
+            };
+            cmdbuf.copyImage(frame->image, vk::ImageLayout::eTransferSrcOptimal,
+                             swapchain_image, vk::ImageLayout::eTransferDstOptimal, copy);
+        } else {
+            cmdbuf.blitImage(frame->image, vk::ImageLayout::eTransferSrcOptimal,
+                             swapchain_image, vk::ImageLayout::eTransferDstOptimal,
+                             area, vk::Filter::eLinear);
+        }
         // gow3: the settings menu / FPS counter over the frame, at display resolution.
         const bool overlay = Gow3Overlay::Visible();
         const std::array post_barriers{

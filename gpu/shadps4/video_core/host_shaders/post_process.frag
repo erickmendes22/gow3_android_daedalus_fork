@@ -35,7 +35,9 @@ vec3 degamma(vec3 rgb) {
 
 void main() {
     vec4 color_linear = texture(texSampler, uv);
-    if (pp.hdr) {
+    // A 10-bit sRGB input is sampled as UNORM. At unit gamma the two
+    // transfer functions cancel, even when the input has been filtered.
+    if (pp.hdr || (pp.srgb_input && pp.gamma == 1.0)) {
         color = color_linear;
     } else {
         if (pp.srgb_input) color_linear.rgb = degamma(color_linear.rgb);

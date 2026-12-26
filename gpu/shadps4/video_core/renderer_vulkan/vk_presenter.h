@@ -37,6 +37,7 @@ struct Frame {
     u64 ready_tick;
     bool is_hdr{false};
     u8 id{};
+    vk::Format source_format{vk::Format::eUndefined};
 
 };
 

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "gow88_output.h"
 #include "video_core/gow_graphics_log.h"
 #include <bit>
 #include <cstdio>
@@ -1267,7 +1268,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     if (!bound) {
         return;
     }
-    const auto state = BeginRendering(pipeline);
+    auto state = BeginRendering(pipeline);
 
     if (!inputs_resolved) {
         ResolveVertexBuffers(pipeline, draw_prepared);
@@ -1380,6 +1381,13 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         draw_jitter = upscaler->Jitter();
     }
     UpdateDynamicState(pipeline, is_indexed);
+#ifdef __ANDROID__
+    if (state.num_color_attachments == 0 && !state.depth_stencil_attachment.image_view &&
+        pipeline->GetStage(Shader::SwStage::Vertex).pgm_hash == 0x7beef78d &&
+        !pipeline->GetStages()[u32(Shader::SwStage::Fragment)]) {
+        Gow88::boundEmpty(state, scheduler.GetDynamicState().scissors);
+    }
+#endif
     if (probe17.trace) ProbePass(pipeline, false, true);
     MarkPass(pipeline, state);
     const auto zpass_query = predication.PrepareDrawQuery();

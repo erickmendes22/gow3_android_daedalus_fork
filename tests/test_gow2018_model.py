@@ -19,7 +19,13 @@ class Geometry(unittest.TestCase):
             base=list(g.plan("60",resolution,"1"))
             edits=list(g.plan("60",resolution,"1",model=level))
             self.assertEqual([e for e in edits if e in base], base)
-            a,b=[e for e in edits if e not in base]
+            added=[e for e in edits if e not in base]
+            if level == "3":
+                site,old,new=added.pop()
+                self.assertEqual((site,len(old),len(new)),(0x2fc9bc,97,97))
+                mul=new.index(bytes.fromhex("c5e25c1d"))
+                self.assertEqual(site+mul+8+struct.unpack_from("<i",new,mul+4)[0],0xcedc20)
+            a,b=added
             self.assertEqual((a[0],len(a[2]),b[0],len(b[2])),(0x2fd43d,59,0x2ffef8,48))
             self.assertEqual(struct.unpack_from("<i",b[2],28)[0]+0x2fff18,g.LOD_SCALES[level][0])
             for addr,old,new in (a,b):

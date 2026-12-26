@@ -101,6 +101,14 @@ def plan(fps, resolution, low, fog="0", shadows="all", reflections="auto", ssr="
         yield 0x345b7d, bytes.fromhex('7506'), bytes.fromhex('6690')
     if model != "0":
         yield from model_lod(model)
+    # Minimum only. The native fade weight also enables submission of the
+    # following mesh. Narrow only a non-streamed interior blend, preserving
+    # the original final fade, streaming checks and both visibility tests.
+    # At 0x2fc9bc r15 holds 3*row, xmm3 the weight, xmm2 zero.
+    if model == "3":
+        yield 0x2fc9bc, bytes.fromhex(
+            "488b9db0feffff4584c90f99c04139d50f9ec1c5f82edac5fa111b75060f8bf5feffff08c10f85edfeffff8d4201488b8dc0feffff4898488d04400fb7448608488bb5b8feffff0fb704414c6314864c8d0486430fb7440266a8080f84b7feffff"), bytes.fromhex(
+            "488b9db0feffffc5fa111b4139d57e4b4584c97946c5f82eda7a02743e420fb744be14488b8dc0feffff0fb70441488bb5b8feffff4c6314864c8d0486430fb7440266a808751ac5e258dbc5e25c1d11129f00c5e25fdac5fa111be9b8feffff90")
     if low == '1':
         yield 0x3111bc,b'\x01',b'\x00'
         yield 0x420e5d,bytes.fromhex('8b0559810702'),bytes.fromhex('b80000803f90')
