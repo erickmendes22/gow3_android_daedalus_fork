@@ -81,12 +81,14 @@
          (ps_hash == 0x1001f50a && vs_hash == 0xcc6f5cb7) ||
          (ps_hash == 0x3fc2e8e7 && vs_hash == 0x8478bf93) ||
          (ps_hash == 0x5cadb8bf && vs_hash == 0x682fe85e) ||
-@@ -498,7 +503,8 @@
+@@ -498,7 +503,10 @@
  
      const auto binary_directory = Common::FS::GetUserPath(Common::FS::PathType::CacheDir) /
          Common::ElfInfo::Instance().GameSerial() /
 -        (coarse ? "pipeline-binaries-pairs56-2x2" : "pipeline-binaries");
-+        (Gow57::enabled() ? (coarse ? "pipeline-binaries-r57-coarse" : "pipeline-binaries-r57") :
++        (Gow57::enabled() && (Gow57::targeted87(vs_hash) || Gow57::targeted87(ps_hash)) ?
++         (coarse ? "pipeline-binaries-r87-coarse" : "pipeline-binaries-r87") :
++         Gow57::enabled() ? (coarse ? "pipeline-binaries-r57-coarse" : "pipeline-binaries-r57") :
 +         (coarse ? "pipeline-binaries-pairs56-2x2" : "pipeline-binaries"));
      auto [pipeline_result, pipe] =
          CreateCachedGraphicsPipeline(device, pipeline_cache, pipeline_info, key,

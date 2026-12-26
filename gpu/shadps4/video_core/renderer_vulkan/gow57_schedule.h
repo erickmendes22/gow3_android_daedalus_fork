@@ -185,9 +185,64 @@ inline bool remap58(std::vector<W>& code) {
     return true;
 }
 
+// R87 runs after the original schedule, including on disk-cache warmup.
+// Both signatures include the entire module, including descriptor layout.
+// A permutation or scheduler change must leave the previous code intact.
+struct Profile87 { W shader, words, mode; uint64_t before, after; };
+inline constexpr Profile87 profiles87[] = {
+    {0x02cd57bbu, 8684, 196673, 0x5444b3d726860467ull, 0x94c4671036091e93ull},
+    {0x02cd57bbu, 8684, 196673, 0x5b7095ad36cb0b8aull, 0x36629d6f91042a06ull},
+    {0x02cd57bbu, 8684, 196673, 0xa2841d3c592ebba0ull, 0x6eb2d3f4d6f5d736ull},
+    {0x02cd57bbu, 8684, 196673, 0xa8af404171ecf2e6ull, 0x70db486c01d54f82ull},
+    {0x02cd57bbu, 8684, 196673, 0xe4ba97dc0892578eull, 0xff0ff10abf1e374aull},
+    {0x02cd57bbu, 8684, 196673, 0xf997cf150e26469dull, 0x5177c7db38c826a9ull},
+    {0x2213b4bau, 14457, 196609, 0x33b504f3641bf5cfull, 0x3a74e2770007d5a9ull},
+    {0x58713bf8u, 2055, 524353, 0x10ee988e553d30adull, 0xce5d61069b5d0c65ull},
+    {0x719ac81du, 4835, 65580, 0x03d2dce1748e7c24ull, 0x8c6e1e38c5a63b30ull},
+    {0x9ba4b2a3u, 3692, 524332, 0x4c6b742cc3312888ull, 0x5810cc59dd6d5344ull},
+    {0xa8f70e3bu, 3680, 65537, 0x66716c5bdae677cfull, 0x3fe4fcd5ae793bcbull},
+    {0xac0cf907u, 3857, 131137, 0x1912ae9324cff347ull, 0x814930c7d2cac9cdull},
+    {0xad3e8d87u, 11321, 44, 0x2f9628de467c5889ull, 0x5af60685b60cacd9ull},
+    {0xad3e8d87u, 11321, 44, 0x46f6a5c8fc54bd8dull, 0xfeede854defaaf05ull},
+    {0xc6d0b871u, 9274, 131116, 0x81d1fce15b085409ull, 0x07da366779dfc63bull},
+    {0xc8c22d99u, 15660, 65601, 0x134d716997869908ull, 0x11ecfc48049f0efcull},
+    {0xf50915d7u, 4171, 65601, 0x91ab3b08b7787a00ull, 0xf0239c4b7ff9e22eull},
+};
+inline uint64_t fingerprint87(const std::vector<W>& code) {
+    uint64_t value = 14695981039346656037ull;
+    for (W word : code) value = (value ^ word) * 1099511628211ull;
+    return value;
+}
+inline bool targeted87(uint64_t id) {
+    for (const auto& row : profiles87) if (id == row.shader) return true;
+    return false;
+}
+inline bool try87(std::vector<W>& code, uint64_t id, const Profile87& row) {
+    if (id != row.shader || code.size() != row.words ||
+        fingerprint87(code) != row.before) return false;
+    auto next = code;
+    if (!order(next, row.mode) || fingerprint87(next) != row.after) return false;
+    code.swap(next);
+    return true;
+}
+inline bool apply87(std::vector<W>& code, uint64_t id) {
+    if (!enabled()) return false;
+    for (const auto& row : profiles87) {
+        if (!try87(code, id, row)) continue;
+        static std::atomic<unsigned> hits{};
+        const auto count = hits.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (count <= 32 || !(count % 128))
+            std::fprintf(stderr, "GOW87 optimized=%u shader=%08x words=%zu mode=%u\n",
+                         count, W(id), code.size(), row.mode);
+        return true;
+    }
+    return false;
+}
+
 inline bool candidate(uint64_t id) {
     if (tiles58(id)) return true;
     if(!enabled())return false;
+    if (targeted87(id)) return true;
     for(auto entry:entries)if(entry.shader==id)return true;
     return false;
 }
@@ -208,8 +263,10 @@ inline void prepare(std::vector<W>& code,uint64_t id) {
             code.swap(copy);
             std::fprintf(stderr,"GOW57 schedule shader=%08x mode=%u words=%zu\n",entry.shader,entry.mode,code.size());
         }
+        apply87(code, id);
         return;
     }
+    if (apply87(code, id)) return;
     static std::atomic<unsigned> misses{};
     if(misses.fetch_add(1,std::memory_order_relaxed)<32)
         std::fprintf(stderr,"GOW57 original shader=%08x words=%zu\n",W(id),code.size());
