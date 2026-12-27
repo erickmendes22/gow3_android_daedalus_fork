@@ -9,6 +9,8 @@ api=${GOW3_BIONIC_API:-30}
 out=$PWD/out/bionic
 fex=${GOW3_FEX_SOURCE:-$PWD/third_party/FEX}
 unset CFLAGS CXXFLAGS CPPFLAGS LDFLAGS CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH CMAKE_PREFIX_PATH
+# FEX wraps clang with its own ccache command. Do not prepend a second launcher.
+unset CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER
 cmake -S "$fex" -B "$out/fex" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM="android-$api" -DANDROID_STL=c++_shared \
