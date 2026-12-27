@@ -9,6 +9,8 @@
 #include <cstring>
 #include <string>
 #include <xxhash.h>
+#include <chrono>
+#include "gow_flash_scan.h"
 #include "video_core/renderer_vulkan/ui_composition.h"
 #include "gow3_toggles.h"
 #include "video_core/renderer_vulkan/vk_frame_capture.h"
@@ -44,13 +46,21 @@ struct Probe17 {
     std::string dir;
     u64 start{}, polled{}, lastTarget{}, lastShader{};
     u32 input{}, event{}, count{}, compute{}, geometry{}, display{};
-    u64 probeShader{};
+    u64 probeShader{}, sampleFlip{~u64{0}};
+    u32 flipBase{};
     unsigned alphaHalf{}, alphaFull{}, additive{}, opaqueFx{};
-    bool done{};
+    bool done{}, temporal{};
+    std::chrono::steady_clock::time_point started{};
+    // Keep detailed bindings bounded, then follow fixed landmarks for 90 flips.
+    void BeginSequence() {
+        temporal=true;
+        std::fprintf(trace,"sequence start event=%u grids=%u\n",event,count);
+    }
     void Poll(Scheduler& scheduler) {
         if (done) return;
         const auto flip = FrameCapture::FlipCount();
-        if (trace && (flip >= start+2 || event >= 16000)) {
+        if (trace && !temporal && (flip >= start+2 || event >= 16000)) BeginSequence();
+        if (trace && (flip >= start+92 || event >= 500000)) {
             std::fprintf(trace,"end events=%u grids=%u flips=%llu\n",event,count,
                          (unsigned long long)(flip-start));
             std::fclose(trace);
@@ -69,6 +79,7 @@ struct Probe17 {
         polled=flip;
         static const char* root=std::getenv("GOW2018_CAPTURE_DIR");
         if (!root || std::remove((std::string(root)+"/request").c_str())!=0) return;
+        started=std::chrono::steady_clock::now();
         dir=root;
         trace=std::fopen((dir+"/passes.txt").c_str(),"w");
         if (!trace) return;
@@ -79,7 +90,7 @@ struct Probe17 {
     void Grid(const Instance& device, Scheduler& scheduler, VideoCore::Image& im,
               const char* label) {
         const u32 w=im.info.size.width,h=im.info.size.height;
-        if (!trace || count>=64 || !im.backing || im.backing->num_samples!=1 ||
+        if (!trace || count>=874 || count-flipBase>=(temporal ? 9u : 32u) || !im.backing || im.backing->num_samples!=1 ||
             !im.backing->subresource_states.empty() || im.info.props.is_depth ||
             im.info.props.is_volume || im.info.props.is_block || im.scene_proxy ||
             w<480 || w>2048 || h<270 || h>1200 || w*10<h*14 || w*10>h*22 ||
@@ -136,13 +147,19 @@ struct Probe17 {
         cmd.pipelineBarrier2({.memoryBarrierCount=1,.pMemoryBarriers=&host,
                               .imageMemoryBarrierCount=1,.pImageMemoryBarriers=&barrier});
         const auto name=std::to_string(++count)+".raw";
-        std::fprintf(trace,"  grid %s %s addr=%llx %ux%u format=%s bpp=%u\n",name.c_str(),label,
-            (unsigned long long)im.info.guest_address,w,h,vk::to_string(fmt).c_str(),bpp);
+        const auto rel=sampleFlip-start;
+        const auto us=std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now()-started).count();
+        const bool scan=temporal && std::strcmp(label,"display")==0;
+        const auto gridId=count;
+        std::fprintf(trace,"  grid %s %s addr=%llx %ux%u format=%s bpp=%u flip=%llu event=%u shader=%llx cpu_us=%lld\n",name.c_str(),label,
+            (unsigned long long)im.info.guest_address,w,h,vk::to_string(fmt).c_str(),bpp,
+            (unsigned long long)rel,event,(unsigned long long)probeShader,(long long)us);
         std::fflush(trace);
         const auto eventId=event;
         const auto shaderId=probeShader;
         const auto addr=im.info.guest_address;
-        scheduler.DeferPriorityOperation([=,file=dir+"/"+name] {
+        scheduler.DeferPriorityOperation([=,file=dir+"/"+name,csv=dir+"/flashes.csv",brief=temporal] {
             if (vmaInvalidateAllocation(alloc,mem,0,VK_WHOLE_SIZE)==VK_SUCCESS) {
                 std::array<unsigned char,96*54*8> grid;
                 for (u32 y=0;y<54;++y) for(u32 x=0;x<96;++x)
@@ -152,6 +169,20 @@ struct Probe17 {
                 if (auto* f=std::fopen(file.c_str(),"wb")) {
                     const auto written=std::fwrite(grid.data(),bpp,96*54,f);
                     saved=std::fclose(f)==0 && written==96*54;
+                }
+                if (scan && saved) {
+                    const bool ten=fmt==vk::Format::eA2B10G10R10UnormPack32 ||
+                                   fmt==vk::Format::eA2R10G10B10UnormPack32;
+                    const bool bgra=fmt==vk::Format::eB8G8R8A8Unorm || fmt==vk::Format::eB8G8R8A8Srgb;
+                    if (ten || bgra || fmt==vk::Format::eR8G8B8A8Unorm || fmt==vk::Format::eR8G8B8A8Srgb) {
+                        static GowFlashScan history;
+                        history.Push(csv.c_str(),rel,gridId,grid.data(),ten,
+                                     bgra || fmt==vk::Format::eA2R10G10B10UnormPack32);
+                    }
+                }
+                if (brief) {
+                    vmaDestroyBuffer(alloc,buf,mem);
+                    return;
                 }
                 // Independent small backup in android-game.log if a ZIP is interrupted.
                 constexpr char hex[]="0123456789abcdef";
@@ -178,6 +209,14 @@ Probe17 probe17;
 void Rasterizer::ProbePass(const Pipeline* pipeline, bool indirect, bool before) {
     auto& p=probe17;
     if (!p.trace) return;
+    const u64 flip101=FrameCapture::FlipCount();
+    if (before && p.sampleFlip!=flip101) {
+        p.sampleFlip=flip101;
+        p.flipBase=p.count;
+        p.geometry=p.display=p.input=p.compute=0;
+        p.alphaHalf=p.alphaFull=p.additive=p.opaqueFx=0;
+        p.lastTarget=p.lastShader=0;
+    }
     const bool cs=pipeline->IsCompute();
     const auto* stage=cs ? &pipeline->GetStage(Shader::SwStage::Compute)
                          : pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
@@ -186,6 +225,65 @@ void Rasterizer::ProbePass(const Pipeline* pipeline, bool indirect, bool before)
     const auto& regs=Regs();
     const bool blend=!cs && regs.blend_control[0].enable;
     const bool quad=!cs && !indirect && regs.num_indices<=6;
+    if (p.temporal) {
+        if (before) ++p.event;
+        // Match the lighting inputs by format, not a rotating guest address.
+        if (cs && indirect && before && !p.compute) {
+            VideoCore::Image *color=nullptr, *normal=nullptr, *depth=nullptr;
+            for (auto id : bound_images) {
+                if (!id) continue;
+                auto& im=texture_cache.GetImage(id);
+                if (!im.backing || im.binding.is_target ||
+                    (im.backing->state.access_mask & vk::AccessFlagBits2::eShaderWrite)) continue;
+                switch (im.info.pixel_format) {
+                case vk::Format::eR8G8B8A8Unorm: if (!color) color=&im; break;
+                case vk::Format::eA2B10G10R10UnormPack32: normal=&im; break;
+                case vk::Format::eR32Sfloat: depth=&im; break;
+                default: break;
+                }
+            }
+            if (color && normal && depth) {
+                p.Grid(instance,scheduler,*color,"lighting-color");
+                p.Grid(instance,scheduler,*normal,"lighting-normal");
+                p.Grid(instance,scheduler,*depth,"lighting-scalar");
+                ++p.compute;
+            }
+        }
+        if (!quad || blend || !regs.color_buffers[0] || !cb_descs[0].first ||
+            std::find(bound_images.begin(),bound_images.end(),cb_descs[0].first)==bound_images.end()) return;
+        auto& out=texture_cache.GetImage(cb_descs[0].first);
+        if (!p.display && !before && FrameCapture::IsDisplayBuffer(out.info.guest_address)) {
+            const auto n=p.count;
+            p.Grid(instance,scheduler,out,"display");
+            if (n!=p.count) ++p.display;
+        }
+        if (!before || p.input) return;
+        // The scene compositor consumes full and half resolution HDR layers.
+        VideoCore::Image* full[2]{};
+        VideoCore::Image* half[3]{};
+        unsigned nf=0,nh=0;
+        for (auto id : bound_images) {
+            if (!id || id==cb_descs[0].first) continue;
+            auto& im=texture_cache.GetImage(id);
+            if (!im.backing || im.binding.is_target ||
+                im.info.pixel_format!=vk::Format::eR16G16B16A16Sfloat ||
+                (im.backing->state.access_mask & vk::AccessFlagBits2::eShaderWrite)) continue;
+            const auto& sz=im.info.size;
+            if (nf<2 && sz.width==out.info.size.width && sz.height==out.info.size.height)
+                full[nf++]=&im;
+            if (nh<3 && sz.width*2==out.info.size.width && sz.height*2==out.info.size.height)
+                half[nh++]=&im;
+        }
+        if (nf==2 && nh>=2) {
+            p.Grid(instance,scheduler,*full[0],"hdr-full0");
+            p.Grid(instance,scheduler,*full[1],"hdr-full1");
+            p.Grid(instance,scheduler,*half[0],"hdr-half0");
+            p.Grid(instance,scheduler,*half[1],"hdr-half1");
+            if (nh==3) p.Grid(instance,scheduler,*half[2],"hdr-half2");
+            ++p.input;
+        }
+        return;
+    }
     if (before) {
         ++p.event;
         std::fprintf(p.trace,"#%u flip=%llu %s indirect=%d shader=%llx vs=%llx indices=%u blend=%d depth=%d\n",
@@ -204,7 +302,7 @@ void Rasterizer::ProbePass(const Pipeline* pipeline, bool indirect, bool before)
             auto& im=texture_cache.GetImage(id);
             if (im.info.size.width<320 || !im.backing) continue;
             ++inputs;
-            if (quad && !im.binding.is_target && p.input<9 &&
+            if (quad && !im.binding.is_target && p.input<8 &&
                 im.backing->state.layout==vk::ImageLayout::eShaderReadOnlyOptimal) {
                 const u32 n=p.count;
                 p.Grid(instance,scheduler,im,"draw-input");
@@ -217,7 +315,7 @@ void Rasterizer::ProbePass(const Pipeline* pipeline, bool indirect, bool before)
         }
     }
     if (cs) {
-        if (!before && p.compute<18) {
+        if (!before && p.compute<5) {
             for (auto id : bound_images) {
                 if (!id) continue;
                 auto& im=texture_cache.GetImage(id);
@@ -235,7 +333,7 @@ void Rasterizer::ProbePass(const Pipeline* pipeline, bool indirect, bool before)
     const auto address=im.info.guest_address;
     // Capture normals before the first suspect draw and after draws 1, 5
     // and 10. Keep space for the final display samples.
-    if (indirect && !blend && p.count<46 &&
+    if (indirect && !blend && p.count-p.flipBase<30 &&
         pipeline->GetStage(Shader::SwStage::Vertex).pgm_hash==0xe8a67d22ULL &&
         cb_descs[1].first && std::find(bound_images.begin(),bound_images.end(),cb_descs[1].first)!=bound_images.end()) {
         const unsigned n=before ? p.opaqueFx : ++p.opaqueFx;
@@ -243,7 +341,7 @@ void Rasterizer::ProbePass(const Pipeline* pipeline, bool indirect, bool before)
             p.Grid(instance,scheduler,texture_cache.GetImage(cb_descs[1].first),
                    before?"geometry-before":"geometry-after");
     }
-    if (indirect && !before && blend && p.count<46) {
+    if (indirect && !before && blend && p.count-p.flipBase<30) {
         const u64 vs=pipeline->GetStage(Shader::SwStage::Vertex).pgm_hash;
         if (vs==0x9b0fd24cULL || vs==0x236866f4ULL) {
             const bool add=vs==0x236866f4ULL;
@@ -257,7 +355,7 @@ void Rasterizer::ProbePass(const Pipeline* pipeline, bool indirect, bool before)
     }
     const bool screen=FrameCapture::IsDisplayBuffer(address);
     const bool change=p.lastTarget!=address || p.lastShader!=shader;
-    if (change && (screen || quad || p.geometry<8) && (screen ? p.display<18 : p.count<46)) {
+    if (change && (screen || quad || p.geometry<3) && (screen ? p.display<2 : p.count-p.flipBase<30)) {
         if (!before || (quad && blend)) {
             const u32 n=p.count;
             p.Grid(instance,scheduler,im,before?"pre-blend":screen?"display":"draw-out");
@@ -1528,8 +1626,14 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
     bool badGeometry=false;
     // R21 events 464..473. Avoid rendering this effect with a null vertex
     // texture. Leave devices supporting the full array on their normal path.
-    if (vs.pgm_hash==0xe8a67d22ULL && !blend0.enable && Regs().depth_control.depth_enable &&
-        std::popcount(pipeline->GetGraphicsKey().mrt_mask)>=4 && !vs.images.empty()) {
+    const bool opaque101 = vs.pgm_hash==0xe8a67d22ULL && !blend0.enable &&
+        std::popcount(pipeline->GetGraphicsKey().mrt_mask)>=4;
+    // The remaining indirect alpha variants also use the 4096-layer
+    // vertex table. Never issue displaced geometry with a null table.
+    const bool alpha101 = (vs.pgm_hash==0x16a91f6dULL || vs.pgm_hash==0xc21a33dcULL) &&
+        blend0.enable && u32(blend0.color_src_factor)==1 &&
+        u32(blend0.color_dst_factor)==5 && u32(blend0.color_func)==0;
+    if ((opaque101 || alpha101) && Regs().depth_control.depth_enable && !vs.images.empty()) {
         GowGraphicsLog::geometryCandidates.fetch_add(1,std::memory_order_relaxed);
         const auto* prepared=FindPreparedStage(vs);
         const auto tex=prepared ? prepared->image_sharps[0] : vs.images[0].GetSharp(vs);
@@ -1602,7 +1706,7 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
     UpdateDynamicState(pipeline, is_indexed);
     if (probe17.trace) {
         ProbePass(pipeline, true, true);
-        if (group || vs.pgm_hash==0xe8a67d22ULL)
+        if (!probe17.temporal && (group || opaque101 || alpha101))
             std::fprintf(probe17.trace,"  effect group=%u filtered=%d badGeometry=%d\n",
                          badGeometry ? 3u : group,int(filtered),int(badGeometry));
     }
@@ -2092,13 +2196,16 @@ void Rasterizer::EmitVertexBuffers() {
     }
     const auto buffers = scheduler.RecordData(std::span<const vk::Buffer>{v.host_buffers.data(), num_buffers});
     const auto offsets = scheduler.RecordData(std::span<const vk::DeviceSize>{v.host_offsets.data(), num_buffers});
+    // The Vulkan buffer is a shared arena. Limit each attribute fetch to
+    // its guest stream, including when setVertexInputEXT supplies strides.
+    const auto sizes = scheduler.RecordData(std::span<const vk::DeviceSize>{v.host_sizes.data(), num_buffers});
     if (dynamic_input) {
-        scheduler.Record([num_buffers, buffers, offsets](vk::CommandBuffer cmdbuf) {
-            cmdbuf.bindVertexBuffers(0, num_buffers, buffers.data(), offsets.data());
+        scheduler.Record([num_buffers, buffers, offsets, sizes](vk::CommandBuffer cmdbuf) {
+            cmdbuf.bindVertexBuffers2(0, num_buffers, buffers.data(), offsets.data(),
+                                      sizes.data(), nullptr);
         });
         return;
     }
-    const auto sizes = scheduler.RecordData(std::span<const vk::DeviceSize>{v.host_sizes.data(), num_buffers});
     const auto strides = scheduler.RecordData(std::span<const vk::DeviceSize>{v.host_strides.data(), num_buffers});
     scheduler.Record([num_buffers, buffers, offsets, sizes, strides](vk::CommandBuffer cmdbuf) {
         cmdbuf.bindVertexBuffers2(0, num_buffers, buffers.data(), offsets.data(), sizes.data(),
@@ -2165,6 +2272,7 @@ void Rasterizer::ResolveVertexBuffers(const GraphicsPipeline* pipeline,
         VAddr end_address;
         const VideoCore::Buffer* buffer;
         u64 offset;
+        u64 available{};
 
         [[nodiscard]] size_t GetSize() const {
             return end_address - base_address;
@@ -2205,6 +2313,8 @@ void Rasterizer::ResolveVertexBuffers(const GraphicsPipeline* pipeline,
     // Map buffers for merged ranges
     for (auto& range : ranges_merged) {
         const u64 size = memory->ClampRangeSize(range.base_address, range.GetSize());
+        range.available = size;
+        if (!size) continue;
         std::tie(range.buffer, range.offset) =
             buffer_cache.ObtainBuffer(range.base_address, size, false);
         CheckInputRead(range.buffer, range.offset, size, vk::AccessFlagBits2::eVertexAttributeRead);
@@ -2225,14 +2335,38 @@ void Rasterizer::ResolveVertexBuffers(const GraphicsPipeline* pipeline,
                                    buffer.base_address < range.end_address;
                         });
             ASSERT(host_buffer_info != ranges_merged.cend());
-            host_buffers.emplace_back(host_buffer_info->buffer->Handle());
-            host_offsets.push_back(host_buffer_info->offset + buffer.base_address -
-                                   host_buffer_info->base_address);
+            const auto& range = *host_buffer_info;
+            const u64 delta = buffer.base_address - range.base_address;
+            const u64 requested = buffer.GetSize();
+            // A merged range may have crossed a hole. Resolve each affected
+            // stream independently so that valid data past the hole survives.
+            const VideoCore::Buffer* backing = nullptr;
+            u64 offset = 0, bytes = 0;
+            if (delta <= range.available && requested <= range.available - delta) {
+                backing = range.buffer;
+                offset = range.offset + delta;
+                bytes = requested;
+            } else {
+                bytes = memory->ClampRangeSize(buffer.base_address, requested);
+                if (bytes) {
+                    std::tie(backing, offset) =
+                        buffer_cache.ObtainBuffer(buffer.base_address, bytes, false);
+                    CheckInputRead(backing, offset, bytes, vk::AccessFlagBits2::eVertexAttributeRead);
+                }
+            }
+            if (backing && offset < backing->SizeBytes()) {
+                bytes = std::min<u64>(bytes, backing->SizeBytes() - offset);
+            } else {
+                bytes = 0;
+            }
+            host_buffers.emplace_back(bytes ? backing->Handle() : vk::Buffer{});
+            host_offsets.push_back(bytes ? offset : 0);
+            host_sizes.push_back(bytes);
         } else {
             host_buffers.emplace_back(VK_NULL_HANDLE);
             host_offsets.push_back(0);
+            host_sizes.push_back(0);
         }
-        host_sizes.push_back(buffer.GetSize());
         host_strides.push_back(buffer.GetStride());
     }
 

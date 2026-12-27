@@ -31,6 +31,7 @@ std::mutex Scheduler::submit_mutex;
 
 Scheduler::Scheduler(const Instance& instance, bool threaded_recording)
     : instance{instance}, work_semaphore{instance}, command_pool{instance, &work_semaphore} {
+    render_state = {};
     // gow3: GOW3_VK_RECORD_THREAD=0 records on the calling thread.
     const char* env = std::getenv("GOW3_VK_RECORD_THREAD");
     if (threaded_recording && !(env && env[0] == '0')) {
@@ -58,7 +59,31 @@ Scheduler::~Scheduler() {
 #endif
 }
 
+// A new dynamic rendering scope may load the previous attachments without
+// a layout transition. Store/load requires an explicit dependency even
+// when the draw that broke the scope only needed a buffer barrier.
+static unsigned ReloadMask101(const RenderState& prev, const RenderState& next) {
+    unsigned mask = 0;
+    const auto& a = prev.depth_stencil_attachment;
+    const auto& b = next.depth_stencil_attachment;
+    if (b.image_view && a.image_view == b.image_view && a.image_layout == b.image_layout &&
+        ((a.has_depth && b.has_depth && !b.depth_clear) ||
+         (a.has_stencil && b.has_stencil && !b.stencil_clear)))
+        mask |= 2;
+    for (u32 i = 0; i < next.num_color_attachments; ++i) {
+        const auto& dst = next.color_attachments[i];
+        if (!dst.image_view || dst.is_clear) continue;
+        for (u32 j = 0; j < prev.num_color_attachments; ++j) {
+            const auto& src = prev.color_attachments[j];
+            if (src.image_view == dst.image_view && src.image_layout == dst.image_layout)
+                return mask | 1;
+        }
+    }
+    return mask;
+}
+
 void Scheduler::BeginRendering(const RenderState& new_state) {
+    const unsigned mask101 = ReloadMask101(render_state, new_state);
     if (is_rendering && render_state == new_state) {
         return;
     }
@@ -66,6 +91,26 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
     is_rendering = true;
     render_state = new_state;
 
+    if (mask101) {
+        Record([mask101](vk::CommandBuffer cmd) {
+            vk::MemoryBarrier2 barrier{};
+            if (mask101 & 1) {
+                barrier.srcStageMask |= vk::PipelineStageFlagBits2::eColorAttachmentOutput;
+                barrier.srcAccessMask |= vk::AccessFlagBits2::eColorAttachmentWrite;
+                barrier.dstAccessMask |= vk::AccessFlagBits2::eColorAttachmentRead;
+            }
+            if (mask101 & 2) {
+                barrier.srcStageMask |= vk::PipelineStageFlagBits2::eEarlyFragmentTests |
+                                        vk::PipelineStageFlagBits2::eLateFragmentTests;
+                barrier.srcAccessMask |= vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
+                barrier.dstAccessMask |= vk::AccessFlagBits2::eDepthStencilAttachmentRead;
+            }
+            barrier.dstStageMask = barrier.srcStageMask;
+            barrier.dstAccessMask |= barrier.srcAccessMask;
+            cmd.pipelineBarrier2({.dependencyFlags=vk::DependencyFlagBits::eByRegion,
+                                  .memoryBarrierCount=1, .pMemoryBarriers=&barrier});
+        });
+    }
     std::array<vk::RenderingAttachmentInfo, 8> color_attachments;
     for (u32 i = 0; i < render_state.num_color_attachments; ++i) {
         const auto& cb = render_state.color_attachments[i];

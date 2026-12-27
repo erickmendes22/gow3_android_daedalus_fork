@@ -237,7 +237,7 @@ index 2fe15a1..8de8015 100644
 +                        ReadOnly92(pipeline);
      if (probe17.trace) {
          ProbePass(pipeline, true, true);
-         if (group || vs.pgm_hash==0xe8a67d22ULL)
+         if (!probe17.temporal && (group || opaque101 || alpha101))
 @@ -1649,7 +1687,8 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
      }
      MarkPass(pipeline, state);

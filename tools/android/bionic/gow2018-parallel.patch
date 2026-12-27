@@ -1212,8 +1212,16 @@ diff --git a/gpu/shadps4/video_core/gow_graphics_log.h b/gpu/shadps4/video_core/
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
-@@ -52,6 +52,7 @@
-         if (trace && (flip >= start+2 || event >= 16000)) {
+@@ -54,6 +54,7 @@
+     void BeginSequence() {
+         temporal=true;
++        GowGraphicsLog::TraceStop();
+         std::fprintf(trace,"sequence start event=%u grids=%u\n",event,count);
+     }
+     void Poll(Scheduler& scheduler) {
+         if (done) return;
+@@ -61,6 +62,7 @@
+         if (trace && (flip >= start+92 || event >= 500000)) {
              std::fprintf(trace,"end events=%u grids=%u flips=%llu\n",event,count,
                           (unsigned long long)(flip-start));
 +            GowGraphicsLog::TraceStop();
