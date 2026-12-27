@@ -167,11 +167,15 @@ static ABI __attribute__((noreturn)) void stack_fail(void) {
 static ABI void *guest_memset(void *dst, int value, size_t size) {
     atomic_fetch_add_explicit(&memory_calls,1,memory_order_relaxed); return memset(dst, value, size);
 }
+static void trace_large_copy106(const char *op, void *dst, const void *src, size_t size) {
+    if (size >= (1ULL << 30))
+        fprintf(stderr,"GOW106 large %s dst=%p src=%p bytes=%zu\n",op,dst,src,size);
+}
 static ABI void *guest_memcpy(void *dst, const void *src, size_t size) {
-    atomic_fetch_add_explicit(&memory_calls,1,memory_order_relaxed); return memcpy(dst, src, size);
+    atomic_fetch_add_explicit(&memory_calls,1,memory_order_relaxed); trace_large_copy106("memcpy",dst,src,size); return memcpy(dst, src, size);
 }
 static ABI void *guest_memmove(void *dst, const void *src, size_t size) {
-    atomic_fetch_add_explicit(&memory_calls,1,memory_order_relaxed); return memmove(dst, src, size);
+    atomic_fetch_add_explicit(&memory_calls,1,memory_order_relaxed); trace_large_copy106("memmove",dst,src,size); return memmove(dst, src, size);
 }
 static ABI int guest_memcmp(const void *a, const void *b, size_t size) {
     atomic_fetch_add_explicit(&memory_calls,1,memory_order_relaxed); return memcmp(a, b, size);

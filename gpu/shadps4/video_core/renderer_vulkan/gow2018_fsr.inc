@@ -250,6 +250,8 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
     // color for the guest HUD and the presenter's existing sRGB decode.
     const auto display = vk::Image(out.image);
     barrier(output,general,vk::ImageLayout::eTransferSrcOptimal,vk::AccessFlagBits2::eTransferRead);
+    out.capture106 = Capture106::Save(instance,scheduler,cmd,output,vk::ImageLayout::eTransferSrcOptimal,
+        vk::Format::eR16G16B16A16Sfloat,ow,oh,true,"fsr31",info.frameId+1) ? info.frameId+1 : 0;
     barrier(display,undefined,vk::ImageLayout::eTransferDstOptimal,vk::AccessFlagBits2::eTransferWrite);
     vk::ImageBlit region{};
     region.srcSubresource = region.dstSubresource = vk::ImageSubresourceLayers{vk::ImageAspectFlagBits::eColor,0,0,1};

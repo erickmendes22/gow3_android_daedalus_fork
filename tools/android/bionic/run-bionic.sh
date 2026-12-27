@@ -131,12 +131,22 @@ if { [ "$action" = game ] || [ "$action" = precompile ]; } && [ "$turnip" = cust
 fi
 export GOW3_ANDROID_INPUT=1 GOW3_PAD_FILE="$base/android-pad.state" GOW3_PAD_QUIET=1
 export GOW3_IME_FILE="$base/ime.request" GOW3_AUDIO_FIFO="$base/audio.fifo"
-# The sky SPIR-V embeds the input extent. Never warm a binary generated
-# for a different preset, even with the system driver or after recovery.
-if [ "${GOW2018_FSR:-0}" = 1 ]; then
-    fsr_root="$files/gpu-fsr31/${driver_key:-system}/${level:-0}/$selection-$resolution"
-    export GOW3_GPU_USER_DIR="$fsr_root/runtime" MESA_SHADER_CACHE_DIR="$fsr_root/mesa"
+# R106: all persistent GPU data, including native and offline preparation.
+if [ "$action" = game ] || [ "$action" = precompile ]; then
+    if [ "$turnip" = system ]; then
+        identity=$(getprop ro.vendor.build.fingerprint || true)
+        identity="system-$identity-$(getprop ro.build.fingerprint || true)"
+    else
+        identity=$(sha256sum "$GOW3_VULKAN_DRIVER") || exit 2
+        identity="$turnip-${driver_key:-bundled}-$identity"
+    fi
+    key=$(printf '%s\n' "$identity" "${selection:-720p}" "${resolution:-720p}" "${GOW3_OUTPUT_RES:-native}" "${level:-0}" | sha256sum)
+    key=${key%% *}
+    [ "${#key}" = 64 ] || exit 2
+    root106="$files/gpu-r106/$key"
+    export GOW3_GPU_USER_DIR="$root106/runtime" MESA_SHADER_CACHE_DIR="$root106/mesa"
     mkdir -p "$GOW3_GPU_USER_DIR" "$MESA_SHADER_CACHE_DIR"
+    echo "GOW106 GPU cache key=$key preset=${selection:-720p} driver=$turnip"
 fi
 export GOW3_PRESENT_SOCKET="$base/present.sock"
 export GOW3_BACKGROUND_WARMUP=0
@@ -182,7 +192,7 @@ export GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-1024}"
 [ -r "$runtime/parallel/libgow3gpu.so" ] || { echo 'Missing graphics runtime' >&2; exit 2; }
 export LD_LIBRARY_PATH="$runtime/parallel:$LD_LIBRARY_PATH"
 echo "GOW2018 readback: mode=$GOW3_READBACKS linearImages=$GOW3_READBACK_LINEAR asyncFault=$GOW2018_ASYNC_FAULT prefetch=$GOW2018_PREFETCH balanced=$GOW2018_BALANCED lightMask=$GOW2018_LIGHT_MASK hdrPipeline=$GOW2018_HDR_PIPELINE"
-echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R105-isolated"
+echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R106-isolated"
 echo "GOW2018 CPU memory fault window: ${GOW3_FAULT_WINDOW} KiB (scene-calibrated; override for A/B)"
 echo "GOW61 CPU counters: trace=$GOW61_TRACE (set GOW61_TRACE=1 to collect per-draw push/descriptor counts)"
 export GOW2018_FILTER_GEOMETRY=1 GOW3_DEFERRED_READBACK=1 GOW2018_WAIT_SITES=1

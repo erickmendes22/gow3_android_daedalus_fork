@@ -493,6 +493,7 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
 #endif
 
     if (on_submit) {
+        info.prior_draw_tick = signal_value > 1 ? signal_value - 1 : 0;
         on_submit(info);
     }
 

@@ -124,6 +124,7 @@ public:
         vk::Image image;
         vk::Format format;
         u32 width, height;
+        u64 capture106{};
     };
     bool DisplayOverride(VAddr address, Display& display);
 
@@ -280,6 +281,7 @@ private:
         vk::Format format{};
         u32 width = 0, height = 0;
         bool valid = false;
+        u64 capture106{};
     };
     std::mutex display_mutex;
     std::unordered_map<VAddr, DisplayImage> displays;

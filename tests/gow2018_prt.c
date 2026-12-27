@@ -272,7 +272,7 @@ int main(void) {
     assert(!munmap(busy,180224));
     // A failed stream reservation releases the boot page. Conversely a
     // busy boot page rejects the layout without displacing its owner.
-    void *fixed=(void*)0x4f80000000ULL;
+    void *fixed=(void*)0x4b80000000ULL;
     const int anon=MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE;
     assert(mmap(fixed,65536,PROT_READ|PROT_WRITE,anon,-1,0)==fixed);
     memset(fixed,0x5c,65536);
@@ -290,7 +290,7 @@ int main(void) {
     assert(!full_prt_window(0x2000004000ULL, GOW_PRT_REQUIRED_HI));
     assert(!full_prt_window(GOW_PRT_REQUIRED_LO, GOW_PRT_REQUIRED_HI-16384));
     assert(!full_prt_window(0x21b0000000ULL, GOW_PRT_REQUIRED_HI));
-    assert(early_lo<=0x1800000000ULL);
+    assert(early_lo<=0x1400000000ULL);
     assert(runtime_memory_prt_ready());
     // Reproduce the interval between early reservation and guest mapping.
     assert(mmap(fixed,65536,PROT_NONE,anon,-1,0)==MAP_FAILED && errno==EEXIST);
@@ -314,8 +314,8 @@ int main(void) {
     *(int*)fixed=42;
     phys+=65536;
     // Exercise a low, a high and a tail tile in the lower stream band.
-    const uintptr_t low_band[]={0x1800000000ULL,0x1c80000000ULL,0x1cfffc0000ULL};
-    for (unsigned k=0;k<3;k++) {
+    const uintptr_t low_band[]={0x1400000000ULL,0x1453000000ULL,0x1642000000ULL,0x17f9940000ULL,0x17fffc0000ULL,0x1800000000ULL,0x1c80000000ULL,0x1cfffc0000ULL};
+    for (unsigned k=0;k<sizeof low_band/sizeof *low_band;k++) {
         void *p=(char*)base+low_band[k];
         assert(vmas[vma_index((uintptr_t)p)].phys==GOW_GUARD);
         assert(!direct_map(&p,262144,3,MAP_FIXED_FLAG,phys,PAGE));

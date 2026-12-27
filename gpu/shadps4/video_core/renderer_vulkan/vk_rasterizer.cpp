@@ -33,6 +33,7 @@
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_shader_hle.h"
+#include "gow106_capture.h"
 #include "video_core/texture_cache/image_view.h"
 #include "video_core/texture_cache/texture_cache.h"
 #include <vk_mem_alloc.h>
@@ -66,6 +67,7 @@ struct Probe17 {
             std::fclose(trace);
             trace=nullptr;
             done=true;
+            Capture106::End();
             std::fprintf(stderr,"GOW2018 capture: recorded events=%u grids=%u\n",event,count);
             scheduler.DeferPriorityOperation([path=dir+"/complete.txt",total=count] {
                 if (auto* f=std::fopen(path.c_str(),"w")) {
@@ -81,6 +83,7 @@ struct Probe17 {
         if (!root || std::remove((std::string(root)+"/request").c_str())!=0) return;
         started=std::chrono::steady_clock::now();
         dir=root;
+        Capture106::Begin();
         trace=std::fopen((dir+"/passes.txt").c_str(),"w");
         if (!trace) return;
         start=flip;

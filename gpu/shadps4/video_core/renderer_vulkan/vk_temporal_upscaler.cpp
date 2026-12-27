@@ -14,6 +14,7 @@
 #include <string>
 
 #include <vk_mem_alloc.h>
+#include "gow106_capture.h"
 
 #include "gow3_settings.h"
 #include "gow3_toggles.h"
@@ -2127,7 +2128,7 @@ bool TemporalUpscaler::DisplayOverride(VAddr address, Display& display) {
     if (it == displays.end() || !it->second.valid) {
         return false;
     }
-    display = {vk::Image(it->second.image), it->second.format, it->second.width, it->second.height};
+    display = {vk::Image(it->second.image), it->second.format, it->second.width, it->second.height, it->second.capture106};
     if (gow_fsr) {
         // Consume once. A movie, menu or skipped pass must never reuse a stale frame.
         it->second.valid = false;

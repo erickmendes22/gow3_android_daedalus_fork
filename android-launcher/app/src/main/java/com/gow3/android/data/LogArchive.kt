@@ -304,6 +304,7 @@ internal object LogArchive {
                 dir == logs || !dir.name.startsWith("gpu-capture") ||
                     (includeGpu && dir == File(logs, "gpu-capture"))
             }.forEach { file ->
+                if (file.name.startsWith("fsr106_") && file.name.endsWith(".part")) return@forEach
                 if (file.name in setOf("capture-inventory.txt", "capture.pending", "request")) return@forEach
                 val relative = file.relativeTo(root).invariantSeparatorsPath
                 if (relative == "logs/graphics-summary.txt" && summary != null) return@forEach

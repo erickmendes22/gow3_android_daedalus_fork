@@ -1017,22 +1017,35 @@ void BufferCache::SubmitPendingArenaBinds(Vulkan::SubmitInfo& info) {
     const u64 signal_tick = memory_semaphore.NextTick();
     const auto signal_sema = memory_semaphore.Handle();
 
+    // A sparse queue can change a mapping before prior draws have retired.
+    // Chain the preceding submitted draw -> sparse bind -> consuming draw.
+    const auto prior = scheduler.GetWorkSemaphore()->Handle();
+    const u32 waits = info.prior_draw_tick ? 1u : 0u;
     const vk::TimelineSemaphoreSubmitInfo timeline_si = {
+        .waitSemaphoreValueCount = waits,
+        .pWaitSemaphoreValues = &info.prior_draw_tick,
         .signalSemaphoreValueCount = 1u,
         .pSignalSemaphoreValues = &signal_tick,
     };
 
     const vk::BindSparseInfo sparse_info = {
         .pNext = &timeline_si,
+        .waitSemaphoreCount = waits,
+        .pWaitSemaphores = &prior,
         .bufferBindCount = static_cast<u32>(buffer_binds.size()),
         .pBufferBinds = buffer_binds.data(),
         .signalSemaphoreCount = 1u,
         .pSignalSemaphores = &signal_sema,
     };
 
-    info.AddWait(signal_sema, signal_tick);
     auto submit_result = instance.GetSparseQueue().bindSparse(sparse_info);
-    ASSERT_MSG(submit_result != vk::Result::eErrorDeviceLost, "Device lost during submit");
+    if (submit_result != vk::Result::eSuccess) {
+        std::fprintf(stderr, "GOW106 sparse submit failed result=%d prior=%llu tick=%llu arenas=%zu\n",
+            int(submit_result), (unsigned long long)info.prior_draw_tick,
+            (unsigned long long)signal_tick, buffer_binds.size());
+        std::abort(); // Never enqueue a wait on an unsignalled timeline.
+    }
+    info.AddWait(signal_sema, signal_tick);
 
     pending_binds.clear();
 }

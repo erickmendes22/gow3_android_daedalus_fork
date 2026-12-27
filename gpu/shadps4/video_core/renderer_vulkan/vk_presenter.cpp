@@ -45,6 +45,7 @@
 #include <system_error>
 #include <vector>
 #include <vk_mem_alloc.h>
+#include "gow106_capture.h"
 #ifdef MemoryBarrier
 #undef MemoryBarrier // gow3: winnt.h macro (through fmt), clashes with vk::MemoryBarrier
 #endif
@@ -564,6 +565,11 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
         }
     }
     pp_pass.Render(cmdbuf, image_view, image_size, *frame, pp_settings);
+    if ((upscaled && display.capture106) || spatial) {
+        Capture106::Save(instance, draw_scheduler, cmdbuf, frame->image, vk::ImageLayout::eGeneral,
+            frame->source_format, frame->width, frame->height, false,
+            spatial ? "post_easu_rcas" : "post_temporal", display.capture106);
+    }
     if (frame_dump) {
         // The presented image as the swapchain blit reads it (General after the pass).
         const vk::MemoryBarrier2 done{.srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,

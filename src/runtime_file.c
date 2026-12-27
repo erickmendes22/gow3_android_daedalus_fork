@@ -323,8 +323,8 @@ static ssize_t asset_read(int fd,int h,void *dst,uint64_t size,int64_t off,int p
 #ifdef __ANDROID__
     // The fixed GOW scratch mapping is normally only 64 KiB. Respect
     // adjacent mappings when present and return a real short read on a gap.
-    if (addr>=UINT64_C(0x4f80000000) && addr<=UINT64_C(0x4f80010000) &&
-        size>UINT64_C(0x4f80010000)-addr) {
+    if (addr>=UINT64_C(0x4b80000000) && addr<=UINT64_C(0x4b80010000) &&
+        size>UINT64_C(0x4b80010000)-addr) {
         extern uint64_t runtime_memory_clamp(uintptr_t,uint64_t);
         uint64_t available=runtime_memory_clamp(addr,size);
         if (available<size) {

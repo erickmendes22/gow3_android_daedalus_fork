@@ -797,7 +797,7 @@ public final class GameActivity extends Activity {
             File[] previous=dir.listFiles();
             if (previous!=null) for (File f:previous) {
                 String name=f.getName();
-                if (name.matches("[0-9]+[.]raw|flashes[.]csv|passes[.]txt|complete[.]txt|request") && !f.delete())
+                if ((name.startsWith("fsr106_") || name.matches("[0-9]+[.]raw|flashes[.]csv|passes[.]txt|complete[.]txt|request")) && !f.delete())
                     throw new java.io.IOException();
             }
             java.nio.file.Files.write(marker.toPath(),java.util.UUID.randomUUID().toString()

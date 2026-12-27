@@ -54,7 +54,7 @@ def plan(fps, resolution, low, fog="0", shadows="all", reflections="auto", ssr="
     # FSR uses the same verified mirror/refraction RVAs. Bound each pair
     # by the internal viewport, including when the user picked a larger mirror.
     # The XML's 0x400000 load base is absent from G3PATCH2 offsets.
-    yield 0xcd70d,struct.pack('<Q',0xfaaaa00000),struct.pack('<Q',0x4f80000000)
+    yield 0xcd70d,struct.pack('<Q',0xfaaaa00000),struct.pack('<Q',0x4b80000000)
     if fps == '60':
         yield SITE, CALL, bytes.fromhex('b800000000')
     if resolution in MODES:
@@ -187,7 +187,7 @@ def build(game,out,fps,resolution,low,fog="0",shadows="all",reflections="auto", 
     print(f'GOW93 reflection_pass=preserved mirrors_ssr_off={int(no_reflections)}')
     print(f'GOW86 model_lod={model}')
     print(f'GOW63 eboot DOF_camera={dof}')
-    print(f'Bachata S4 0.2.8 | 39-bit map=0x4f80000000 | fog_off={fog} shadows={shadows}')
+    print(f'Bachata S4 0.2.8 | 39-bit map=0x4b80000000 | fog_off={fog} shadows={shadows}')
     for at,old,new in writes:
         print(f'Validated RVA {at:#x} -> {new.hex()}')
     tmp = target.with_suffix('.tmp')
