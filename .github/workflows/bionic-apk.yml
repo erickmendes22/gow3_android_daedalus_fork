@@ -89,7 +89,7 @@ jobs:
           baseline=0df2f66be6fbf24f499e1235ed5758942166cb5f
           if git fetch --depth=1 origin "$baseline" &&
              git diff --quiet "$baseline" HEAD -- . ':!tests' ':!android-launcher' ':!.github/workflows/bionic-apk.yml' ':!scripts/gow2018.py' ':!tools/android/bionic/gow2018-*.patch' ':!tools/android/bionic/build_gpu.sh' ':!tools/android/bionic/run-bionic.sh' ':!tools/android/bionic/reuse_gow2018.py' ':!tools/android/bionic/sign_apk.sh' ':!tools/android/bionic/validate_apk.py' ':!tools/android/bionic/package_runtime.py' &&
-             git show "$baseline:tools/android/bionic/package_runtime.py" | sed 's/0.1.0-r92-isolated/0.1.0-r93-isolated/g' | cmp - tools/android/bionic/package_runtime.py &&
+             git show "$baseline:tools/android/bionic/package_runtime.py" | sed 's/0.1.0-r92-isolated/0.1.0-r94-isolated/g' | cmp - tools/android/bionic/package_runtime.py &&
              git diff --quiet "$baseline" HEAD -- android-launcher/app/src/main/assets &&
              gh run download 52028993344 -n GOW2018-Bionic-arm64 -D "$RUNNER_TEMP/gow-base" &&
              python tools/android/bionic/reuse_gow2018.py "$RUNNER_TEMP"/gow-base/*.apk --check; then

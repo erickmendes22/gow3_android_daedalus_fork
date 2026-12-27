@@ -14,6 +14,8 @@ class R93(unittest.TestCase):
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstring>
+#include <cstdint>
 #include <random>
 ''' + code + '''
 int main() {
@@ -30,9 +32,36 @@ int main() {
     m[3]=4; p[15]=0; p[14]=1;
     assert(!outside(l,m,p));
     m[3]=0; m[11]=-4;
-    assert(outside(l,m,p));
+    assert(!outside(l,m,p));
     p[0]=NAN; assert(!outside(l,m,p));
     p[0]=1; m[1]=INFINITY; assert(!outside(l,m,p));
+    for(unsigned at : {32u,36u}) {
+        float flat[64]={}, ring[52]={}, guest[52]={};
+        float identity[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+        unsigned index=1;
+        std::memcpy(flat+at+1,&index,4);
+        std::memcpy(flat+at+2,l,sizeof(l));
+        std::memcpy(flat+at+12,identity,sizeof(identity));
+        std::memcpy(ring+26,identity,48);
+        std::memcpy(guest,ring,sizeof(ring));
+        guest[29]=9;
+        bool tested;
+        auto check=[&](float* src,unsigned bytes,unsigned base=0){
+            return Gow93::snapshot(flat,sizeof(flat),src,bytes,at,base,tested);
+        };
+        assert(check(guest,208) && tested);
+        assert(!check(ring,208) && tested);
+        assert(!check(nullptr,208) && !tested);
+        assert(!check(guest,207) && !tested);
+        assert(!check(guest,208,1) && !tested);
+        assert(!Gow93::snapshot(flat,120,guest,208,at,0,tested) && !tested);
+        ring[29]=1.7f;
+        assert(!check(ring,208) && tested);
+        ring[29]=9;
+        assert(check(ring,208) && tested);
+        ring[29]=0;
+        assert(!check(ring,208) && tested);
+    }
     std::mt19937 gen(937);
     std::uniform_real_distribution<float> val(-3,3), unit(0,1);
     int rejected=0;
