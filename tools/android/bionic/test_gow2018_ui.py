@@ -7,7 +7,7 @@ def adb(*args):
 def shell(*args):
     return adb('shell',*args).decode().strip()
 def tap(label):
-    for i in range(9):
+    for i in range(14):
         shell('uiautomator','dump','/sdcard/window.xml')
         xml=shell('cat','/sdcard/window.xml')
         root=ET.fromstring(xml)
@@ -39,7 +39,7 @@ def tap(label):
                 shell('input','tap',str((x+u)//2),str((y+v)//2))
                 time.sleep(1)
                 return
-        if "540p" in label:
+        if "540p" in label or label.startswith("EXPORT"):
             area=next((n for n in nodes if n.get("scrollable")=="true" and
                        n.get("package")=="com.daedalus.gow2018"),None)
             if area is not None:
