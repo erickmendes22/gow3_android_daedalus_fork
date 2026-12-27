@@ -13,6 +13,7 @@
 #pragma once
 
 #include <array>
+#include <span>
 #include "gow2018_fsr.h"
 #include <chrono>
 #include <memory>
@@ -129,9 +130,10 @@ public:
     // The CUSA07408 path owns its inputs. Keep the legacy camera search,
     // object-motion shaders and target scaling disabled on Android.
     bool GowFsr() const { return gow_fsr && !failed; }
-    void GowGeometry(VideoCore::ImageId z, VideoCore::ImageId mv, u64 flip);
+    void GowVelocity(std::span<const VideoCore::ImageId> images);
+    void GowGeometry(VideoCore::ImageId z, VideoCore::ImageId mv);
     std::array<float,2> GowOffset(VideoCore::ImageId z);
-    void GowComposite(u64 ps, VideoCore::ImageId color, u64 flip);
+    void GowComposite(u64 ps, VideoCore::ImageId color);
     bool GowHud(VideoCore::ImageId color, const VideoCore::ImageViewInfo& view, Target& target);
     void GowInvalidate(VideoCore::ImageId color);
 
@@ -218,8 +220,14 @@ private:
     Gow2018::Profile gow_profile{};
     Gow2018::History gow_history{};
     struct Input2018 { VideoCore::ImageId id{}; u64 uid{}; };
-    Input2018 gow_depth{}, gow_motion{}, gow_scene{};
-    u64 gow_flip{};
+    Input2018 gow_depth{}, gow_motion{}, gow_scene{}, gow_uv{};
+    bool gow_used_uv{};
+    Gow2018::SceneOrder gow_order{};
+    float gow_bias{};
+    u64 gow_geometry_generation{};
+    VideoCore::ImageId gow_offset_depth{};
+    u64 gow_offset_generation{};
+    bool gow_offset_valid{};
     VAddr gow_hud{};
     bool enabled = false;
     bool failed = false;

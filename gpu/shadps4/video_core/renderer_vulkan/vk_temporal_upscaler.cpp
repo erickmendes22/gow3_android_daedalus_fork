@@ -204,6 +204,7 @@ TemporalUpscaler::TemporalUpscaler(const Instance& instance_, Scheduler& schedul
     }
     gow_profile = {render_width, render_height, target_width, target_height};
     if (std::getenv("GOW2018_FSR") && std::getenv("GOW3_ANDROID_PORT")) {
+        gow_bias = gow_profile.materialBias();
         const auto props = instance.GetPhysicalDevice();
         gow_fsr = gow_profile.valid() && instance.MaxPushDescriptors() >= 2 &&
             instance.IsStorageImageWriteWithoutFormatEnabled() &&
@@ -1391,6 +1392,7 @@ std::array<u32, 2> TemporalUpscaler::SceneSize(u32 w, u32 h) const {
 }
 
 float TemporalUpscaler::SceneMipBias() const {
+    if (GowFsr()) return gow_bias;
     if (!Active() || Gow3Settings::Get().upscaler == Gow3Settings::UpscalerTaa) return 0.0f;
     const float render = float(Gow3Settings::Get().active_render_width.load());
     const float output = float(Scaled() ? target_width : scene_targets.GuestSize().width);

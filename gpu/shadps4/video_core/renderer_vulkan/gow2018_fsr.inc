@@ -1,20 +1,42 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Included by vk_temporal_upscaler.cpp inside namespace Vulkan.
 // CUSA07408 01.35. No guest address is stable across flips or save loads.
-void TemporalUpscaler::GowGeometry(VideoCore::ImageId z, VideoCore::ImageId mv, u64 flip) {
-    if (gow_depth.id == z && gow_motion.id == mv && gow_flip == flip &&
-        texture_cache.TryGetImage(z,gow_depth.uid) && texture_cache.TryGetImage(mv,gow_motion.uid)) return;
+void TemporalUpscaler::GowVelocity(std::span<const VideoCore::ImageId> images) {
+    gow_uv = {};
+    if (!gow_order.composite || !gow_scene.id || !gow_depth.id) return;
+    bool paired = false;
+    Input2018 candidate{};
+    for (auto id : images) {
+        if (!id) continue;
+        const auto* im = texture_cache.TryGetImage(id,0);
+        if (!im || !im->backing || im->binding.is_target ||
+            (im->backing->state.access_mask & vk::AccessFlagBits2::eShaderWrite)) continue;
+        if (id == gow_scene.id && im->image_uid == gow_scene.uid) paired = true;
+        if (im->info.pixel_format != vk::Format::eR16G16Sfloat ||
+            im->info.size.width != render_width || im->info.size.height != render_height ||
+            id == gow_motion.id) continue;
+        if (candidate.id && candidate.id != id) return;
+        candidate = {id, im->image_uid};
+    }
+    if (paired) gow_uv = candidate;
+}
+
+void TemporalUpscaler::GowGeometry(VideoCore::ImageId z, VideoCore::ImageId mv) {
+    const auto generation = texture_cache.RegistryGeneration();
+    if (gow_depth.id == z && gow_motion.id == mv && !gow_order.composite &&
+        generation == gow_geometry_generation) return;
     auto& d = texture_cache.GetImage(z);
     auto& m = texture_cache.GetImage(mv);
     if (d.info.pixel_format != vk::Format::eD32SfloatS8Uint ||
         m.info.pixel_format != vk::Format::eR16G16Sfloat ||
         d.info.size.width != render_width || d.info.size.height != render_height ||
         m.info.size.width != render_width || m.info.size.height != render_height) return;
-    if (gow_flip != flip) {
+    if (gow_order.composite) {
         gow_scene = {};
-        if (gow_history.ready && flip != gow_history.last+1) gow_history.drop();
+        gow_history.drop();
     }
-    gow_flip = flip;
+    gow_geometry_generation = generation;
+    gow_order.start();
     gow_depth = {z, d.image_uid};
     gow_motion = {mv, m.image_uid};
     gow_hud = 0;
@@ -22,9 +44,15 @@ void TemporalUpscaler::GowGeometry(VideoCore::ImageId z, VideoCore::ImageId mv, 
 
 std::array<float,2> TemporalUpscaler::GowOffset(VideoCore::ImageId z) {
     // Include the depth prepass, which can precede the first five-target draw.
-    const auto& d = texture_cache.GetImage(z);
-    if (d.info.pixel_format != vk::Format::eD32SfloatS8Uint ||
-        d.info.size.width != render_width || d.info.size.height != render_height) return {};
+    const auto generation = texture_cache.RegistryGeneration();
+    if (z != gow_offset_depth || generation != gow_offset_generation) {
+        const auto& d = texture_cache.GetImage(z);
+        gow_offset_valid = d.info.pixel_format == vk::Format::eD32SfloatS8Uint &&
+            d.info.size.width == render_width && d.info.size.height == render_height;
+        gow_offset_depth = z;
+        gow_offset_generation = generation;
+    }
+    if (!gow_offset_valid) return {};
     // Avoid recomputing both series on every scene draw.
     static const auto offsets = [] {
         std::array<std::array<float,2>,32> table{};
@@ -59,7 +87,7 @@ bool TemporalUpscaler::GowHud(VideoCore::ImageId color, const VideoCore::ImageVi
     return true;
 }
 
-void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id, u64 flip) {
+void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
     if (ps != 0xa78f6982 && ps != 0x1ec2004d) return;
     auto& dst = texture_cache.GetImage(id);
     const auto address = dst.info.guest_address;
@@ -68,6 +96,8 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id, u64 flip) {
     if (ps == 0xa78f6982) {
         // Preserve the guest history write for fallback. FSR always reads
         // the pre-TAA composite, never the sharpened guest display image.
+        gow_uv = {};
+        gow_order.seal();
         gow_scene = {id, dst.image_uid};
         return;
     }
@@ -82,13 +112,18 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id, u64 flip) {
     };
     auto* c = get(gow_scene);
     auto* d = get(gow_depth);
-    auto* m = get(gow_motion);
+    auto* m = get(gow_uv);
+    const bool uv = m != nullptr;
+    if (!uv) m = get(gow_motion);
+    gow_uv = {};
     gow_scene = {}; gow_depth = {}; gow_motion = {};
-    if (!gow_history.inputs(c,d,m,c == &dst,gow_flip,flip)) {
+    const auto flip = gow_order.next;
+    const auto source = gow_order.consume();
+    if (!gow_history.inputs(c,d,m,c == &dst,source,flip)) {
         static unsigned misses{};
         if (++misses <= 3 || misses%300 == 0)
-            std::fprintf(stderr,"GOW2018 FSR fallback color=%d depth=%d velocity=%d sameFlip=%d\n",
-                         !!c,!!d,!!m,flip == gow_flip);
+            std::fprintf(stderr,"GOW2018 FSR fallback color=%d depth=%d velocity=%d ordered=%d\n",
+                         !!c,!!d,!!m,flip == source);
         return;
     }
     const auto [w,h,ow,oh] = gow_profile;
@@ -182,7 +217,7 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id, u64 flip) {
     info.transparencyAndCompositionMask.structSize = sizeof(info.transparencyAndCompositionMask);
     const auto n = gow_history.phase+1;
     info.jitterOffset = {Halton(n,2)-0.5f, Halton(n,3)-0.5f};
-    const auto scale = gow_profile.scale();
+    const auto scale = uv ? gow_profile.uvScale() : gow_profile.scale();
     info.motionVectorScale = {scale[0],scale[1]};
     info.renderSize = {w,h};
     info.outputSize = {ow,oh};
@@ -194,7 +229,7 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id, u64 flip) {
     info.viewSpaceToMeters = 1.0f;
     info.sharpness = 0.2f;
     info.enableSharpening = VK_TRUE;
-    info.reset = gow_history.restart(flip,dt) ? VK_TRUE : VK_FALSE;
+    info.reset = (gow_used_uv != uv || gow_history.restart(flip,dt)) ? VK_TRUE : VK_FALSE;
     info.frameId = frame_id++;
     FfxVkPortableUpscaleCreateInfo create{};
     create.structSize = sizeof(create);
@@ -226,8 +261,9 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id, u64 flip) {
             vk::AccessFlagBits2::eShaderRead);
     out.valid = true;
     gow_hud = address;
+    gow_used_uv = uv;
     gow_history.accept(flip,gow_profile);
     if (frame_id <= 2 || frame_id%300 == 0)
-        std::fprintf(stderr,"GOW2018 FSR dispatch=%llu reset=%d motion=MRT4 input=%ux%u output=%ux%u\n",
-                     (unsigned long long)frame_id,int(info.reset),w,h,ow,oh);
+        std::fprintf(stderr,"GOW2018 FSR dispatch=%llu reset=%d motion=%s input=%ux%u output=%ux%u\n",
+                     (unsigned long long)frame_id,int(info.reset),uv ? "TAA-UV" : "MRT4",w,h,ow,oh);
 }

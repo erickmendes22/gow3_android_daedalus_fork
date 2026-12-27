@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include <array>
+#include <cmath>
 #include <cstdint>
 
 namespace Gow2018 {
@@ -13,7 +14,31 @@ struct Profile {
     // MRT4 stores current NDC minus projected previous NDC. FSR needs
     // current -> previous in pixels, with Y increasing down the screen.
     constexpr std::array<float,2> scale() const { return {-0.5f*w, 0.5f*h}; }
+    // 113c68c5 combines camera reprojection and MRT4. Shader 2b5ba6df
+    // adds this displacement directly to normalized texture coordinates.
+    constexpr std::array<float,2> uvScale() const { return {float(w),float(h)}; }
+    float materialBias() const { return valid() ? std::log2(float(w)/float(ow)) : 0.0f; }
     constexpr unsigned phases() const { return w*2 == ow ? 32 : (ow == 1280 && w == 960 ? 14 : 18); }
+};
+
+// VideoOut presents an older buffer asynchronously. Sequence the producer
+// using its own ordered G-buffer, composite and final display draws.
+struct SceneOrder {
+    std::uint64_t next{1}, geometry{}, composite{};
+    void start() {
+        if (composite) { ++next; composite=0; }
+        geometry=next;
+    }
+    void seal() {
+        if (composite) geometry=0;
+        composite=next;
+    }
+    std::uint64_t consume() {
+        auto result = geometry==next && composite==next ? next : 0;
+        geometry=composite=0;
+        ++next;
+        return result;
+    }
 };
 
 // Advance at the scene boundary, never from the asynchronous presentation thread.

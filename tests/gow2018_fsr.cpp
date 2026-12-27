@@ -14,6 +14,20 @@ int main(int argc, char** argv) {
     static_assert(!bad.valid());
     for (const auto p:modes) {
         assert(p.valid());
+        assert(std::abs(std::exp2(p.materialBias())*p.ow-p.w)<0.001f);
+        SceneOrder order;
+        for (unsigned i=1;i<=4096;i++) {
+            // Multiple MRT draws, exactly one composite and display. Presentation
+            // may finish anywhere, and is deliberately not an input here.
+            for (unsigned j=0;j<(i%23)+1;j++) order.start();
+            order.seal();
+            assert(order.consume()==i);
+        }
+        assert(!order.consume());
+        order.seal(); assert(!order.consume());
+        order.start(); assert(!order.consume());
+        order.start(); order.seal(); order.seal(); assert(!order.consume());
+        order.start(); order.seal(); order.start(); assert(!order.consume());
         assert(p.phases()==unsigned(std::round(8.0*p.ow*p.ow/(p.w*p.w))));
         const auto shader=Decode(p.w,p.h);
         std::set<unsigned> bounds;
@@ -39,6 +53,8 @@ int main(int argc, char** argv) {
                 const int dx=int(frame%29)-14,dy=int(frame%13)-6;
                 float nx=2.f*(x+.5f)/p.w-1, ny=1-2.f*(y+.5f)/p.h;
                 float px=2.f*(x+.5f-dx)/p.w-1,py=1-2.f*(y+.5f-dy)/p.h;
+                assert(std::abs((-float(dx)/p.w)*p.uvScale()[0]+dx)<0.0002f);
+                assert(std::abs((-float(dy)/p.h)*p.uvScale()[1]+dy)<0.0002f);
                 assert(std::abs((nx-px)*s[0]+dx)<0.0002f);
                 assert(std::abs((ny-py)*s[1]+dy)<0.0002f);
             }

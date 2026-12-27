@@ -1536,7 +1536,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     if (upscaler->GowFsr() && !pred.predicated && cb_descs[0].first && num_indices == 3 &&
         !regs.blend_control[0].enable && vs_info.pgm_hash == 0x4a821902) {
         const auto* fs = pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
-        if (fs) upscaler->GowComposite(fs->pgm_hash, cb_descs[0].first, FrameCapture::FlipCount());
+        if (fs) upscaler->GowComposite(fs->pgm_hash, cb_descs[0].first);
     }
     if (probe17.trace) ProbePass(pipeline, false, false);
     DebugState.IncDrawCall();
@@ -1815,6 +1815,8 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline, const DrawPredi
     mark();
     if (probe17.trace) ProbePass(pipeline, false, true);
     pipeline->BindResources(set_writes, push_data);
+    if (cs.pgm_hash == 0x2b5ba6df && upscaler->GowFsr() && !pred.predicated)
+        upscaler->GowVelocity({bound_images.data(), bound_images.size()});
 
     const vk::Pipeline handle = pipeline->Handle();
     const u32 dim_x = cs_program.dim_x, dim_y = cs_program.dim_y, dim_z = cs_program.dim_z;
@@ -2059,7 +2061,9 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
     if (!pipeline->IsCompute() && !Gow3Toggle::Disabled(Gow3Toggle::SceneMipBias) &&
         std::popcount(static_cast<const GraphicsPipeline*>(pipeline)->GetGraphicsKey().mrt_mask &
                       0xff) >= 5) {
-        sampler_lod_bias = upscaler->SceneMipBias();
+        if (!upscaler->GowFsr() || (db_desc.first && cb_descs[4].first &&
+            (static_cast<const GraphicsPipeline*>(pipeline)->GetGraphicsKey().mrt_mask & 31) == 31))
+            sampler_lod_bias = upscaler->SceneMipBias();
         static float reported = 0.0f;
         if (sampler_lod_bias != reported) {
             reported = sampler_lod_bias;
@@ -3892,7 +3896,7 @@ void Rasterizer::UnmapMemory(VAddr addr, u64 size) {
 void Rasterizer::UpdateDynamicState(const GraphicsPipeline* pipeline, const bool is_indexed) const {
     if (upscaler->GowFsr() && db_desc.first && (pipeline->GetGraphicsKey().mrt_mask & 31) == 31 &&
         cb_descs[4].first)
-        upscaler->GowGeometry(db_desc.first, cb_descs[4].first, FrameCapture::FlipCount());
+        upscaler->GowGeometry(db_desc.first, cb_descs[4].first);
     UpdateViewportScissorState();
     UpdateDepthStencilState();
     UpdatePrimitiveState(is_indexed);

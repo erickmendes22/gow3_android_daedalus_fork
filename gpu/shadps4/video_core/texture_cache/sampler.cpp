@@ -33,7 +33,13 @@ Sampler::Sampler(const Vulkan::Instance& instance, const AmdGpu::Sampler& sample
     const float max_anisotropy =
         anisotropy_enable ? Gow62::cap(requested, instance.MaxSamplerAnisotropy(), cap62, eligible62) : 1.0f;
     static const char* mode = std::getenv("GOW2018_SINGLE_MIP");
-    const bool single = Gow62::single_mip(mode && std::strcmp(mode, "1") == 0,
+    // Do not stack the positive performance bias on FSR material textures.
+    static const bool fsr2018 = std::getenv("GOW2018_FSR") != nullptr;
+    const bool material = fsr2018 && eligible62 && extra_lod_bias < 0 &&
+        sampler.MinLod() < sampler.MaxLod() && !sampler.force_unnormalized.Value() &&
+        sampler.filter_mode.Value() == AmdGpu::FilterMode::Blend;
+    if (fsr2018 && !material) extra_lod_bias = 0.0f;
+    const bool single = !material && Gow62::single_mip(mode && std::strcmp(mode, "1") == 0,
         is_depth, anisotropy_enable, !sampler.force_unnormalized.Value(),
         sampler.filter_mode.Value() == AmdGpu::FilterMode::Blend,
         sampler.xy_min_filter.Value() == AmdGpu::Filter::Bilinear ||
@@ -44,7 +50,7 @@ Sampler::Sampler(const Vulkan::Instance& instance, const AmdGpu::Sampler& sample
         if (++count == 1 || count % 128 == 0)
             std::fprintf(stderr, "GOW single mip samplers=%u\n", count);
     }
-    const float lod62 = eligible62 ? bias62 : 0.0f;
+    const float lod62 = eligible62 && !material ? bias62 : 0.0f;
     if (eligible62 && ((max_anisotropy < requested && cap62 > 0) || lod62 > 0)) {
         static thread_local unsigned affected=0;
         if (++affected==1 || affected%128==0)
