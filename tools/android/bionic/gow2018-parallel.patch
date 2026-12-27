@@ -1521,6 +1521,7 @@ diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h b/gpu/shadps4
      /// records directly (Record() included, so callers may mix both) until the next
      /// KickRecording() or submission.
      [[gnu::noinline]] vk::CommandBuffer CommandBuffer() {
+         ++vertex_epoch102;
 +        gow_index = nullptr;
 +        gow_compute = nullptr;
 +        gow_bound = nullptr; // external commands may replace the graphics pipeline
@@ -2261,6 +2262,7 @@ diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp b/gpu/shadp
      if (!is_rendering) {
          return;
      }
+     ++vertex_epoch102;
      is_rendering = false;
 +    gow_bound = nullptr;
      Record([](vk::CommandBuffer cmdbuf) { cmdbuf.endRendering(); });

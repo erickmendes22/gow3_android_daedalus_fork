@@ -460,6 +460,9 @@ private:
         VertexInputs<vk::DeviceSize> host_strides;
         u32 num_buffers = 0;
     } vertex_binds;
+    VertexBinds last_vertex102;
+    u64 vertex_epoch102{~u64{0}};
+    u32 vertex_calls102{}, skipped_layout102{}, skipped_streams102{};
     struct IndexBind {
         vk::Buffer handle;
         u64 offset;

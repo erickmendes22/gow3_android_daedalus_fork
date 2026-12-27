@@ -2180,10 +2180,41 @@ void Rasterizer::EmitVertexBuffers() {
     auto& v = vertex_binds;
     const bool dynamic_input = instance.IsVertexInputDynamicState();
     const u32 num_buffers = v.num_buffers;
+    bool sendLayout=dynamic_input;
+    bool sendStreams=num_buffers!=0;
+    if (dynamic_input) {
+        // Cache only Vulkan state. Always resolve guest ranges and hazards first.
+        const auto epoch=scheduler.VertexEpoch102();
+        const bool valid=epoch==vertex_epoch102;
+        auto& prev=last_vertex102;
+        sendLayout=!valid || prev.bindings!=v.bindings || prev.attributes!=v.attributes;
+        sendStreams=num_buffers && (!valid || num_buffers!=prev.num_buffers ||
+            prev.host_buffers!=v.host_buffers || prev.host_offsets!=v.host_offsets ||
+            prev.host_sizes!=v.host_sizes);
+        if (sendLayout) {
+            prev.bindings=v.bindings;
+            prev.attributes=v.attributes;
+        }
+        if (sendStreams) {
+            prev.host_buffers=v.host_buffers;
+            prev.host_offsets=v.host_offsets;
+            prev.host_sizes=v.host_sizes;
+        }
+        prev.num_buffers=num_buffers;
+        vertex_epoch102=epoch;
+        skipped_layout102+=!sendLayout;
+        skipped_streams102+=num_buffers && !sendStreams;
+        if (++vertex_calls102==65536) {
+            std::fprintf(stderr,"GOW102 vertex calls=65536 layoutsSaved=%u streamsSaved=%u\n",
+                         skipped_layout102,skipped_streams102);
+            vertex_calls102=skipped_layout102=skipped_streams102=0;
+        }
+        if (!sendLayout && !sendStreams) return;
+    }
     scheduler.ReserveRecordData(
         v.bindings.size() * sizeof(v.bindings[0]) + v.attributes.size() * sizeof(v.attributes[0]) +
         num_buffers * (sizeof(vk::Buffer) + 3 * sizeof(vk::DeviceSize)) + 128);
-    if (dynamic_input) {
+    if (sendLayout) {
         scheduler.Record([bindings = scheduler.RecordData(std::span<const vk::VertexInputBindingDescription2EXT>{v.bindings.data(), v.bindings.size()}),
                           attributes = scheduler.RecordData(std::span<const vk::VertexInputAttributeDescription2EXT>{
                               v.attributes.data(), v.attributes.size()})](
@@ -2191,7 +2222,7 @@ void Rasterizer::EmitVertexBuffers() {
             cmdbuf.setVertexInputEXT(bindings, attributes);
         });
     }
-    if (num_buffers == 0) {
+    if (!sendStreams) {
         return;
     }
     const auto buffers = scheduler.RecordData(std::span<const vk::Buffer>{v.host_buffers.data(), num_buffers});

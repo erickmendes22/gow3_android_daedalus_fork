@@ -177,6 +177,7 @@ void Scheduler::EndRendering() {
     if (!is_rendering) {
         return;
     }
+    ++vertex_epoch102;
     is_rendering = false;
     Record([](vk::CommandBuffer cmdbuf) { cmdbuf.endRendering(); });
 }
@@ -444,6 +445,7 @@ void Scheduler::AllocateWorkerCommandBuffers() {
         .flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit,
     };
 
+    ++vertex_epoch102;
     current_cmdbuf = command_pool.Commit();
     Check(current_cmdbuf.begin(begin_info));
 

@@ -13,7 +13,7 @@
              Gow49::Remember(build->info.pgm_hash, build->permutation, *patch);
              build->module = CompileSPV(*patch, instance.GetDevice());
 -        } else if (Gow47::Target(build->info.pgm_hash) < Gow47::targets.size()) {
-+        } else if (Gow47::Target(build->info.pgm_hash) < Gow47::targets.size() || Gow57::candidate(build->info.pgm_hash)) {
++        } else if (Gow47::Target(build->info.pgm_hash) < Gow47::targets.size() || Gow57::candidate(build->info.pgm_hash) || Gow57::fragment102(spv)) {
              std::vector<u32> optimized(spv.begin(), spv.end());
              Gow47::Prepare(optimized, build->info.pgm_hash, build->permutation);
 +            Gow57::prepare(optimized, build->info.pgm_hash);
@@ -25,7 +25,7 @@
          module = CompileSPV(*patch, instance.GetDevice());
      } else {
 -        if (Gow47::Target(info.pgm_hash) < Gow47::targets.size()) {
-+        if (Gow47::Target(info.pgm_hash) < Gow47::targets.size() || Gow57::candidate(info.pgm_hash)) {
++        if (Gow47::Target(info.pgm_hash) < Gow47::targets.size() || Gow57::candidate(info.pgm_hash) || Gow57::fragment102(spv)) {
              std::vector<u32> optimized(spv.begin(), spv.end());
              Gow47::Prepare(optimized, info.pgm_hash, perm_idx);
 +            Gow57::prepare(optimized, info.pgm_hash);
@@ -81,12 +81,14 @@
          (ps_hash == 0x1001f50a && vs_hash == 0xcc6f5cb7) ||
          (ps_hash == 0x3fc2e8e7 && vs_hash == 0x8478bf93) ||
          (ps_hash == 0x5cadb8bf && vs_hash == 0x682fe85e) ||
-@@ -498,7 +503,15 @@
+@@ -498,7 +503,17 @@
  
      const auto binary_directory = Common::FS::GetUserPath(Common::FS::PathType::CacheDir) /
          Common::ElfInfo::Instance().GameSerial() /
 -        (coarse ? "pipeline-binaries-pairs56-2x2" : "pipeline-binaries");
 +        (Gow57::useSky95(ps_hash) ? "pipeline-binaries-sky95" :
++         Gow57::enabled() && (Gow57::material102(vs_hash) || key.num_color_attachments==5) ?
++         (coarse ? "pipeline-binaries-r102-coarse" : "pipeline-binaries-r102") :
 +         Gow57::enabled() && (Gow57::targeted91(vs_hash) || Gow57::targeted91(ps_hash)) ?
 +         (coarse ? "pipeline-binaries-r91-coarse" : "pipeline-binaries-r91") :
 +         Gow57::enabled() && (Gow57::targeted90(vs_hash) || Gow57::targeted90(ps_hash)) ?

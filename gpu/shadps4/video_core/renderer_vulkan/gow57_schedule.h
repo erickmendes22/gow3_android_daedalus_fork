@@ -436,7 +436,120 @@ inline bool useSky95(uint64_t id) {
     static const bool active=std::getenv("GOW95_SKY_720")!=nullptr;
     return active && id==0xa78f6982ULL;
 }
+// Permit contraction only on single-use products feeding user varyings.
+// Backward closure rejects position, branches, memory addresses, phis,
+// non-arithmetic consumers and any value shared with those paths.
+inline bool material102(uint64_t id) {
+    return id==0x41a05242 || id==0x719ac81d || id==0x5f895df0 || id==0x02cd57bb ||
+           id==0x756d264b || id==0x3fe585d4 || id==0xe9c859f0 || id==0x8e37d92a;
+}
+template<class Words>
+inline bool fragment102(const Words& w) {
+    if (!enabled() || w.size()<6 || w[0]!=0x07230203) return false;
+    for (size_t i=5;i<w.size();) {
+        const W n=w[i]>>16;
+        if (!n || n>w.size()-i) return false;
+        if ((w[i]&65535)==15) return n>=4 && w[i+1]==4;
+        i+=n;
+    }
+    return false;
+}
+inline unsigned varyings102(std::vector<W>& w, bool fragment=false) {
+    if (w.size()<6 || w[0]!=0x07230203 || !w[3] || w[3]>65536 || w.size()>131072) return 0;
+    const W bound=w[3];
+    struct Info {
+        W location{~W{0}}; bool output{}, ptr{}, strict{}, mul{}, reject{}, live{}, relax{};
+        W uses{};
+    };
+    std::vector<Info> ids(bound);
+    std::vector<W> body;
+    bool entry=false, function=false;
+    W outputs=0;
+    for (W i=5;i<w.size();) {
+        const W op=w[i]&65535, n=w[i]>>16;
+        if (!n || n>w.size()-i) return 0;
+        auto p=w.data()+i;
+        if (op==15) {
+            if (entry || n<4 || p[1]!=(fragment?4u:0u)) return 0;
+            entry=true;
+        }
+        if (op==71 && n>=3 && p[1]<bound) {
+            if (p[2]==30 && n==4) ids[p[1]].location=p[3];
+            if (p[2]==42 && n==3) ids[p[1]].strict=true;
+        }
+        if (op==59 && n>=4 && p[2]<bound && p[3]==3) {
+            auto& v=ids[p[2]];
+            if (fragment && v.location>=5) return 0;
+            if (v.location<5) outputs|=1u<<v.location;
+            // Exclude fragment motion vectors (location 4) and built-ins.
+            v.output=fragment ? v.location<4 : v.location!=~W{0};
+        }
+        if (op==54) {
+            if (function) return 0;
+            function=true;
+        }
+        if (function) {
+            body.push_back(i);
+            if (op==65 && n>=5 && p[2]<bound && p[3]<bound)
+                ids[p[2]].ptr=ids[p[3]].output;
+            if (op==133 && n==5 && p[2]<bound) ids[p[2]].mul=true;
+            // Phi operands can be back edges, outside reverse instruction order.
+            if (op==245) for (W k=3;k<n;k+=2) if (p[k]<bound) ids[p[k]].reject=true;
+        }
+        i+=n;
+    }
+    if (!entry || !function || (fragment && outputs!=31)) return 0;
+    for (auto it=body.rbegin();it!=body.rend();++it) {
+        const W* p=w.data()+*it;
+        const W op=*p&65535, n=*p>>16;
+        if (op==62 && n==3 && p[1]<bound && p[2]<bound &&
+            (ids[p[1]].output || ids[p[1]].ptr)) {
+            ids[p[2]].live=true;
+            ++ids[p[2]].uses;
+            continue;
+        }
+        const bool math=n>=4 && p[2]<bound &&
+            (op==129 || op==131 || op==133 || op==136 || op==127 ||
+             op==80 || op==81 || op==148 || op==142 || op==79 || op==12);
+        const bool safe=math && ids[p[2]].live && !ids[p[2]].reject;
+        for (W k=math?3:1;k<n;++k) if (p[k]<bound) {
+            auto& arg=ids[p[k]];
+            ++arg.uses;
+            if (safe) arg.live=true;
+            else arg.reject=true;
+        }
+    }
+    unsigned pairs=0;
+    for (W i:body) {
+        auto p=w.data()+i;
+        const W op=*p&65535;
+        if ((op!=129 && op!=131) || (*p>>16)!=5 || p[2]>=bound) continue;
+        auto& sum=ids[p[2]];
+        if (!sum.strict || !sum.live || sum.reject) continue;
+        for (W k=3;k<=4;++k) if (p[k]<bound) {
+            auto& m=ids[p[k]];
+            if (!m.mul || m.uses!=1 || !m.strict || m.reject || !m.live) continue;
+            sum.relax=m.relax=true;
+            ++pairs;
+            break;
+        }
+    }
+    if (!pairs) return 0;
+    size_t dst=5;
+    for (size_t i=5;i<w.size();) {
+        const W n=w[i]>>16;
+        if (!(n==3 && (w[i]&65535)==71 && w[i+2]==42 && w[i+1]<bound && ids[w[i+1]].relax)) {
+            if (dst!=i) std::memmove(w.data()+dst,w.data()+i,n*sizeof(W));
+            dst+=n;
+        }
+        i+=n;
+    }
+    w.resize(dst);
+    return pairs;
+}
+
 inline bool candidate(uint64_t id) {
+    if(enabled() && material102(id)) return true;
     if(useSky95(id)) return true;
     if (tiles58(id)) return true;
     if(!enabled())return false;
@@ -444,7 +557,7 @@ inline bool candidate(uint64_t id) {
     for(auto entry:entries)if(entry.shader==id)return true;
     return false;
 }
-inline void prepare(std::vector<W>& code,uint64_t id) {
+inline void prepareOriginal(std::vector<W>& code,uint64_t id) {
     if(useSky95(id) && sky95(code)) return;
     if (tiles58(id)) {
         const bool patched = remap58(code);
@@ -473,5 +586,16 @@ inline void prepare(std::vector<W>& code,uint64_t id) {
     static std::atomic<unsigned> misses{};
     if(misses.fetch_add(1,std::memory_order_relaxed)<32)
         std::fprintf(stderr,"GOW57 original shader=%08x words=%zu\n",W(id),code.size());
+}
+
+inline void prepare(std::vector<W>& code,uint64_t id) {
+    prepareOriginal(code,id);
+    const bool fragment=fragment102(code);
+    if (enabled() && (material102(id) || fragment)) {
+        const unsigned pairs=varyings102(code,fragment);
+        static std::atomic<unsigned> reports{};
+        if (pairs && reports.fetch_add(1,std::memory_order_relaxed)<12)
+            std::fprintf(stderr,"GOW102 material pairs=%u shader=%08x\n",pairs,W(id));
+    }
 }
 }

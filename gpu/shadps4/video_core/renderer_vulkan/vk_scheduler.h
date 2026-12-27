@@ -713,6 +713,8 @@ public:
     }
 
     /// Returns the current pipeline dynamic state tracking.
+    u64 VertexEpoch102() const { return vertex_epoch102; }
+
     DynamicState& GetDynamicState() {
         return dynamic_state;
     }
@@ -722,6 +724,7 @@ public:
     /// records directly (Record() included, so callers may mix both) until the next
     /// KickRecording() or submission.
     [[gnu::noinline]] vk::CommandBuffer CommandBuffer() {
+        ++vertex_epoch102;
         if (recording_threaded && !direct_mode) {
             SyncRecording();
             direct_mode = true;
@@ -927,6 +930,7 @@ private:
     };
     std::queue<PendingOp> pending_ops;
     std::recursive_mutex pending_ops_mutex;
+    u64 vertex_epoch102{};
     u32 pending_polls = 0; // gow3
     std::atomic<u32> num_pending_ops{0}; ///< gow3: pending_ops.size(), checked without the lock
     std::queue<PendingOp> priority_pending_ops;

@@ -365,7 +365,7 @@
              Gow49::Remember(build->info.pgm_hash, build->permutation, *patch);
              build->module = CompileSPV(*patch, instance.GetDevice());
 +            Gow59V::note(vk::Device(instance.GetDevice()), build->module, 0, *patch);
-         } else if (Gow47::Target(build->info.pgm_hash) < Gow47::targets.size() || Gow57::candidate(build->info.pgm_hash)) {
+         } else if (Gow47::Target(build->info.pgm_hash) < Gow47::targets.size() || Gow57::candidate(build->info.pgm_hash) || Gow57::fragment102(spv)) {
              std::vector<u32> optimized(spv.begin(), spv.end());
              Gow47::Prepare(optimized, build->info.pgm_hash, build->permutation);
              Gow57::prepare(optimized, build->info.pgm_hash);
@@ -385,7 +385,7 @@
          module = CompileSPV(*patch, instance.GetDevice());
 +        Gow59V::note(vk::Device(instance.GetDevice()), module, 0, *patch);
      } else {
-         if (Gow47::Target(info.pgm_hash) < Gow47::targets.size() || Gow57::candidate(info.pgm_hash)) {
+         if (Gow47::Target(info.pgm_hash) < Gow47::targets.size() || Gow57::candidate(info.pgm_hash) || Gow57::fragment102(spv)) {
              std::vector<u32> optimized(spv.begin(), spv.end());
 @@ -1311,9 +1317,11 @@
              Gow57::prepare(optimized, info.pgm_hash);
