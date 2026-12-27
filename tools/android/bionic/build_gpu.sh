@@ -18,11 +18,19 @@ export PATH="$headers/bin:$PATH"
 export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig:$prefix/share/pkgconfig"
 export PKG_CONFIG_PATH=$PKG_CONFIG_LIBDIR
 unset PKG_CONFIG_SYSROOT_DIR
+# Both configure and compile visit this tree. Remove our overlay before
+# checking earlier patches whose context can overlap the diagnostics.
+uma="$root/gpu/patches/fsr-vulkan/zz-gow2018-uma.patch"
+if git -C gpu/third_party/fsr-vulkan apply --reverse --check "$uma" 2>/dev/null; then
+    git -C gpu/third_party/fsr-vulkan apply --reverse "$uma"
+fi
 for patch in gpu/patches/fsr-vulkan/*.patch; do
+    [[ "$root/$patch" == "$uma" ]] && continue
     if ! git -C gpu/third_party/fsr-vulkan apply --reverse --check "$root/$patch" 2>/dev/null; then
         git -C gpu/third_party/fsr-vulkan apply "$root/$patch"
     fi
 done
+git -C gpu/third_party/fsr-vulkan apply "$uma"
 # Let CMake discover include/vma as well as include; discard the old forced cache path.
 mkdir -p "$build/.cmake/api/v1/query"
 touch "$build/.cmake/api/v1/query/codemodel-v2"

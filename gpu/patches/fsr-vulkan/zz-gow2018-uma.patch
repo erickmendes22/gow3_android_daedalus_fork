@@ -1,9 +1,9 @@
 --- a/upstream/ffx-1.1.4/sdk/src/backends/vk/ffx_vk.cpp
 +++ b/upstream/ffx-1.1.4/sdk/src/backends/vk/ffx_vk.cpp
-@@ -23,2 +23,3 @@
- #include <FidelityFX/host/ffx_interface.h>
+@@ -414,2 +414,3 @@
+
 +#include <cstdio>
- #include <FidelityFX/host/ffx_util.h>
+ uint32_t findMemoryTypeIndex(
 @@ -441,6 +442,14 @@
 
 -            // if just device-local memory is requested, make sure this is the invisible heap to prevent over-subscribing the local heap
