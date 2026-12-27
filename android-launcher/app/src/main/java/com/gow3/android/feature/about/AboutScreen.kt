@@ -35,9 +35,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.gow3.android.R
 import com.gow3.android.data.LanguageManager
-import com.gow3.android.data.LogArchive
-import com.gow3.android.data.LogManager
-import com.gow3.android.data.LogResult
 import com.gow3.android.data.SaveArchive
 import com.gow3.android.data.SaveManager
 import com.gow3.android.data.SaveResult
@@ -47,15 +44,12 @@ import com.gow3.android.ui.components.ScreenColumn
 @Composable
 internal fun AboutScreen(
     saves: SaveManager,
-    logs: LogManager,
 ) {
     val context = LocalContext.current
     var hasSaves by remember { mutableStateOf(SaveArchive.hasSaves(saves.savedataDir())) }
-    var hasLogs by remember { mutableStateOf(LogArchive.hasLogs(logs.logsDir())) }
 
     fun refresh() {
         hasSaves = SaveArchive.hasSaves(saves.savedataDir())
-        hasLogs = LogArchive.hasLogs(logs.logsDir())
     }
 
     fun toast(message: String) {
@@ -63,7 +57,6 @@ internal fun AboutScreen(
     }
 
     // 玩家可能在应用退到后台期间备份/恢复存档、安装运行时或运行游戏，
-    // 因此每次 About 回到前台时都会从磁盘重新读取 savedata/日志状态。
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -104,35 +97,7 @@ internal fun AboutScreen(
                 }
             },
         )
-        LogCard(
-            hasLogs = hasLogs,
-            onExport = {
-                logs.launchExport { result ->
-                    when (result) {
-                        is LogResult.Success -> {
-                            refresh()
-                            toast(result.message)
-                        }
-                        LogResult.Cancelled -> Unit
-                        is LogResult.Failed -> toast(result.message)
-                    }
-                }
-            },
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(LauncherColors.surface)
-                .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = 0.4f)), RoundedCornerShape(12.dp))
-                .clickable { }
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(stringResource(R.string.about_third_party_licenses), color = LauncherColors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Text("›", color = LauncherColors.gold, fontSize = 24.sp)
-        }
+
     }
 }
 

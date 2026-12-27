@@ -71,6 +71,9 @@ public:
     void DownloadImage(VideoCore::Image* src, const VideoCore::Buffer* dst,
                        std::span<const vk::BufferImageCopy> download_copies);
 
+#if defined(GOW_SESSION_LAB) || defined(__ANDROID__)
+    bool CopySessionImage(VideoCore::Image* src, VideoCore::Image* dst);
+#endif
     void CopyImage(VideoCore::Image* src, VideoCore::Image* dst);
     /// gow3: mip 0 of an image sharing guest memory with `dst` (texture_cache aliasing).
     void CopyAliasImage(VideoCore::Image* src, VideoCore::Image* dst, const vk::Extent3D& extent);

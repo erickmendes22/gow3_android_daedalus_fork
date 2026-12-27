@@ -58,11 +58,11 @@ class Stability(unittest.TestCase):
         for key in ("GOW3_PIPELINE_CACHE", "GOW3_DRIVER_CACHE", "GOW3_PARALLEL_WARMUP", "GOW3_PIPELINE_BINARIES"):
             self.assertEqual(cold[key], "0")
         self.policy("precompile", code=78)
-        self.assertEqual(self.policy("precompile", "gow2018_cold_boot=0\n")["GOW3_GPU_USER_DIR"], game["GOW3_GPU_USER_DIR"])
+        self.policy("precompile", "gow2018_cold_boot=0\n", 78)
 
     def test_preserve_capture_and_measurements(self):
         self.policy("precompile")
-        self.policy("precompile", "gow2018_cold_boot=1\n", 78)
+        self.policy("precompile", "gow2018_cold_boot=1\n")
         for name in ("work55/work55-1.csv", "gpu-capture/request"):
             self.assertEqual((self.logs / name).read_text(), "sentinel")
 
@@ -79,6 +79,32 @@ class Stability(unittest.TestCase):
             self.assertEqual(env["GOW3_AFFINITY_PROFILE"], "1")
         self.assertIn("visible92 && bounds94 && !skip92", (BIONIC / "gow2018-r93.patch").read_text())
 
+    def test_legacy_overrides_do_not_change_automatic_settings(self):
+        settings = (APP / "feature/settings/SettingsScreen.kt").read_text()
+        mods = (APP / "feature/mods/ModsScreen.kt").read_text()
+        for suffix in ("cold_boot", "isolation79", "readback_mode", "filter_alpha", "filter_add",
+                       "filter_geometry", "visibility", "bounds", "depth_fix"):
+            key = "gow2018_" + suffix
+            self.assertNotIn(key, settings + mods)
+            self.assertNotIn("setting " + key, SCRIPT)
+        for profile in range(5):
+            env = self.policy("game", f"gow2018_isolation79={profile}\ngow2018_readback_mode=3\nanisotropy=16\nframes_queued=1\n")
+            for key, value in dict(GOW3_AFFINITY_PROFILE="1", GOW3_ANISOTROPY="0", GOW3_FRAMES_AHEAD="2",
+                                   GOW2018_HDR_PIPELINE="1", GOW94_BOUNDS="0").items():
+                self.assertEqual(env[key], value)
+
+    def test_automatic_effects_on_upgrade(self):
+        for action, bits in itertools.product(("game", "precompile"), itertools.product("01", repeat=3)):
+            ini = "".join(f"gow2018_filter_{k}={v}\n" for k, v in zip(("alpha", "add", "geometry"), bits))
+            env = self.policy(action, ini)
+            for key in ("ALPHA", "ADD", "GEOMETRY"):
+                self.assertEqual(env["GOW2018_FILTER_" + key], "1")
+        dialog = (BRIDGE / "SettingsDialog.java").read_text()
+        self.assertNotIn("gow2018_filter_", dialog)
+        about = (APP / "feature/about/AboutScreen.kt").read_text()
+        self.assertNotIn("LogCard(", about)
+        self.assertNotIn(".clickable { }", about)
+
     def test_ui_contract(self):
         main = (APP / "MainActivity.kt").read_text()
         self.assertIn("Diagnostics.offlineLog(this)", main)
@@ -87,11 +113,10 @@ class Stability(unittest.TestCase):
         self.assertIn("0, 5 -> readPipelinePrecompileResult", main)
         self.assertIn("loaded != total", main)
         dialog = (BRIDGE / "SettingsDialog.java").read_text().split("private void show2018()")[1].split("void show()")[0]
-        for key in ("gow2018_shadows", "gow2018_aniso_cap", "render_resolution", "fps_limit",
-                    "gow2018_visibility",):
+        for key in ("gow2018_shadows", "gow2018_aniso_cap", "render_resolution", "fps_limit"):
             self.assertIn('"'+key+'"', dialog)
             self.assertIn("setting "+key, SCRIPT)
-        for key in ("gow2018_bounds", "disable_dynamic_shadows", "patch_startup_black_screen", "upscaler"):
+        for key in ("gow2018_visibility", "gow2018_bounds", "disable_dynamic_shadows", "patch_startup_black_screen", "upscaler"):
             self.assertNotIn(key, dialog)
 
     def test_offline_commit_contract(self):

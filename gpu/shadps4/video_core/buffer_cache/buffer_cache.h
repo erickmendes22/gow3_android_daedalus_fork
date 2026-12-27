@@ -119,6 +119,7 @@ public:
     /// Commits pending sparse buffer memory binds. Must be called before every scheduler submit.
     void SubmitPendingArenaBinds(Vulkan::SubmitInfo& info);
 
+    void SessionBuffers(bool restore);
 private:
     struct ArenaBinds {
         const Buffer* arena;

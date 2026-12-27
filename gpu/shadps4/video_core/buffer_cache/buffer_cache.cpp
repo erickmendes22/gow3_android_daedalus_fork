@@ -1038,3 +1038,28 @@ void BufferCache::SubmitPendingArenaBinds(Vulkan::SubmitInfo& info) {
 }
 
 } // namespace VideoCore
+
+#ifdef __ANDROID__
+void VideoCore::BufferCache::SessionBuffers(bool restore) {
+    if(early) early->epoch.fetch_add(1,std::memory_order_release);
+    for(const auto& range:resident_ranges) {
+        const VAddr base=range.start<<block_shift;
+        const u64 size=(range.end-range.start)<<block_shift;
+        rasterizer.ForEachMappedRangeInRange(base,size,[&](const auto& part){
+            VAddr a=part.lower();
+            while(a<part.upper()) {
+                const u64 page=a>>arena_page_bits;
+                const u64 len=std::min<u64>(part.upper()-a,arena_page_size-(a%arena_page_size));
+                if(restore) {
+                    gpu_modified_ranges.Subtract(a,len);
+                    memory_tracker->UnmarkRegionAsGpuModified(a,len);
+                    memory_tracker->MarkRegionAsCpuModified(a,len);
+                } else if(memory_tracker->IsRegionGpuModified(a,len)) {
+                    DownloadMemory(address_space[page],a,len);
+                }
+                a+=len;
+            }
+        });
+    }
+}
+#endif

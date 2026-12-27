@@ -214,8 +214,6 @@ final class SettingsDialog {
                       new String[]{"all","sun","off"},1);
         options.group("Texture filter cap","gow2018_aniso_cap",new String[]{"Game default","4×","2×","1×"},
                       new String[]{"0","4","2","1"},0);
-        heading(box,"Visibility");
-        options.flag("Cull invisible draws","gow2018_visibility",true);
         ScrollView scroll=new ScrollView(activity);
         scroll.addView(box);
         new AlertDialog.Builder(activity).setTitle(UiText.get(activity,"Graphics settings")).setView(scroll)

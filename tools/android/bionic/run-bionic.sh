@@ -90,10 +90,6 @@ if { [ "$action" = game ] || [ "$action" = precompile ]; } && [ "$turnip" = cust
                 level=1
             fi
         fi
-        case "$(setting gow2018_cold_boot)" in
-            1) level=2 ;;
-            0) if [ "$level" = 2 ]; then level=1; fi ;;
-        esac
         if [ "$level" != 0 ]; then
             export GOW3_GPU_USER_DIR="$gpu_root/runtime" MESA_SHADER_CACHE_DIR="$gpu_root/mesa"
             mkdir -p "$GOW3_GPU_USER_DIR" "$MESA_SHADER_CACHE_DIR"
@@ -134,31 +130,19 @@ else
     echo "GOW2018 pipeline warm-up: parallel=$GOW3_PARALLEL_WARMUP"
 fi
 export GOW2018_FILTER_ALPHA=1 GOW2018_FILTER_ADD=1
-if [ "$(setting gow2018_filter_alpha)" = 0 ]; then export GOW2018_FILTER_ALPHA=0; fi
-if [ "$(setting gow2018_filter_add)" = 0 ]; then export GOW2018_FILTER_ADD=0; fi
 export GOW2018_BATCH_BUFFERS=1
 export GOW3_READBACK_LINEAR=0 GOW3_READBACKS=0 GOW2018_ASYNC_FAULT=0 GOW2018_BALANCED=0
 export GOW2018_LIGHT_MASK=1 GOW2018_HDR_PIPELINE=1 GOW2018_PREFETCH=0
-if [ "$(setting gow2018_readback_mode)" = 3 ]; then
-    export GOW3_READBACKS=1 GOW2018_BALANCED=1 GOW2018_LIGHT_MASK=0 GOW2018_HDR_PIPELINE=0
-    export GOW2018_PREFETCH=1 GOW2018_ASYNC_FAULT=1
-fi
 export GOW2018_CONST1K=0 GOW2018_UPLOAD=0 GOW2018_BATCH4=0 GOW2018_LABELS=0 GOW2018_IB=0 GOW2018_URGENT=0
 if [ "$action" = game ] && [ "$GOW2018_BALANCED" = 0 ]; then
     export GOW2018_LABELS=1
 fi
 export GOW2018_INLINE_CONSTANTS=1 GOW3_DRAW_PIPE=1
-affinity_profile=$(setting gow2018_isolation79)
-[ -n "$affinity_profile" ] || affinity_profile=1
-case "$affinity_profile" in 0|1|2|3|4) ;; *) echo "Invalid GOW2018 affinity profile: $affinity_profile" >&2; exit 2 ;; esac
+affinity_profile=1
 export GOW3_AFFINITY_PROFILE="$affinity_profile"
-case "$affinity_profile" in
-  0) affinity_name='R77 automatic reference' ;;
-  1) affinity_name='GpuComm 6 / DrawRec 7 / VkRecorder 5' ;;
-  2) affinity_name='GpuComm 6 / DrawRec 5 / VkRecorder 7' ;;
-  3) affinity_name='GpuComm 6 / DrawRec 4-5 / VkRecorder 7' ;;
-  4) affinity_name='GpuComm 6 / DrawRec 7 / VkRecorder 4-5' ;;
-esac
+affinity_name='GpuComm 6 / DrawRec 7 / VkRecorder 5'
+# The game-specific sampler cap is the only user-facing anisotropy setting.
+export GOW3_ANISOTROPY=0 GOW3_FRAMES_AHEAD=2
 echo "GOW2018 thread affinity: profile=$affinity_profile ($affinity_name)"
 
 export GOW3_PIPE_SPIN_US="${GOW3_PIPE_SPIN_US:-5}"
@@ -172,7 +156,6 @@ echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIP
 echo "GOW2018 CPU memory fault window: ${GOW3_FAULT_WINDOW} KiB (scene-calibrated; override for A/B)"
 echo "GOW61 CPU counters: trace=$GOW61_TRACE (set GOW61_TRACE=1 to collect per-draw push/descriptor counts)"
 export GOW2018_FILTER_GEOMETRY=1 GOW3_DEFERRED_READBACK=1 GOW2018_WAIT_SITES=1
-if [ "$(setting gow2018_filter_geometry)" = 0 ]; then export GOW2018_FILTER_GEOMETRY=0; fi
 
 echo "GOW2018 effects: filterAlpha=$GOW2018_FILTER_ALPHA filterAdd=$GOW2018_FILTER_ADD geometry=$GOW2018_FILTER_GEOMETRY deferred=$GOW3_DEFERRED_READBACK"
 case "$turnip" in
@@ -181,12 +164,6 @@ case "$turnip" in
  *) use_tu=0 ;;
 esac
 export GOW2018_SHADER_TABLES=0
-if [ "$use_tu" = 1 ] && [ "$(setting gow2018_depth_fix)" = 1 ]; then
- case ",${TU_DEBUG:-}," in
-  *,nolrz,*) ;;
-  *) export TU_DEBUG="${TU_DEBUG:+$TU_DEBUG,}nolrz" ;;
- esac
-fi
 echo "GOW2018 profile: turnip=$use_tu shaderTables=$GOW2018_SHADER_TABLES readbacks=$GOW3_READBACKS TU_DEBUG=${TU_DEBUG:-unset} orderedSplit=0"
 # Preserve the validated R42 path even when a stale DMA preference exists.
 export GOW3_DIRECT_MEMORY_ACCESS=0 GOW2018_MATERIAL_VRS=0 GOW3_GPU_PROFILE=0
@@ -269,7 +246,6 @@ shadows=$(setting gow2018_shadows)
 reflections=$(setting gow2018_reflections)
 ssr=$(setting gow2018_ssr)
 export GOW92_VISIBILITY=1
-if [ "$(setting gow2018_visibility)" = 0 ]; then export GOW92_VISIBILITY=0; fi
 # Keep PM4 conditional rendering off independently of the CPU bounds controls.
 export GOW3_PREDICATION=0
 # Ignore legacy INI overrides. Camera bounds can suppress required draws.

@@ -104,7 +104,13 @@ internal fun GameFoldersCard(
 @Composable
 internal fun LaunchSettings(ini: Map<String, String>, save: (String, String) -> Unit) {
     val context = LocalContext.current
-    val groups = LaunchParams.all.groupBy { it.groupRes }
+    val groups = LaunchParams.all.filter { param ->
+        when (param.key) {
+            "show_fps", "android_fullscreen", "render_resolution", "fps_limit" -> true
+            "overlay_corner", "overlay_scale" -> ini["show_fps"] == "1"
+            else -> false
+        }
+    }.groupBy { it.groupRes }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -114,14 +120,12 @@ internal fun LaunchSettings(ini: Map<String, String>, save: (String, String) -> 
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text(stringResource(R.string.launch_parameters_title), color = LauncherColors.gold, fontFamily = FontFamily.Serif, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
         groups.forEach { (titleRes, params) ->
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text(context.getString(titleRes), color = LauncherColors.gold, fontFamily = FontFamily.Serif, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 params.forEach { param -> ParamRow(param, ini, save) }
             }
         }
-        Text(stringResource(R.string.launch_parameters_footer), color = LauncherColors.textMuted, fontSize = 11.sp, lineHeight = 16.sp)
     }
 }
 

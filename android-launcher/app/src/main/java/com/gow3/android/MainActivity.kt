@@ -153,6 +153,11 @@ class MainActivity : ComponentActivity() {
 
     /** Compiles cached Vulkan pipelines behind the launcher, without opening GameActivity. */
     private fun startOfflinePipelineCompilation() {
+        if (ro.cobrabm.fexdroid.GameActivity.canLoadFromLauncher()) {
+            precompileMessage.value = if (resources.configuration.locales[0].language == "pt")
+                "Encerre a sessão antes de compilar o cache." else "End the session before compiling the cache."
+            return
+        }
         if (packageName != "com.daedalus.gow2018") {
             precompileMessage.value = getString(R.string.pipeline_precompile_bionic_required)
             return

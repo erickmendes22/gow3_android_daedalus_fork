@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
+struct GowCheckpoint;
 
 #include "common/recursive_lock.h"
 #include "common/shared_first_mutex.h"
@@ -41,6 +42,7 @@ struct DrawPredication {
 };
 
 class Rasterizer {
+    friend struct ::GowCheckpoint;
 public:
     explicit Rasterizer(const Instance& instance, Scheduler& scheduler, Runtime& runtime,
                         AmdGpu::Liverpool* liverpool);

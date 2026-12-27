@@ -108,7 +108,7 @@ internal fun LauncherScreen(
                 LauncherTab.HOME -> HomeScreen(onStartGame, onChooseGameFolder, onChooseUpdateFolder, onInstallBasePkg, onInstallUpdatePkg, pkgInstallBusy, pkgInstallMessage, pkgGeneration, logs)
                 LauncherTab.MODS -> ModsScreen()
                 LauncherTab.SETTINGS -> SettingsScreen(onChangeLanguage, onPrecompilePipelines, precompileMessage)
-                LauncherTab.ABOUT -> AboutScreen(saves, logs)
+                LauncherTab.ABOUT -> AboutScreen(saves)
             }
         }
     }

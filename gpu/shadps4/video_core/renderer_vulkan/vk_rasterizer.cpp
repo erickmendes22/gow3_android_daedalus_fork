@@ -4140,3 +4140,7 @@ void Rasterizer::NoteFrameStart() {
 }
 
 } // namespace Vulkan
+
+#ifdef __ANDROID__
+#include "session_graphics.inc"
+#endif

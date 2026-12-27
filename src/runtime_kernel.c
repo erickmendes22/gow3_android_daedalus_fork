@@ -363,3 +363,16 @@ static const RuntimeExport exports[]={
     {"pthread_setspecific",posix_key_set}, {"pthread_getspecific",key_get},
 };
 uintptr_t runtime_kernel_resolve(const char *name) { return RUNTIME_LOOKUP(exports,name); }
+
+#if defined(__ANDROID__) || defined(GOW_SLOT_TEST)
+uint64_t slot_clock(int restore,uint64_t elapsed) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC,&ts);
+    uint64_t now=(uint64_t)ts.tv_sec*1000000000+ts.tv_nsec;
+    if(restore) {
+        process_start.tv_sec=(now-elapsed)/1000000000;
+        process_start.tv_nsec=(now-elapsed)%1000000000;
+    }
+    return now-(uint64_t)process_start.tv_sec*1000000000-process_start.tv_nsec;
+}
+#endif

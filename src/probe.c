@@ -1,3 +1,6 @@
+#if defined(__ANDROID__) && !defined(GOW_SESSION_LAB)
+#define GOW_SESSION_LAB 1
+#endif
 /* Loader for the game's x86-64 image.
  *
  * The CPU side is architecture-independent: on x86-64 the guest code runs on the host CPU
@@ -62,6 +65,11 @@ typedef struct { uint64_t target, kind, value, addend; } Reloc;
 static char (*names)[128];
 static uint64_t import_count;
 static unsigned char *image;
+#if defined(GOW_SESSION_LAB) && defined(__linux__) && !defined(GUEST_CPU_NATIVE)
+#include "session_runtime.inc"
+extern int runtime_session_services(SessionPart *) __attribute__((weak));
+extern int gow3gpu_session_graphics(SessionPart *) __attribute__((weak));
+#endif
 #if !defined(GUEST_CPU_NATIVE) && !defined(_WIN32)
 #include "gow2018_stream.h"
 static void stream_header(GuestRegs *r) {
@@ -1010,6 +1018,17 @@ int main(int argc, char **argv) {
             if (result) fail("module initializer failed");
         }
     }
+#if defined(GOW_SESSION_LAB) && defined(__linux__) && !defined(GUEST_CPU_NATIVE)
+    if (gpu_enabled && getenv("GOW_SESSION_CHANNEL")) {
+        SessionPart services={0},graphics={0};
+        int result=ENOTSUP;
+        if (runtime_session_services && gow3gpu_session_graphics &&
+            !(result=runtime_session_services(&services)) &&
+            !(result=gow3gpu_session_graphics(&graphics)))
+            result=session_begin(image,size,segments,ns,services,graphics);
+        if(result) fprintf(stderr,"Session unavailable: %d\n",result);
+    }
+#endif
     printf("Entering original x86-64 code at guest offset 0x%" PRIx64 "\n", entry);
     entered_game=1;
     /* Static: the host stack may lie above 47-bit guest addresses (arm64 hosts). */

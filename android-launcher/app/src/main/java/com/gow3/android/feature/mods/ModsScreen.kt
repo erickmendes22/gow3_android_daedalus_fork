@@ -38,7 +38,6 @@ internal fun ModsScreen() {
     val fogOff = ini["gow2018_fog_off"] != "0"
     val low = ini["gow2018_low"] == "1"
     val noMirrors = ini["gow2018_no_mirrors"] == "1"
-    val visibility = ini["gow2018_visibility"] != "0"
     val reflections = ini["gow2018_reflections"] ?: "auto"
     val ao = ini["gow2018_ao"] != "0"
     val dof = ini["gow2018_dof"] != "0"
@@ -46,22 +45,10 @@ internal fun ModsScreen() {
     val colors = LauncherColors
 
     ScreenColumn {
-        Text(tr("Ajustes do jogo", "Game patches"), color = colors.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text(tr("Reinicie o jogo após alterar. Resolução e limite de FPS ficam em Ajustes.",
-            "Restart after changes. Resolution and frame rate are in Settings."), color = colors.textMuted)
-        Text(tr("Iluminação e GPU", "Lighting and GPU"), color = colors.gold, fontWeight = FontWeight.Bold)
-        val balanced = ini["gow2018_readback_mode"] == "3"
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Choice(tr("5 · HDR A assíncrono", "5 · Async HDR A"), !balanced, Modifier.weight(1f)) {
-                save(mapOf("gow2018_readback_mode" to "5"))
-            }
-            Choice(tr("3 · Equilibrado", "3 · Balanced"), balanced, Modifier.weight(1f)) {
-                save(mapOf("gow2018_readback_mode" to "3"))
-            }
-        }
-        Text(tr("O modo 5 usa a iluminação do quadro anterior. Se a exposição oscilar, teste o modo 3.",
-            "Mode 5 uses lighting from the previous frame. Try mode 3 if exposure flickers."), color = colors.textMuted)
-        Toggle(tr("VRS seletivo 2×2", "Selective 2×2 VRS"), ini["gow2018_selective_vrs55"] == "1") {
+        Text("Patches", color = colors.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(tr("As alterações valem ao iniciar o jogo.", "Changes apply on game launch."), color = colors.textMuted)
+        val driver = ro.cobrabm.fexdroid.GpuDriverManager.selected(context)
+        if (driver != "system") Toggle(tr("VRS seletivo 2×2 (Turnip)", "Selective 2×2 VRS (Turnip)"), ini["gow2018_selective_vrs55"] == "1") {
             save(mapOf("gow2018_selective_vrs55" to if (it) "1" else "0"))
         }
         val res = ini["render_resolution"] ?: "720p"
@@ -76,11 +63,11 @@ internal fun ModsScreen() {
         Text(tr("Qualidade menor pode tornar a troca de modelos visível.",
             "Lower quality can make model transitions visible."), color = colors.textMuted)
         Text(tr("Reflexos e iluminação", "Reflections and lighting"), color = colors.gold, fontWeight = FontWeight.Bold)
-        Toggle(tr("Desativar espelhos e SSR", "Disable mirrors and SSR"), noMirrors) {
-            save(mapOf("gow2018_no_mirrors" to if (it) "1" else "0"))
+        Toggle(tr("Espelhos", "Mirrors"), !noMirrors) {
+            save(mapOf("gow2018_no_mirrors" to if (it) "0" else "1"))
         }
-        if (noMirrors) Text(tr("Preserva a iluminação e a refração. Reflexos incorporados aos materiais podem permanecer. Reinicie para aplicar.",
-            "Keeps lighting and refraction. Material reflections may remain. Restart to apply."), color = colors.textMuted)
+        if (noMirrors) Text(tr("Sem espelhos, o SSR também fica desligado.",
+            "Turning off mirrors also disables SSR."), color = colors.textMuted)
         if (res == "720p") {
             Text(tr(if (noMirrors) "Refração" else "Reflexos e refração", if (noMirrors) "Refraction" else "Reflections and refraction"), color = colors.gold)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -108,27 +95,12 @@ internal fun ModsScreen() {
                 Choice(label, shadows == value, Modifier.weight(1f)) { save(mapOf("gow2018_shadows" to value)) }
             }
         }
-        Toggle(tr("Desativar névoa volumétrica", "Disable volumetric fog"), fogOff) {
-            save(mapOf("gow2018_fog_off" to if (it) "1" else "0"))
+        Toggle(tr("Névoa volumétrica", "Volumetric fog"), !fogOff) {
+            save(mapOf("gow2018_fog_off" to if (it) "0" else "1"))
         }
-        Text(tr("Filtros de efeitos", "Effect filters"), color = colors.gold, fontWeight = FontWeight.Bold)
-        Toggle(tr("Filtrar efeitos translúcidos", "Filter translucent effects"), ini["gow2018_filter_alpha"] != "0") {
-            save(mapOf("gow2018_filter_alpha" to if (it) "1" else "0"))
-        }
-        Toggle(tr("Filtrar efeitos aditivos", "Filter additive effects"), ini["gow2018_filter_add"] != "0") {
-            save(mapOf("gow2018_filter_add" to if (it) "1" else "0"))
-        }
-        Toggle(tr("Filtrar faixas na cena", "Filter scene streaks"), ini["gow2018_filter_geometry"] != "0") {
-            save(mapOf("gow2018_filter_geometry" to if (it) "1" else "0"))
-        }
-        Text(tr("Os filtros podem ocultar partículas.", "Filters may hide particles."), color = colors.textMuted)
-        Toggle(tr("Descartar desenhos invisíveis", "Cull invisible draws"), visibility) {
-            save(mapOf("gow2018_visibility" to if (it) "1" else "0"))
-        }
-        Text(tr("Patches adicionais", "Additional patches"), color = colors.gold, fontWeight = FontWeight.Bold)
         Toggle(stringResource(R.string.gow2018_low), low) { save(mapOf("gow2018_low" to if (it) "1" else "0")) }
         if (failed) Text(stringResource(R.string.patch_save_failed), color = colors.gold)
-        Text("Bachata S4 · illusion · TL431", color = colors.textMuted, fontSize = 12.sp)
+
     }
 }
 

@@ -502,3 +502,14 @@ void runtime_thread_report(void) {
     pthread_mutex_unlock(&lock);
 }
 
+#if defined(__ANDROID__) || defined(GOW_SLOT_TEST)
+#include "session_services.h"
+int slot_thread(SlotTxn *tx) {
+    HOLD(lock);
+    for(GuestThread *t=threads;t;t=t->next) {
+        SAME(t->finished); SAME(t->tls_block);
+        if(!t->finished && t->tls_block) SLOT_TRY(slot_region(tx,t->tls_block,tls_offset()+256,0));
+    }
+    return 0;
+}
+#endif

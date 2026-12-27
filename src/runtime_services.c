@@ -808,3 +808,7 @@ static const RuntimeExport exports[]={
     {"sceVoiceInit",ok_void}, {"sceVoiceEnd",ok_void},
 };
 uintptr_t runtime_services_resolve(const char *name) { return RUNTIME_LOOKUP(exports,name); }
+
+#if defined(__ANDROID__) || defined(GOW_SLOT_TEST)
+#include "session_services.inc"
+#endif

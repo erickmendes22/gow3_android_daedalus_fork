@@ -8,6 +8,7 @@
  *  - a timeout is a pointer to microseconds and is zeroed when the wait times out.
  * Everything is guarded by the flag's own mutex, so no caller needs external locking. */
 #include "runtime.h"
+#include "session_wait.h"
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,7 +41,10 @@ typedef struct EventFlag {
     uint64_t bits;
     int multi, deleted;
     char name[32];
+    struct EventFlag *slot_next;
 } EventFlag;
+static EventFlag *slot_events;
+static pthread_mutex_t slot_registry=PTHREAD_MUTEX_INITIALIZER;
 
 static int condition_met(const EventFlag *e, const Waiter *w) {
     return w->wait_or ? (e->bits & w->bits) != 0 : (e->bits & w->bits) == w->bits;
@@ -77,6 +81,9 @@ static ABI int32_t evf_create(EventFlag **out, const char *name, uint32_t attr, 
     e->bits = initial;
     e->multi = (attr & 0xf0) == EVF_ATTR_MULTI;
     snprintf(e->name, sizeof(e->name), "%s", name);
+    pthread_mutex_lock(&slot_registry);
+    e->slot_next=slot_events; slot_events=e;
+    pthread_mutex_unlock(&slot_registry);
     *out = e;
     return 0;
 }
@@ -87,6 +94,11 @@ static ABI int32_t evf_delete(EventFlag *e) {
     for (Waiter *w = e->head; w; w = w->next) { w->deleted = 1; pthread_cond_signal(&w->cv); }
     while (e->head) pthread_cond_wait(&e->destroy_cv, &e->lock);
     pthread_mutex_unlock(&e->lock);
+    pthread_mutex_lock(&slot_registry);
+    EventFlag **link=&slot_events;
+    while(*link && *link!=e) link=&(*link)->slot_next;
+    if(*link) *link=e->slot_next;
+    pthread_mutex_unlock(&slot_registry);
     pthread_mutex_destroy(&e->lock);
     pthread_cond_destroy(&e->destroy_cv);
     free(e);
@@ -162,7 +174,11 @@ static int evf_wait_common(EventFlag *e, uint64_t pattern, uint32_t mode, uint64
     queue_add(e, &w);
     int timed_out = 0;
     if (!timeout_us) {
-        while (!(w.ready || w.canceled || w.deleted)) pthread_cond_wait(&w.cv, &e->lock);
+        while (!(w.ready || w.canceled || w.deleted)) {
+            SLOT_WAIT(e,pattern,result,mode);
+            pthread_cond_wait(&w.cv, &e->lock);
+            SLOT_WAKE();
+        }
     } else {
         struct timespec deadline;
         clock_gettime(CLOCK_REALTIME, &deadline);
@@ -210,3 +226,20 @@ uintptr_t runtime_evf_resolve(const char *name) {
     };
     return RUNTIME_LOOKUP(table, name);
 }
+
+#if defined(__ANDROID__) || defined(GOW_SLOT_TEST)
+#include "session_services.h"
+int slot_evf(SlotTxn *tx) {
+    HOLD(slot_registry);
+    for(EventFlag *e=slot_events;e;e=e->slot_next) {
+        HOLD(e->lock);
+        if(e->deleted) return EBUSY;
+        COPY(e->bits);
+        for(Waiter *w=e->head;w;w=w->next) {
+            SAME(w->bits); SAME(w->clear_mode); SAME(w->wait_or);
+            if(w->ready || w->deleted || w->canceled) return EBUSY;
+        }
+    }
+    return 0;
+}
+#endif
