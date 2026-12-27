@@ -396,7 +396,7 @@ inline bool sky95(std::vector<W>& code) {
     // leave the sample alone if none carry a far-plane depth.
     unsigned w=1280,h=720;
     if (const char* res=std::getenv("GOW3_RENDER_RES"); res && std::getenv("GOW2018_FSR")) {
-        if (std::sscanf(res,"%ux%u",&w,&h)!=2 || !((w==1280&&h==720)||(w==854&&h==480)||
+        if (std::sscanf(res,"%ux%u",&w,&h)!=2 || !((w==1280&&h==720)||(w==754&&h==424) || (w==854&&h==480)||
             (w==960&&h==540)||(w==640&&h==360))) return false;
     }
     const W dx=literal(10,(13*h+360)/720),width=literal(10,w),height=literal(10,h);

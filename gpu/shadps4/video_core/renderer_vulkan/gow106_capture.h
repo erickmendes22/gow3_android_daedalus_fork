@@ -23,7 +23,7 @@ bool Save(const Device& device, Queue& queue, vk::CommandBuffer cmd, vk::Image i
     auto n = remaining.load(std::memory_order_relaxed);
     if (!n) return false;
     if (input) {
-        if (!((w==640 && h==360) || (w==854 && h==480) ||
+        if (!((w==640 && h==360) || (w==754 && h==424) || (w==854 && h==480) ||
               (w==960 && h==540) || (w==1280 && h==720))) return false;
     } else if (!((w==1280 && h==720) || (w==1920 && h==1080))) return false;
     unsigned bpp;

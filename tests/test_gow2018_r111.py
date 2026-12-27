@@ -12,7 +12,7 @@ class R111(unittest.TestCase):
     def test_spatial_selection(self):
         script = (ROOT / "tools/android/bionic/run-bionic.sh").read_text()
         block = script[script.index("low=$(setting gow2018_low)"):script.index("fog=$(setting gow2018_fog_off)")]
-        for res, size in [('720p','1280x720'),('540p','960x540'),('480p','854x480'),
+        for res, size in [('720p','1280x720'),('540p','960x540'),('480p','854x480'),('424p','754x424'),
                           ('360p','640x360'),('native','1920x1080')]:
             for enabled in ['0','1']:
                 output = subprocess.check_output(['sh','-c',
@@ -58,15 +58,17 @@ struct Fake {
 };
 int main(int argc,char** argv){
     Fake fake{argv[1]}; auto rasterizer=&fake;
+    Gow112::Watch();
+    if(fake.mode=="init") std::this_thread::sleep_for(std::chrono::seconds(4));
 """
         with tempfile.TemporaryDirectory() as folder:
             tmp = Path(folder)
             exe = tmp / "test"
             subprocess.run([os.getenv("CXX","c++"),"-std=c++20","-pthread","-x","c++","-","-o",exe],
-                           text=True,input=shim+block+"\nreturn shown==1?0:43;}",check=True)
+                           text=True,input=(VK/"gow112_offline.h").read_text().replace("#pragma once","").replace("milliseconds(500)","milliseconds(2)")+shim+block+"\nreturn shown==1?0:43;}",check=True)
             for mode, code, status in [('ok',0,'complete'),('fail',5,'save-failed'),
                     ('empty',5,'empty-or-incompatible'),('bad',5,'empty-or-incompatible'),
-                    ('partial',5,'partial'),('stall',79,None),('cancel',80,None),('game',0,None)]:
+                    ('partial',5,'partial'),('init',79,None),('stall',79,None),('cancel',80,None),('game',0,None)]:
                 result = tmp / mode
                 stop = tmp / 'stop'
                 if mode=='cancel':

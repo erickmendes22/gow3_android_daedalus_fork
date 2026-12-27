@@ -10,7 +10,7 @@ from scripts import gow2018 as g
 ROOT = Path(__file__).resolve().parents[1]
 VK = ROOT/'gpu/shadps4/video_core/renderer_vulkan'
 PROFILES = {'720p':'720p', '540p':'540p', '360p':'360p',
-            'fsr720q':'540p','fsr720b':'480p','fsr720p':'360p',
+            'fsr720q':'540p','fsr720b':'480p','fsr720e':'424p','fsr720p':'360p',
             'fsr1080q':'720p','fsr1080p':'540p'}
 
 

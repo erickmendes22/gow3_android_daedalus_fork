@@ -1827,7 +1827,6 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline, const DrawPredi
     scheduler.EndRendering();
     if (cs.pgm_hash != 0x2b5ba6df) mark();
     if (probe17.trace) ProbePass(pipeline, false, true);
-    pipeline->BindResources(set_writes, push_data);
     if (cs.pgm_hash == 0x2b5ba6df && upscaler->GowFsr() && !pred.predicated) {
         const std::span<const VideoCore::ImageId> images{bound_images.data(),bound_images.size()};
         upscaler->GowVelocity(images);
@@ -1840,6 +1839,14 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline, const DrawPredi
         }
     }
 
+    pipeline->BindResources(set_writes, push_data);
+    if (cs.pgm_hash == 0x2b5ba6df && !pred.predicated) {
+        static thread_local unsigned resolve112[2]{};
+        const bool spatial=pipeline->Spatial111();
+        const unsigned count=++resolve112[spatial];
+        if (count==1 || count%600==0)
+            std::fprintf(stderr,"GOW112 resolve spatial=%d count=%u\n",int(spatial),count);
+    }
     // A fused dispatch already has its own GPU timestamp.
     if (cs.pgm_hash == 0x2b5ba6df) mark();
 

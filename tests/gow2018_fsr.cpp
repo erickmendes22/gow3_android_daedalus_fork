@@ -8,7 +8,7 @@
 #include <set>
 using namespace Gow2018;
 int main(int argc, char** argv) {
-    constexpr Profile modes[]={{960,540,1280,720},{854,480,1280,720},{640,360,1280,720},
+    constexpr Profile modes[]={{960,540,1280,720},{854,480,1280,720},{754,424,1280,720},{640,360,1280,720},
                                {1280,720,1920,1080},{960,540,1920,1080}};
     constexpr Profile bad{960,480,1280,720};
     static_assert(!bad.valid());

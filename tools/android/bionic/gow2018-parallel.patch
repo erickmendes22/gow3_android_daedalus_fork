@@ -1352,7 +1352,7 @@ diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shad
 +    if (scheduler.InRenderingScope()) scheduler.EndRendering();
      if (cs.pgm_hash != 0x2b5ba6df) mark();
      if (probe17.trace) ProbePass(pipeline, false, true);
-     pipeline->BindResources(set_writes, push_data);
+     if (cs.pgm_hash == 0x2b5ba6df && upscaler->GowFsr() && !pred.predicated) {
 @@ -1701,12 +1741,23 @@
          FrameCapture::Dispatch(cs.pgm_hash, dim_x, dim_y, dim_z);
      }

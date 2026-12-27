@@ -13,7 +13,7 @@ import sys
 SHA = '6d9f62874da27d9545b3b215dae82177aae5ec1019d659a3a5de0926a7e548ba'
 CALL = bytes.fromhex('e86ef2b300')
 SITE = 0x130edd
-MODES = {'480p': (854, 480), '720p': (1280, 720), '540p': (960, 540), '360p': (640, 360)}
+MODES = {'424p': (754, 424), '480p': (854, 480), '720p': (1280, 720), '540p': (960, 540), '360p': (640, 360)}
 
 
 # Model draw groups. The two dispatch paths enter only after the original

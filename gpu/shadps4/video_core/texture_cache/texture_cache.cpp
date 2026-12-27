@@ -1687,7 +1687,10 @@ void TextureCache::GarbageCollectImages() {
         ticks_to_destroy = mobile ? (aggresive ? 80 : pressured ? 160 : 240)
                                   : (aggresive ? 160 : pressured ? 80 : 16);
         ticks_to_destroy = std::min(ticks_to_destroy, gc_tick);
-        num_deletions = aggresive ? 40 : pressured ? 20 : mobile ? 4 : 10;
+        // Raise the scan budget slightly at 80% of the integrated heap.
+        // Keep the long age cutoff and skip dirty downloads until 85%.
+        const bool near_pressure = mobile && total_used_memory >= pressure_gc_memory / 17 * 16;
+        num_deletions = aggresive ? 40 : pressured ? 20 : near_pressure ? 8 : mobile ? 4 : 10;
     };
     const auto clean_up = [&](ImageId image_id) {
         if (num_deletions == 0) {

@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 VK = ROOT / 'gpu/shadps4/video_core/renderer_vulkan'
 BIONIC = ROOT / 'tools/android/bionic/run-bionic.sh'
 APP = ROOT / 'android-launcher/app/src/main'
-MODES = {'fsr720q': ('540p',960,540,1280,720), 'fsr720b': ('480p',854,480,1280,720), 'fsr720p': ('360p',640,360,1280,720),
+MODES = {'fsr720q': ('540p',960,540,1280,720), 'fsr720b': ('480p',854,480,1280,720),'fsr720e': ('424p',754,424,1280,720), 'fsr720p': ('360p',640,360,1280,720),
          'fsr1080q': ('720p',1280,720,1920,1080), 'fsr1080p': ('540p',960,540,1920,1080)}
 
 class Fsr2018(unittest.TestCase):
@@ -69,7 +69,7 @@ class Fsr2018(unittest.TestCase):
             subprocess.run([exe,tmp],check=True)
             if 'GOW2018_SPV_TEST' in os.environ:
                 subprocess.run([exe,os.environ['GOW2018_SPV_TEST'],tmp],check=True)
-                self.assertEqual(len(list(Path(tmp).glob('*.spv'))),24)
+                self.assertEqual(len(list(Path(tmp).glob('*.spv'))),30)
 
     def test_partial_tiles(self):
         from test_gow2018_r58 import coords

@@ -14,7 +14,7 @@ class R106(unittest.TestCase):
                          GOW3_VULKAN_DRIVER=str(so),action=action,level=level)
                 return subprocess.check_output(['sh','-eu','-c','getprop(){ echo build; }\n'+block+
                     '\necho "$GOW3_GPU_USER_DIR|$MESA_SHADER_CACHE_DIR"'],env=env,text=True).splitlines()[-1]
-            cases=['540p','720p','1080p','fsr720q','fsr720b','fsr720p','fsr1080q','fsr1080p']
+            cases=['540p','720p','1080p','fsr720q','fsr720b','fsr720e','fsr720p','fsr1080q','fsr1080p']
             keys=set()
             for mode in cases:
                 for driver in ['system','custom','gen8','adreno7xx']:

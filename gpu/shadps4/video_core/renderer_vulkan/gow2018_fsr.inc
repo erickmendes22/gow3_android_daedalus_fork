@@ -222,7 +222,7 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
         out.height = oh;
         out.format = dst.info.pixel_format;
         out.image = VideoCore::UniqueImage(instance.GetDevice(),instance.GetAllocator());
-        out.image.Create(vk::ImageCreateInfo{
+        vk::ImageCreateInfo ci112{
             .flags = vk::ImageCreateFlagBits::eMutableFormat,
             .imageType = vk::ImageType::e2D, .format = out.format,
             .extent = {ow,oh,1}, .mipLevels = 1, .arrayLayers = 1,
@@ -230,7 +230,25 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
             .usage = vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eColorAttachment |
                      vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eTransferSrc,
             .initialLayout = vk::ImageLayout::eUndefined,
-        },true);
+        };
+        if (direct112) {
+            auto storage = ci112;
+            storage.usage |= vk::ImageUsageFlagBits::eStorage;
+            const auto supported = instance.GetPhysicalDevice().getImageFormatProperties2(
+                vk::PhysicalDeviceImageFormatInfo2{.format=storage.format,.type=storage.imageType,
+                    .tiling=storage.tiling,.usage=storage.usage,.flags=storage.flags});
+            if (supported.result == vk::Result::eSuccess &&
+                supported.value.imageFormatProperties.maxExtent.width >= ow &&
+                supported.value.imageFormatProperties.maxExtent.height >= oh) {
+                out.image.Create(storage,true);
+                out.storage112 = bool(out.image);
+            }
+            if (!out.storage112) {
+                direct112 = false;
+                std::fprintf(stderr,"GOW112 RCAS fallback: storage allocation unsupported\n");
+            }
+        }
+        if (!out.image) out.image.Create(ci112,true);
         if (!out.image) {
             std::fprintf(stderr,"GOW2018 FSR display allocation failed, using guest output\n");
             failed=true;
@@ -273,7 +291,15 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
     mark109(1,decoded110 ? "FSR109 input transition" : "FSR109 decode");
     const auto general = vk::ImageLayout::eGeneral;
     const auto undefined = vk::ImageLayout::eUndefined;
-    const auto output = vk::Image(output_image);
+    const auto display = vk::Image(out.image);
+    const bool capture112 = Capture106::temporal.load(std::memory_order_relaxed) != 0;
+    const bool packed112 = direct112 && out.storage112 && !capture112;
+    if (!packed112 && !EnsureOutput112(ow,oh)) {
+        if (timing) timing->Resume(previous);
+        gow_history.drop();
+        return;
+    }
+    const auto output = packed112 ? display : vk::Image(output_image);
     const auto rgb = vk::Image(gow_rgb);
     if (!decoded110) {
         barrier(rgb,undefined,general,vk::AccessFlagBits2::eShaderWrite);
@@ -315,10 +341,11 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
         vk::ImageAspectFlagBits::eColor,FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
     info.depth = read(d,vk::ImageAspectFlagBits::eDepth);
     info.motionVectors = read(m,vk::ImageAspectFlagBits::eColor);
-    info.output = Describe(output,vk::Format::eR16G16B16A16Sfloat,ow,oh,
+    info.output = Describe(output,packed112 ? out.format : vk::Format::eR16G16B16A16Sfloat,ow,oh,
         vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled |
         vk::ImageUsageFlagBits::eTransferSrc, vk::ImageAspectFlagBits::eColor,
         FFX_VK_PORTABLE_RESOURCE_STATE_UNORDERED_ACCESS);
+    if (packed112) info.output.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     info.exposure.structSize = sizeof(info.exposure);
     info.reactiveMask.structSize = sizeof(info.reactiveMask);
     info.transparencyAndCompositionMask.structSize = sizeof(info.transparencyAndCompositionMask);
@@ -362,23 +389,32 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
         failed = true;
         return;
     }
-    mark109(3,"FSR109 output transition and capture");
-    // Format conversion only, never scale twice. Preserve 10-bit encoded
-    // color for the guest HUD and the presenter's existing sRGB decode.
-    const auto display = vk::Image(out.image);
-    barrier(output,general,vk::ImageLayout::eTransferSrcOptimal,vk::AccessFlagBits2::eTransferRead);
-    out.capture106 = Capture106::Save(instance,scheduler,cmd,output,vk::ImageLayout::eTransferSrcOptimal,
-        vk::Format::eR16G16B16A16Sfloat,ow,oh,true,"fsr31",info.frameId+1) ? info.frameId+1 : 0;
-    mark109(4,"FSR109 FP16 to display");
-    barrier(display,undefined,vk::ImageLayout::eTransferDstOptimal,vk::AccessFlagBits2::eTransferWrite);
-    vk::ImageBlit region{};
-    region.srcSubresource = region.dstSubresource = vk::ImageSubresourceLayers{vk::ImageAspectFlagBits::eColor,0,0,1};
-    region.srcOffsets[1] = region.dstOffsets[1] = vk::Offset3D{int(ow),int(oh),1};
-    cmd.blitImage(output,vk::ImageLayout::eTransferSrcOptimal,display,
-                  vk::ImageLayout::eTransferDstOptimal,region,vk::Filter::eNearest);
-    barrier(display,vk::ImageLayout::eTransferDstOptimal,general,
-            vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eColorAttachmentWrite |
-            vk::AccessFlagBits2::eShaderRead);
+    if (packed112) {
+        out.capture106 = 0;
+        mark109(5,"FSR109 RCAS10 to HUD");
+        barrier(display,general,general,vk::AccessFlagBits2::eColorAttachmentRead |
+            vk::AccessFlagBits2::eColorAttachmentWrite | vk::AccessFlagBits2::eShaderRead);
+    } else {
+        mark109(3,"FSR109 output transition and capture");
+        // Format conversion only, never scale twice. Preserve 10-bit encoded
+        // color for the guest HUD and the presenter's existing sRGB decode.
+        barrier(output,general,vk::ImageLayout::eTransferSrcOptimal,vk::AccessFlagBits2::eTransferRead);
+        out.capture106 = Capture106::Save(instance,scheduler,cmd,output,vk::ImageLayout::eTransferSrcOptimal,
+            vk::Format::eR16G16B16A16Sfloat,ow,oh,true,"fsr31",info.frameId+1) ? info.frameId+1 : 0;
+        mark109(4,"FSR109 FP16 to display");
+        barrier(display,undefined,vk::ImageLayout::eTransferDstOptimal,vk::AccessFlagBits2::eTransferWrite);
+        vk::ImageBlit region{};
+        region.srcSubresource = region.dstSubresource = vk::ImageSubresourceLayers{vk::ImageAspectFlagBits::eColor,0,0,1};
+        region.srcOffsets[1] = region.dstOffsets[1] = vk::Offset3D{int(ow),int(oh),1};
+        cmd.blitImage(output,vk::ImageLayout::eTransferSrcOptimal,display,
+                      vk::ImageLayout::eTransferDstOptimal,region,vk::Filter::eNearest);
+        barrier(display,vk::ImageLayout::eTransferDstOptimal,general,
+                vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eColorAttachmentWrite |
+                vk::AccessFlagBits2::eShaderRead);
+    }
+    if (frame_id <= 2 || frame_id%300 == 0 || capture112)
+        std::fprintf(stderr,"GOW112 FSR direct10=%d capture=%d fused=%d seq=%llu\n",
+            int(packed112),int(capture112),int(decoded110),(unsigned long long)frame_id);
     if (timing) timing->Resume(previous);
     out.valid = true;
     gow_hud = address;

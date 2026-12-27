@@ -213,6 +213,8 @@ private:
     bool last_active = false, last_jitter = false;
 
 
+    bool direct112 = false;
+    bool EnsureOutput112(u32 w, u32 h);
     VideoCore::UniqueImage gow_rgb;
     vk::UniqueImageView gow_rgb_view;
     vk::UniqueDescriptorSetLayout gow_decode_set;
@@ -283,6 +285,7 @@ private:
         vk::Format format{};
         u32 width = 0, height = 0;
         bool valid = false;
+        bool storage112 = false;
         u64 capture106{};
     };
     std::mutex display_mutex;

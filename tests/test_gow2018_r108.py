@@ -15,7 +15,7 @@ class R108(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             so = Path(tmp)/'driver.so'
             so.write_bytes(b'turnip')
-            for mode in ('720p','540p','fsr720q','fsr720b','fsr720p','fsr1080q','fsr1080p'):
+            for mode in ('720p','540p','fsr720q','fsr720b','fsr720e','fsr720p','fsr1080q','fsr1080p'):
                 paths = []
                 for action in ('game','precompile','game'):
                     env = dict(os.environ, files=tmp, base=tmp, turnip='custom',

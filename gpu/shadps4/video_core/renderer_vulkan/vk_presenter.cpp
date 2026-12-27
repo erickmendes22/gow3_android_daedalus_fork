@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "gow112_offline.h"
 #include <cstdio>
 #include "gow88_output.h"
 #include "common/debug.h"
@@ -188,24 +189,13 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
         return;
     }
     const bool offline111=std::getenv("GOW3_PRECOMPILE_ONLY")!=nullptr;
-    static std::atomic<unsigned> progress111{};
+    auto& progress111=Gow112::progress111;
     if (offline111) {
         std::fprintf(stderr,"GOW111 offline loading\n");
         // This is a dedicated precompile process. It exits below, before guest
         // execution. A wedged driver must not leave the launcher waiting forever.
-        const char* cancel=std::getenv("GOW111_CANCEL");
-        std::thread([cancel=std::string(cancel ? cancel : "")] {
-            unsigned before=0, idle=0;
-            for (;;) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(500));
-                const auto done=progress111.load(std::memory_order_relaxed);
-                idle=before==done ? idle+1 : 0;
-                before=done;
-                std::error_code ec;
-                if (!cancel.empty() && std::filesystem::exists(cancel,ec) && !ec) std::_Exit(80);
-                if (idle>=180) std::_Exit(79);
-            }
-        }).detach();
+        Gow112::Watch();
+        progress111.store(~1u,std::memory_order_relaxed);
     } else {
         Gow3Overlay::SetLoading(true, 0, 0);
         PresentLoadingFrame();

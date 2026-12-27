@@ -213,6 +213,18 @@ TemporalUpscaler::TemporalUpscaler(const Instance& instance_, Scheduler& schedul
              vk::FormatFeatureFlagBits::eBlitSrc) &&
             (props.getFormatProperties(vk::Format::eA2B10G10R10UnormPack32).optimalTilingFeatures &
              vk::FormatFeatureFlagBits::eBlitDst);
+        // FFX 1.1.4 maps VK_FORMAT_A2B10G10R10_UNORM_PACK32 to R10G10B10A2.
+        // The RCAS UAV is untyped. Check optimal image (not buffer) features.
+        const auto fmt = vk::Format::eA2B10G10R10UnormPack32;
+        vk::FormatProperties3 props112{};
+        vk::FormatProperties2 query112{.pNext=&props112};
+        props.getFormatProperties2(fmt,&query112);
+        const auto flags112 = props112.optimalTilingFeatures;
+        const auto required112 = vk::FormatFeatureFlagBits2::eStorageImage |
+                                 vk::FormatFeatureFlagBits2::eStorageWriteWithoutFormat;
+        direct112 = gow_fsr && (flags112 & required112) == required112 &&
+                    !std::getenv("GOW112_FORCE_FP16");
+        std::fprintf(stderr,"GOW112 RCAS storage10=%d\n",int(direct112));
         std::fprintf(stderr,"GOW2018 FSR deviceEligible=%d input=%ux%u output=%ux%u\n",
                      int(gow_fsr),render_width,render_height,target_width,target_height);
     }
@@ -407,6 +419,25 @@ void TemporalUpscaler::OnDispatch(u64 cs_hash) {
     Run();
 }
 
+// Called on the recording thread. Keep the optional capture target alive
+// through subsequent submissions, without allocating it on the direct path.
+bool TemporalUpscaler::EnsureOutput112(u32 ow, u32 oh) {
+    if (output_image) return true;
+    output_image.Create(vk::ImageCreateInfo{
+        .imageType = vk::ImageType::e2D,
+        .format = vk::Format::eR16G16B16A16Sfloat,
+        .extent = {ow, oh, 1},
+        .mipLevels = 1,
+        .arrayLayers = 1,
+        .samples = vk::SampleCountFlagBits::e1,
+        .tiling = vk::ImageTiling::eOptimal,
+        .usage = vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled |
+                 vk::ImageUsageFlagBits::eTransferSrc,
+        .initialLayout = vk::ImageLayout::eUndefined,
+    },gow_fsr);
+    return bool(output_image);
+}
+
 bool TemporalUpscaler::EnsureResources(u32 w, u32 h, u32 ow, u32 oh, bool hdr) {
     // DLSS, like FSR 4, has its own context: no portable FSR 3 context is made.
     const bool use_fsr4 = UseFsr4() || UseDlss();
@@ -516,20 +547,8 @@ bool TemporalUpscaler::EnsureResources(u32 w, u32 h, u32 ow, u32 oh, bool hdr) {
         });
     }
     output_image = VideoCore::UniqueImage(device, allocator);
-    output_image.Create(vk::ImageCreateInfo{
-        .imageType = vk::ImageType::e2D,
-        .format = vk::Format::eR16G16B16A16Sfloat,
-        .extent = {ow, oh, 1},
-        .mipLevels = 1,
-        .arrayLayers = 1,
-        .samples = vk::SampleCountFlagBits::e1,
-        .tiling = vk::ImageTiling::eOptimal,
-        .usage = vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled |
-                 vk::ImageUsageFlagBits::eTransferSrc,
-        .initialLayout = vk::ImageLayout::eUndefined,
-    },gow_fsr);
+    if (!gow_fsr && !EnsureOutput112(ow,oh)) return false;
     if (gow_fsr) {
-        if (!output_image) return false;
         // The guest stores its pre-TAA composite in a packed, non-RGB format.
         // Decode once at input resolution. MRT4 is sampled directly.
         gow_rgb_view.reset();

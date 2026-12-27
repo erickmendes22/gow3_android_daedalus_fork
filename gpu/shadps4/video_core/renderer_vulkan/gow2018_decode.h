@@ -60,9 +60,19 @@ inline std::vector<uint32_t> Decode(unsigned width, unsigned height, bool spatia
     W gid=emit(61,11,{3}),lid=emit(61,11,{22});
     auto axis=[&](W i){W base=emit(132,9,{emit(81,9,{gid,i}),23});return emit(128,9,{base,emit(81,9,{lid,i})});};
     W x=axis(0),y=axis(1);
-    W validX=emit(176,8,{x,20}),validY=emit(176,8,{y,21});
-    W inside=emit(167,8,{validX,validY}),body=next++,end=next++;
-    op(247,{end,0}); op(250,{inside,body,end}); op(248,{body});
+    // Only host dispatches guarantee ceil(viewport / 8). Keep both
+    // guards for a guest dispatch, which may include padding.
+    W inside=0,end=0;
+    if (guestOnly || width%8) inside=emit(176,8,{x,20});
+    if (guestOnly || height%8) {
+        W ok=emit(176,8,{y,21});
+        inside=inside ? emit(167,8,{inside,ok}) : ok;
+    }
+    if (inside) {
+        W body=next++;
+        end=next++;
+        op(247,{end,0}); op(250,{inside,body,end}); op(248,{body});
+    }
     W coord=emit(80,12,{x,y}),source=emit(61,14,{4});
     W packed=emit(95,13,{source,coord,2,19});
     auto c=[&](W i){return emit(81,10,{packed,i});};
@@ -75,21 +85,20 @@ inline std::vector<uint32_t> Decode(unsigned width, unsigned height, bool spatia
     W luma=mul(seven,mul(sq,sq)),scale=mul(two,luma);
     W co=mul(scale,sub(mul(c(1),chroma),one));
     W cg=mul(scale,sub(mul(c(2),chroma),one));
-    auto srgb=[&](W linear) {
-        W t=emit(12,10,{1,43,linear,zero,one});
+    auto limit=[&](W x){return emit(12,10,{1,43,x,zero,one});};
+    auto srgb=[&](W t) {
         W small=emit(184,8,{t,knee}),lo=mul(t,slope);
         W hi=sub(mul(gain,emit(12,10,{1,26,t,gamma})),bias);
         return emit(169,10,{small,lo,hi});
     };
-    W lr=sub(add(luma,co),cg), lg=add(luma,cg), lb=sub(sub(luma,co),cg);
+    W lr=limit(sub(add(luma,co),cg)), lg=limit(add(luma,cg)), lb=limit(sub(sub(luma,co),cg));
     W r=0,g=0,b=0;
     if (!guestOnly) { r=srgb(lr); g=srgb(lg); b=srgb(lb); }
     if (spatial || guestOnly) {
         // The guest's final pass squares RGB. Keep that contract for the
         // fallback picture without running a second temporal filter.
         auto encode=[&](W x) {
-            W limited=emit(12,10,{1,43,x,zero,one});
-            return emit(12,10,{1,31,limited});
+            return emit(12,10,{1,31,x});
         };
         W guest=emit(80,13,{encode(lr),encode(lg),encode(lb),one});
         W history=guestOnly ? emit(61,15,{5}) : emit(61,24,{25});
@@ -100,7 +109,8 @@ inline std::vector<uint32_t> Decode(unsigned width, unsigned height, bool spatia
         W dest=emit(61,15,{5});
         op(99,{dest,coord,result});
     }
-    op(249,{end}); op(248,{end}); op(253,{}); op(56,{});
+    if (end) { op(249,{end}); op(248,{end}); }
+    op(253,{}); op(56,{});
     code[3]=next;
     return code;
 }

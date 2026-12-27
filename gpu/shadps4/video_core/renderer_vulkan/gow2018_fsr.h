@@ -8,7 +8,7 @@ namespace Gow2018 {
 struct Profile {
     unsigned w, h, ow, oh;
     constexpr bool valid() const {
-        return (ow == 1280 && oh == 720 && ((w == 960 && h == 540) || (w == 854 && h == 480) || (w == 640 && h == 360))) ||
+        return (ow == 1280 && oh == 720 && ((w == 960 && h == 540) || (w == 754 && h == 424) || (w == 854 && h == 480) || (w == 640 && h == 360))) ||
                (ow == 1920 && oh == 1080 && ((w == 1280 && h == 720) || (w == 960 && h == 540)));
     }
     // MRT4 stores current NDC minus projected previous NDC. FSR needs
@@ -18,7 +18,7 @@ struct Profile {
     // adds this displacement directly to normalized texture coordinates.
     constexpr std::array<float,2> uvScale() const { return {float(w),float(h)}; }
     float materialBias() const { return valid() ? std::log2(float(w)/float(ow)) : 0.0f; }
-    constexpr unsigned phases() const { return w*2 == ow ? 32 : (ow == 1280 && w == 960 ? 14 : 18); }
+    constexpr unsigned phases() const { return w == 754 ? 23 : w*2 == ow ? 32 : (ow == 1280 && w == 960 ? 14 : 18); }
 };
 
 // VideoOut presents an older buffer asynchronously. Sequence the producer
