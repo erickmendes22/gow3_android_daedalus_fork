@@ -149,11 +149,8 @@ def reflections_off92():
     # value. Model selection, mirror stencil/geometry/env-map scheduling
     # and the per-view constants all consult 0x253ac6c.
     yield 0xfb0af, bytes.fromhex('c605b6fb430201'), bytes.fromhex('c605b6fb430200')
-    # Omit ReflectionPass (0x48) and its matching WaitForReflectionPass
-    # (0x49) together in the pass list. Both call 0x338210. Leave the
-    # commands between them, including other passes and their fences, intact.
-    for at, call in ((0x34d04f,'e8bcb1feff'), (0x34d17b,'e890b0feff')):
-        yield at, bytes.fromhex(call), bytes.fromhex('0f1f440000')
+    # Keep ReflectionPass (0x48) and WaitForReflectionPass (0x49).
+    # Their shared lighting work is required even with SSR and mirrors off.
 
 def build(game,out,fps,resolution,low,fog="0",shadows="all",reflections="auto", ssr="1", ao="1", dof="1", model="0"):
     target = out/'patches.bin'
@@ -185,7 +182,7 @@ def build(game,out,fps,resolution,low,fog="0",shadows="all",reflections="auto", 
                     raise ValueError(f'Original bytes mismatch at RVA {at:#x}')
             data.extend(struct.pack('<QQ',at,len(new))+new)
     print(f'GOW62 eboot reflections_requested={reflections} applied={reflections if resolution == "720p" else "auto"} main={resolution} AO={ao} SSR={ssr if ao == "1" else "0"}')
-    print(f'GOW92 reflections_off={int(no_reflections)}')
+    print(f'GOW93 reflection_pass=preserved mirrors_ssr_off={int(no_reflections)}')
     print(f'GOW86 model_lod={model}')
     print(f'GOW63 eboot DOF_camera={dof}')
     print(f'Bachata S4 0.2.8 | 39-bit map=0x4f80000000 | fog_off={fog} shadows={shadows}')

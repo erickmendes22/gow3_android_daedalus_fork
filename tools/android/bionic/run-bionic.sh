@@ -159,7 +159,7 @@ export GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-1024}"
 [ -r "$runtime/parallel/libgow3gpu.so" ] || { echo 'Missing graphics runtime' >&2; exit 2; }
 export LD_LIBRARY_PATH="$runtime/parallel:$LD_LIBRARY_PATH"
 echo "GOW2018 readback: mode=$GOW3_READBACKS linearImages=$GOW3_READBACK_LINEAR asyncFault=$GOW2018_ASYNC_FAULT prefetch=$GOW2018_PREFETCH balanced=$GOW2018_BALANCED lightMask=$GOW2018_LIGHT_MASK hdrPipeline=$GOW2018_HDR_PIPELINE"
-echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R92-isolated"
+echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R93-isolated"
 echo "GOW2018 CPU memory fault window: ${GOW3_FAULT_WINDOW} KiB (scene-calibrated; override for A/B)"
 echo "GOW61 CPU counters: trace=$GOW61_TRACE (set GOW61_TRACE=1 to collect per-draw push/descriptor counts)"
 export GOW2018_FILTER_GEOMETRY=1 GOW3_DEFERRED_READBACK=1 GOW2018_WAIT_SITES=1
@@ -273,7 +273,7 @@ export GOW2018_SINGLE_MIP="$(setting gow2018_single_mip)"
 export GOW62_ANISO_CAP="${aniso62:-0}" GOW62_MIP_BIAS="${mip62:-0}"
 echo "GOW62 texture settings anisotropy=$GOW62_ANISO_CAP mip=$GOW62_MIP_BIAS"
 "$python" "$base/scripts/gow2018.py" "$game" "$out" "${fps:-60}" "${resolution:-720p}" "${low:-0}" "${fog:-1}" "${shadows:-sun}" "${reflections:-auto}" "${ssr:-1}" "${ao:-1}" "${dof:-1}" "${model:-0}"
-echo "GOW92 visibility=$GOW92_VISIBILITY reflectionsOff=$GOW92_NO_MIRRORS"
+echo "GOW93 visibility=$GOW92_VISIBILITY mirrorsAndSsrOff=$GOW92_NO_MIRRORS"
 export GOW3_ANDROID_PORT=1 GOW3_UPSCALER=none GOW3_FSR1=0 GOW3_RCAS=0
 export GOW3_DMEM_MB=5056 GOW3_VBLANK_HZ=60 GOW3_ENGINE_FPS=60 GOW3_FPS_LIMIT="${fps:-60}"
 export GOW2018_IMPORT_LOG=1 GOW3_PRESENT_THREAD=1 GOW3_STALE_READBACK=0 GOW3_FRAME_STATS=1

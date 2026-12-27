@@ -33,6 +33,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+          cache: gradle
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-37.0 build-tools;36.0.0 ndk;29.0.14206865'
@@ -80,46 +81,81 @@ jobs:
           "$ANDROID_HOME/build-tools/$GOW3_BUILD_TOOLS/aapt2" compile --dir android-launcher/app/src/main/res -o "$RUNNER_TEMP/resources.zip"
       - name: Check launcher compilation before building native runtime
         run: bash android-launcher/gradlew -p android-launcher :app:compileReleaseJavaWithJavac --info -Pgow3Bionic=true -Pandroid.onlyEnableUnitTestForTheTestedBuildType=false --no-daemon --max-workers=2
-      - name: Check for a compatible GOW 2018 native payload
+      - name: Check unchanged native inputs against signed R92
         id: reuse
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          baseline=c7643e5dc2fbf813d9dba8de6190153fc9876557
-          if git fetch --depth=1 origin "$baseline" && git diff --quiet "$baseline" HEAD -- cpu src gpu third_party .gitmodules tools/android/bionic/prepare tools/android/bionic/present tools/android/bionic/build_*.sh tools/android/bionic/*.patch tools/android/bionic/driver*.json &&
-             gh run download 51773818617 -n GOW2018-Bionic-arm64 -D "$RUNNER_TEMP/gow-base" &&
-             python tools/android/bionic/reuse_gow2018.py "$RUNNER_TEMP"/gow-base/*.apk; then
+          baseline=0df2f66be6fbf24f499e1235ed5758942166cb5f
+          if git fetch --depth=1 origin "$baseline" &&
+             git diff --quiet "$baseline" HEAD -- . ':!tests' ':!android-launcher' ':!.github/workflows/bionic-apk.yml' ':!scripts/gow2018.py' ':!tools/android/bionic/gow2018-*.patch' ':!tools/android/bionic/build_gpu.sh' ':!tools/android/bionic/run-bionic.sh' ':!tools/android/bionic/reuse_gow2018.py' ':!tools/android/bionic/sign_apk.sh' ':!tools/android/bionic/validate_apk.py' ':!tools/android/bionic/package_runtime.py' &&
+             git show "$baseline:tools/android/bionic/package_runtime.py" | sed 's/0.1.0-r92-isolated/0.1.0-r93-isolated/g' | cmp - tools/android/bionic/package_runtime.py &&
+             git diff --quiet "$baseline" HEAD -- android-launcher/app/src/main/assets &&
+             gh run download 52028993344 -n GOW2018-Bionic-arm64 -D "$RUNNER_TEMP/gow-base" &&
+             python tools/android/bionic/reuse_gow2018.py "$RUNNER_TEMP"/gow-base/*.apk --check; then
             echo 'ready=yes' >> "$GITHUB_OUTPUT"
+          else
+            echo "Native sources changed or R92 unavailable. Building full runtime."
           fi
-      - name: Fetch native dependencies for full builds only
-        if: steps.reuse.outputs.ready != 'yes'
+          key=$(git ls-tree -r HEAD -- gpu src ci .gitmodules third_party tools/android/bionic/build_gpu.sh tools/android/bionic/build_deps.sh 'tools/android/bionic/*.patch' tools/android/bionic/audit_link.py | sha256sum | cut -d' ' -f1)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: renderer
+        if: steps.reuse.outputs.ready == 'yes'
+        with:
+          path: out/bionic/parallel/libgow3gpu.so
+          key: gow2018-gpu-ndk29-v1-${{ steps.reuse.outputs.key }}
+      - name: Fetch native dependencies for renderer builds
+        if: steps.renderer.outputs.cache-hit != 'true'
         run: git submodule update --init --recursive --jobs 4
       - name: Build Android Python for existing patch validators
         if: steps.reuse.outputs.ready != 'yes'
         run: GOW3_NDK="$ANDROID_HOME/ndk/29.0.14206865" bash tools/android/bionic/build_python.sh
       - uses: mamba-org/setup-micromamba@v2
-        if: steps.reuse.outputs.ready != 'yes'
+        if: steps.renderer.outputs.cache-hit != 'true'
         with:
           environment-file: ci/environment.yml
           cache-environment: true
           init-shell: bash
       - name: Host headers and native tools
-        if: steps.reuse.outputs.ready != 'yes'
+        if: steps.renderer.outputs.cache-hit != 'true'
         shell: bash -el {0}
         run: |
           bash ci/setup-deps.sh "$CONDA_PREFIX"
           echo "GOW3_BIONIC_HEADERS=$CONDA_PREFIX" >> "$GITHUB_ENV"
           echo "GOW3_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
-      - name: Build Android dependencies and audit GPU configuration before compilation
-        if: steps.reuse.outputs.ready != 'yes'
+      - uses: actions/cache@v4
+        if: steps.renderer.outputs.cache-hit != 'true'
+        with:
+          path: |
+            .local-deps/android/bionic-prefix
+            .local-deps/android/bionic-src
+          key: gow2018-deps-ndk29-v1-${{ hashFiles('tools/android/bionic/build_deps.sh', 'ci/environment.yml', 'ci/setup-deps.sh') }}
+      - uses: actions/cache@v4
+        if: steps.renderer.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cache/gow2018-ccache
+          key: gow2018-objects-ndk29-v1-${{ steps.reuse.outputs.key }}
+          restore-keys: gow2018-objects-ndk29-v1-
+      - name: Build changed renderer or full runtime
+        if: steps.renderer.outputs.cache-hit != 'true'
         shell: bash -el {0}
         run: |
-          bash tools/android/bionic/build_deps.sh
-          bash tools/android/bionic/build_gpu.sh --configure-only
-      - name: Build and validate CPU, GPU and native runtime
-        if: steps.reuse.outputs.ready != 'yes'
-        shell: bash -el {0}
-        run: bash tools/android/bionic/build_runtime.sh
+          if command -v ccache || (sudo apt-get update -qq && sudo apt-get install -y ccache); then
+            export CCACHE_DIR="$HOME/.cache/gow2018-ccache" CCACHE_MAXSIZE=1200M CCACHE_COMPILERCHECK=content
+            export CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache
+          fi
+          if [[ "${{ steps.reuse.outputs.ready }}" == yes ]]; then
+            bash tools/android/bionic/build_deps.sh
+            bash tools/android/bionic/build_gpu.sh --parallel-only
+            "$GOW3_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded out/bionic/parallel/libgow3gpu.so
+          else
+            bash tools/android/bionic/build_runtime.sh
+          fi
+          if command -v ccache; then ccache -s; fi
+      - name: Repack unchanged R92 components with verified parallel renderer
+        if: steps.reuse.outputs.ready == 'yes'
+        run: python tools/android/bionic/reuse_gow2018.py "$RUNNER_TEMP"/gow-base/*.apk
       - name: Build Android PKG extractor
         if: steps.reuse.outputs.ready != 'yes'
         run: |

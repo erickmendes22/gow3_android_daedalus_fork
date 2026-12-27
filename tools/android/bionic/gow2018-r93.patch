@@ -1,0 +1,159 @@
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+index 8de8015..80c4b29 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -4,6 +4,7 @@
+ #include "gow88_output.h"
+ #include "video_core/gow_graphics_log.h"
+ #include <bit>
++#include <cmath>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
+@@ -1257,6 +1258,55 @@ static bool ReadOnly92(const GraphicsPipeline* pipeline) {
+     return true;
+ }
+ 
++// R93: only the two audited packed UNORM16 position paths. The bounds
++// enclose every value of the three unpacked coordinates, including odd
++// vertex addressing. Ignore Z so reversed depth and Z-clamp cannot cull.
++namespace Gow93 {
++struct Stats {
++    unsigned long long candidates{}, tested{}, rejected{}, empty{};
++};
++static thread_local Stats stats;
++static bool outside(const float* local, const float* world, const float* projection) {
++    // Use interval bounds in double, enlarged after every transform to
++    // cover float rounding, subnormals and differences in contraction.
++    struct Range { double lo, hi; };
++    Range box[3], transformed[3], clip[4]{};
++    for (int i=0; i<3; ++i) {
++        const double extent=local[i], origin=local[i+3];
++        if (!(std::abs(extent)<1e10 && std::abs(origin)<1e10)) return false;
++        const double pad=1e-5*(1+std::abs(origin)+std::abs(extent));
++        box[i]={origin+std::min(0.0,extent)-pad,origin+std::max(0.0,extent)+pad};
++    }
++    const auto project=[](const float* row,const Range* src,Range& out) {
++        double lo=row[3],hi=lo,scale=std::abs(lo);
++        if (!(scale<1e10)) return false;
++        for(int j=0;j<3;++j) {
++            if (!(std::abs(row[j])<1e10)) return false;
++            const double a=row[j]*src[j].lo,b=row[j]*src[j].hi;
++            scale+=std::max(std::abs(a),std::abs(b));
++            lo+=std::min(a,b); hi+=std::max(a,b);
++        }
++        const double pad=1e-5*(1+scale);
++        out={lo-pad,hi+pad};
++        return scale<1e30;
++    };
++    for(int i=0;i<3;++i)
++        if (!project(world+i*4,box,transformed[i])) return false;
++    for (int i=0;i<4;++i) {
++        const float* row=projection+i*4;
++        if (!project(row,transformed,clip[i])) return false;
++        if (i<2 && !(std::abs(row[0])+std::abs(row[1])+std::abs(row[2])>1e-9f)) return false;
++    }
++    // Keep anything near the eye plane or straddling the camera.
++    const double w=clip[3].hi;
++    if (w < -0.01) return true;
++    if (clip[3].lo <= 0.01) return false;
++    const double limit=w*1.01+0.01;
++    return clip[0].lo>limit || clip[0].hi< -limit ||
++           clip[1].lo>limit || clip[1].hi< -limit;
++}
++} // namespace Gow93
++
+ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw* used_prepared,
+                             bool is_indexed, u32 index_offset, const DrawPredication& pred) {
+     if (DrawPipe::OnStageB()) {
+@@ -1309,6 +1359,8 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
+     // gow3: vertex and index buffers are resolved while the helper binds textures (their
+     // commands are recorded after BeginRendering, as before).
+     draw_inputs = {pipeline, draw_prepared, index_offset, is_indexed, true, false};
++    const auto& vs93=pipeline->GetStage(Shader::SwStage::Vertex);
++    const auto* prepared93=FindPreparedStage(vs93);
+     const bool bound = BindResources(pipeline);
+     bind_prepared = nullptr; // indirect draws and dispatches bind without prepared sharps
+     const bool inputs_resolved = draw_inputs.resolved;
+@@ -1431,8 +1483,66 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
+     static const bool visible92 = EmulatorSettingsImpl::Flag("GOW92_VISIBILITY", false);
+     const bool empty92 = visible92 && Empty92(scheduler.GetDynamicState().scissors,
+                                               state.width, state.height);
+-    const bool skip92 = empty92 && !FrameCapture::Active() && !probe17.trace &&
++    bool skip92 = empty92 && !FrameCapture::Active() && !probe17.trace &&
+                         ReadOnly92(pipeline);
++    if (skip92) ++Gow93::stats.empty;
++    if (visible92 && !skip92 && !pred.predicated && !regs.IsClipDisabled() &&
++        state.num_color_attachments==5 && regs.num_instances.NumInstances()==1 &&
++        regs.primitive_type==AmdGpu::PrimitiveType::TriangleList &&
++        (vs93.pgm_hash==0x41a05242 || vs93.pgm_hash==0x719ac81d) &&
++        !probe17.trace && !FrameCapture::Active() && !upscaler->Enabled() &&
++        ReadOnly92(pipeline)) {
++        ++Gow93::stats.candidates;
++        const auto classify93=[&]() {
++            const bool first=vs93.pgm_hash==0x41a05242;
++            const u32 at=first ? 36u : 32u;
++
++            if (vs93.buffers.size()!=(first ? 8u : 7u) ||
++                vs93.buffers[1].IsSpecial() ||
++                vs93.buffers.back().buffer_type!=Shader::BufferType::Flatbuf) return false;
++            u32 flat[64];
++            const auto bytes93=(at+28)*sizeof(u32);
++            if (const auto* binding93=FindRingBinding(vs93,first ? 7u : 6u)) {
++                if (!constant_ring || binding93->size<bytes93) return false;
++                std::memcpy(flat,constant_ring->Data(binding93->offset),bytes93);
++            } else {
++                const auto data93=vs93.FlatUserData();
++                if (data93.size()<at+28) return false;
++                std::memcpy(flat,data93.data(),bytes93);
++            }
++            const auto instance93=GetDrawOffsets(regs,vs93,pipeline->GetFetchShader()).second;
++            const u64 index=u64(flat[at+1])+instance93;
++            if (index>0xffffffu / 104u) return false;
++            const u64 offset93=index*104u;
++            float world[12]{},local[6],projection[16];
++            if (const auto* rb=FindRingBinding(vs93,1)) {
++                if (!constant_ring || offset93+sizeof(world)>rb->size) return false;
++                std::memcpy(world,constant_ring->Data(rb->offset)+offset93,sizeof(world));
++            } else {
++                const auto sh=prepared93 ? prepared93->buffer_sharps[1] :
++                                          vs93.buffers[1].GetSharp(vs93);
++                const VAddr base93=sh.base_address;
++                if (!base93 || sh.swizzle_enable || sh.add_tid_enable ||
++                    base93 % instance.StorageMinAlignment() ||
++                    offset93+sizeof(world)>sh.GetSize() ||
++                    !memory->IsValidGpuMapping(base93,sh.GetSize())) return false;
++                const VAddr addr=base93+offset93;
++                if (memory->ClampRangeSize(base93,offset93+sizeof(world))!=offset93+sizeof(world) ||
++                    buffer_cache.IsRegionGpuModified(addr,sizeof(world))) return false;
++                memory->CopySparseMemory(addr,reinterpret_cast<u8*>(world),sizeof(world));
++            }
++            for(int i=0;i<3;++i) if (!(std::abs(world[4*i])+std::abs(world[4*i+1])+
++                                       std::abs(world[4*i+2])>1e-9f)) return false;
++            std::memcpy(local,flat+at+2,sizeof(local));
++            std::memcpy(projection,flat+at+12,sizeof(projection));
++            ++Gow93::stats.tested;
++            return Gow93::outside(local,world,projection);
++        };
++        if (classify93()) {
++            ++Gow93::stats.rejected;
++            skip92=true;
++        }
++    }
+ #ifdef __ANDROID__
+     if (state.num_color_attachments == 0 && !state.depth_stencil_attachment.image_view &&
+         pipeline->GetStage(Shader::SwStage::Vertex).pgm_hash == 0x7beef78d &&
+@@ -4308,6 +4418,13 @@ void Rasterizer::MarkPass(const GraphicsPipeline* pipeline, const RenderState& s
+ 
+ void Rasterizer::NoteFrameStart() {
+     predication.NewFrame92();
++    static thread_local unsigned frame93{};
++    if ((++frame93 % 120)==0) {
++        const auto& t=Gow93::stats;
++        std::fprintf(stderr,"GOW93 visibility frames=120 candidates=%llu tested=%llu outside=%llu empty=%llu\n",
++                     t.candidates,t.tested,t.rejected,t.empty);
++        Gow93::stats={};
++    }
+     if (auto* profiler = GpuProfiler::Get()) {
+         profiler->BeginFrame();
+     }

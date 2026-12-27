@@ -36,10 +36,12 @@ cmake -S gpu -B "$build" -G Ninja \
     -UVMA_INCLUDE_DIR
 python3 tools/android/bionic/audit_link.py --build "$build" --prefix "$prefix" --ndk "$ndk"
 if [[ ${1:-} == --configure-only ]]; then exit 0; fi
+if [[ ${1:-} != --parallel-only ]]; then
 cmake --build "$build" --target gow3gpu --parallel "${GOW3_JOBS:-2}" -- -k 0
 mkdir -p "$out/lib"
 cp "$build/libgow3gpu.so" "$out/lib/"
 
+fi
 # Keep the serial library intact. Recompile only affected objects for the
 # optional parallel renderer and restore the checkout even on build failure.
 (
@@ -99,10 +101,14 @@ cp "$build/libgow3gpu.so" "$out/lib/"
     git apply --check "$r92"
     git apply "$r92"
     trap 'git apply -R "$r92"; git apply -R "$r86"; git apply -R "$r84"; git apply -R "$r83"; git apply -R "$r82"; git apply -R "$r68"; git apply -R "$r61"; git apply -R "$r60"; git apply -R "$r59"; git apply -R "$final57"; git apply -R "$next"; git apply -R "$work"; git apply -R "$extra"; git apply --recount -R "$variant"' EXIT
+    r93=tools/android/bionic/gow2018-r93.patch
+    git apply --check "$r93"
+    git apply "$r93"
+    trap 'git apply -R "$r93"; git apply -R "$r92"; git apply -R "$r86"; git apply -R "$r84"; git apply -R "$r83"; git apply -R "$r82"; git apply -R "$r68"; git apply -R "$r61"; git apply -R "$r60"; git apply -R "$r59"; git apply -R "$final57"; git apply -R "$next"; git apply -R "$work"; git apply -R "$extra"; git apply --recount -R "$variant"' EXIT
     cmake --build "$build" --target gow3gpu --parallel "${GOW3_JOBS:-2}" -- -k 0
     mkdir -p "$out/parallel"
     cp "$build/libgow3gpu.so" "$out/parallel/"
-    if cmp -s "$out/lib/libgow3gpu.so" "$out/parallel/libgow3gpu.so"; then
+    if [[ ${1:-} != --parallel-only ]] && cmp -s "$out/lib/libgow3gpu.so" "$out/parallel/libgow3gpu.so"; then
         echo "Parallel GPU rebuild produced an identical binary" >&2
         exit 1
     fi

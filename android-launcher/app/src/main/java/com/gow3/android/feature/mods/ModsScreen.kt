@@ -107,13 +107,13 @@ internal fun ModsScreen() {
         Toggle(tr("Descartar desenhos invisíveis", "Cull invisible draws"), visibility) {
             save(mapOf("gow2018_visibility" to if (it) "1" else "0"))
         }
-        Text(tr("Usa a área de desenho atual e consultas de visibilidade do jogo. Sem confirmação, mantém o desenho. Reinicie para aplicar.",
-            "Uses current scissors and game visibility queries. Uncertain draws are kept. Restart to apply."), color = colors.textMuted)
-        Toggle(tr("Desativar reflexos", "Disable reflections"), noMirrors) {
+        Text(tr("Testa os limites de modelos compatíveis contra a câmera atual e usa consultas de visibilidade do jogo. Sem confirmação, mantém o desenho. Reinicie para aplicar.",
+            "Tests supported mesh bounds against the current camera and uses game visibility queries. Uncertain draws are kept. Restart to apply."), color = colors.textMuted)
+        Toggle(tr("Desativar espelhos e SSR", "Disable mirrors and SSR"), noMirrors) {
             save(mapOf("gow2018_no_mirrors" to if (it) "1" else "0"))
         }
-        if (noMirrors) Text(tr("Desativa SSR, espelhos e o passe de reflexão. Mantém a refração. Reinicie para aplicar.",
-            "Disables SSR, mirrors and the reflection pass. Keeps refraction. Restart to apply."), color = colors.textMuted)
+        if (noMirrors) Text(tr("Preserva a iluminação e a refração. Reflexos incorporados aos materiais podem permanecer. Reinicie para aplicar.",
+            "Keeps lighting and refraction. Material reflections may remain. Restart to apply."), color = colors.textMuted)
         if (res == "720p") {
             Text(tr(if (noMirrors) "Refração" else "Reflexos e refração", if (noMirrors) "Refraction" else "Reflections and refraction"), color = colors.gold)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {

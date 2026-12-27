@@ -15,14 +15,13 @@ class R92(unittest.TestCase):
         self.assertEqual(a+len(old)+struct.unpack('<i',old[2:6])[0],0x253ac6c)
         self.assertEqual((old[-1],new[-1]),(1,0))
         self.assertEqual(old[:-1],new[:-1])
-        self.assertEqual([p[0] for p in patch[1:]],[0x34d04f,0x34d17b])
-        for a,old,new in patch[1:]:
-            self.assertEqual(a+5+struct.unpack('<i',old[1:])[0],0x338210)
-            self.assertEqual(new,bytes.fromhex('0f1f440000'))
+        self.assertEqual(len(patch),1)
         for res in ('720p','540p','360p'):
             for ao in ('0','1'):
                 writes=list(g.plan('60',res,'1','1','sun','360p','0',ao))+patch
                 self.assertIn((0x34749c,bytes.fromhex('8b4348'),bytes.fromhex('31c090')),writes)
+                for site in (0x34d04f,0x34d17b):
+                    self.assertFalse(any(a<=site+4 and site<a+len(old) for a,old,new in writes))
                 end=0
                 for a,old,new in sorted(writes):
                     self.assertGreaterEqual(a,end)

@@ -4,8 +4,14 @@ from pathlib import Path
 
 apk=Path(sys.argv[1])
 sha=lambda b: hashlib.sha256(b).hexdigest()
-if sha(apk.read_bytes())!='76fea60313a6e3ecaa1ba4509b42660633e72d404e2e64acafdbe23bee2a337f':
+if sha(apk.read_bytes())!='7a6fa3296785c778ea80662a4ebdae7ee60973916cecf60c60e0d2b00dfe334d':
     raise ValueError("Unexpected baseline APK")
+if sys.argv[2:] == ['--check']:
+    sys.exit(0)
+gpu = Path('out/bionic/parallel/libgow3gpu.so')
+binary = gpu.read_bytes()
+if binary[:6] != b'\x7fELF\x02\x01' or binary[18:20] != b'\xb7\x00' or b'GOW93 visibility' not in binary:
+    raise ValueError('Expected R93 AArch64 renderer')
 assets=Path("out/android-release/assets")
 jni=Path("out/bionic/apk-jni/arm64-v8a")
 for p in (assets,jni):
@@ -15,7 +21,8 @@ with zipfile.ZipFile(apk) as z:
     if sha(native)!=z.read('assets/runtime.sha256').decode().strip():
         raise ValueError("Corrupt runtime")
     (jni/'libgow3present.so').write_bytes(z.read('lib/arm64-v8a/libgow3present.so'))
-files={'gow3port/run-bionic.sh':'tools/android/bionic/run-bionic.sh',
+files={'gow3port/arm64/parallel/libgow3gpu.so':gpu,
+       'gow3port/run-bionic.sh':'tools/android/bionic/run-bionic.sh',
        'gow3port/scripts/gow2018.py':'scripts/gow2018.py',
        'gow3port/gow3.ini':'tools/android/config/gow3-default.ini',
        'gow3port/gow3.default.ini':'tools/android/config/gow3-default.ini'}
@@ -28,7 +35,7 @@ with tarfile.open(fileobj=io.BytesIO(native),mode='r:gz') as src,tarfile.open(ou
                 raw=Path(files.pop(entry.name)).read_bytes()
             else:
                 info=json.load(data)
-                info.update(version='0.1.0-r92-isolated-bionic',runtime_name='daedalus-gow2018-bionic-0.1.0-r92-isolated')
+                info.update(version='0.1.0-r93-isolated-bionic',runtime_name='daedalus-gow2018-bionic-0.1.0-r93-isolated')
                 raw=(json.dumps(info,indent=2)+'\n').encode()
             entry.size=len(raw)
             data=io.BytesIO(raw)
