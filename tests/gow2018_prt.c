@@ -268,6 +268,8 @@ int main(void) {
     *(int*)busy=163;
     runtime_memory_reserve();
     assert(early_base && early_lo<=GOW_PRT_REQUIRED_LO && early_hi>=GOW_PRT_REQUIRED_HI);
+    assert(!full_prt_window(0x21b0000000ULL, GOW_PRT_REQUIRED_HI));
+    assert(early_lo<=0x21a0000000ULL);
     uintptr_t expected=early_base;
     assert(!reserve_range(&base,GOW_PRT_SIZE,MAP_NO_OVERWRITE,PAGE));
     assert((uintptr_t)base==expected && !early_base);
@@ -278,6 +280,19 @@ int main(void) {
     assert(!direct_map(&fixed,65536,3,MAP_FIXED_FLAG,phys,PAGE));
     *(int*)fixed=42;
     phys+=65536;
+    // Exercise the first two streaming sizes below the former lower bound.
+    const size_t low_sizes[]={180224,98304};
+    for (int k=0;k<2;k++) {
+        size_t len=low_sizes[k];
+        void *p=(char*)base+GOW_PRT_REQUIRED_LO+k*0x200000ULL;
+        assert((uintptr_t)p>=guard_start && (uintptr_t)p+len<=guard_end);
+        for (int j=0;j<2;j++) {
+            assert(!direct_map(&p,len,3,MAP_FIXED_FLAG,phys,PAGE));
+            memset(p,0x57,len);
+            assert(((unsigned char*)p)[len-1]==0x57);
+            assert(!direct_unmap(p,len));
+        }
+    }
     BatchEntry e={.start=(char*)base+0x3818800000ULL,.length=180224,.offset=phys,.prot=3};
     int done=0;
     assert(e.start!=busy && !batch_map2(&e,1,&done,MAP_FIXED_FLAG) && done==1);

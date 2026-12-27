@@ -74,7 +74,7 @@ class Stability(unittest.TestCase):
     def test_bounds_and_queries(self):
         for visible, bounds in itertools.product(("0", "1", ""), repeat=2):
             env = self.policy("game", f"gow2018_visibility={visible}\ngow2018_bounds={bounds}\n")
-            self.assertEqual(env["GOW3_PREDICATION"], str(int(visible != "0")))
+            self.assertEqual(env["GOW3_PREDICATION"], "0")
             self.assertEqual(env["GOW94_BOUNDS"], str(int("0" not in (visible, bounds))))
             self.assertEqual(env["GOW3_AFFINITY_PROFILE"], "1")
         self.assertIn("visible92 && bounds94 && !skip92", (BIONIC / "gow2018-r93.patch").read_text())

@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <cstdint>
 #include <vector>
+#include <initializer_list>
+#include <cstring>
 namespace Gow57 {
 using W=uint32_t;
 inline bool movable(W op,W mode) {
@@ -349,7 +351,93 @@ inline bool apply91(std::vector<W>& code,uint64_t id) {
         if (id==row.shader) return fold91(code,id,row);
     return false;
 }
+// The HDR alpha channel carries signed view depth. Only recover a near,
+// dark sample when the material buffer explicitly identifies clear sky.
+// Work on the original module before scheduling, for both cold and warm loads.
+inline bool sky95(std::vector<W>& code) {
+    if(code.size()!=7187 || code[3]!=1125) return false;
+    W sig=2166136261u;
+    for(W w:code) sig=(sig^w)*16777619u;
+    if(sig!=0xf533e3a1u) return false;
+    std::vector<W> ops,constants;
+    W next=code[3];
+    auto emit=[&](W op,W type,std::initializer_list<W> args) {
+        const W id=next++;
+        ops.insert(ops.end(),{(W(args.size()+3)<<16)|op,type,id});
+        ops.insert(ops.end(),args.begin(),args.end());
+        return id;
+    };
+    auto literal=[&](W type,W bits) {
+        const W id=next++;
+        constants.insert(constants.end(),{(4u<<16)|43, type,id,bits});
+        return id;
+    };
+    auto real=[&](float f) { W bits; std::memcpy(&bits,&f,sizeof(bits)); return literal(8,bits); };
+    auto component=[&](W v,W c) { return emit(81,8,{v,c}); };
+    auto both=[&](W a,W b) { return emit(167,3,{a,b}); };
+    const W zero=31, dark=real(.01f), farZ=real(9000.f);
+    const W z=component(490,3), g=component(490,1);
+    const W nearDark=both(both(emit(186,3,{z,zero}),emit(184,3,{z,real(100.f)})),
+                          emit(184,3,{g,dark}));
+    const W check=next++,repair=next++,finish=next++,join=next++;
+    ops.insert(ops.end(),{(3u<<16)|247,join,0,(4u<<16)|250,nearDark,check,join,
+                          (2u<<16)|248,check});
+    // fs_img11 is RGBA8 UNORM. Require the complete 0x000099ff tag.
+    const W mat=emit(61,77,{97});
+    const W tag=emit(95,20,{mat,175,2,30});
+    const W green=component(tag,1);
+    const W rg=both(emit(186,3,{component(tag,0),real(.999f)}),
+                    both(emit(186,3,{green,real(.599f)}),emit(184,3,{green,real(.601f)})));
+    const W ba=both(emit(180,3,{component(tag,2),zero}),emit(180,3,{component(tag,3),zero}));
+    const W sky=both(rg,ba);
+    ops.insert(ops.end(),{(3u<<16)|247,finish,0,(4u<<16)|250,sky,repair,finish,
+                          (2u<<16)|248,repair});
+    // Bound each fetch to the image. Reject foreground neighbours and
+    // leave the sample alone if none carry a far-plane depth.
+    const W dx=literal(10,13),width=literal(10,1280),height=literal(10,720);
+    W result=490;
+    for(int i=0;i<4;++i) {
+        const W coord=i<2?174:173;
+        const W shifted=emit(i%2?128:130,10,{coord,dx});
+        const W valid=emit(176,3,{shifted,i<2?height:width});
+        const W safe=emit(169,10,{valid,shifted,coord});
+        const W uv=emit(80,14,{i<2?173u:safe,i<2?safe:174u});
+        const W pixel=emit(95,20,{487,uv,2,30});
+        const W depth=component(pixel,3);
+        const W far=emit(166,3,{emit(186,3,{depth,farZ}),emit(184,3,{depth,real(-9000.f)})});
+        const W ok=both(valid,both(far,emit(186,3,{component(pixel,1),dark})));
+        const W mask=emit(80,23,{ok,ok,ok,ok});
+        result=emit(169,20,{mask,pixel,result});
+    }
+    ops.insert(ops.end(),{(2u<<16)|249,finish,(2u<<16)|248,finish});
+    const W recovered=emit(245,20,{result,repair,490,check});
+    ops.insert(ops.end(),{(2u<<16)|249,join,(2u<<16)|248,join});
+    const W corrected=emit(245,20,{recovered,finish,490,117});
+    auto out=code;
+    W fn=0,at=0,refs=0,edges=0;
+    for(W i=5;i<out.size();) {
+        const W n=out[i]>>16,op=out[i]&65535;
+        if(!n || i+n>out.size()) return false;
+        if(op==54 && !fn) fn=i;
+        if(op==88 && n==7 && out[i+2]==490) at=i+n;
+        if(op==81 && n==5 && out[i+3]==490) {out[i+3]=corrected; ++refs;}
+        if(op==245) for(W j=4;j<n;j+=2) if(out[i+j]==117){out[i+j]=join;++edges;}
+        i+=n;
+    }
+    if(!fn || at<=fn || refs!=3 || edges!=5) return false;
+    out.insert(out.begin()+at,ops.begin(),ops.end());
+    out.insert(out.begin()+fn,constants.begin(),constants.end());
+    out[3]=next;
+    code.swap(out);
+    std::fprintf(stderr,"GOW95 sky depth recovery shader=a78f6982\n");
+    return true;
+}
+inline bool useSky95(uint64_t id) {
+    static const bool active=std::getenv("GOW95_SKY_720")!=nullptr;
+    return active && id==0xa78f6982ULL;
+}
 inline bool candidate(uint64_t id) {
+    if(useSky95(id)) return true;
     if (tiles58(id)) return true;
     if(!enabled())return false;
     if (targeted87(id) || targeted90(id) || targeted91(id)) return true;
@@ -357,6 +445,7 @@ inline bool candidate(uint64_t id) {
     return false;
 }
 inline void prepare(std::vector<W>& code,uint64_t id) {
+    if(useSky95(id) && sky95(code)) return;
     if (tiles58(id)) {
         const bool patched = remap58(code);
         std::fprintf(stderr, "GOW58 tile list shader=%08x remapped=%d words=%zu\n",

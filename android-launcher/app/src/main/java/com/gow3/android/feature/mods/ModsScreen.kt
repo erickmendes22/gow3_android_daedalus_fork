@@ -97,8 +97,8 @@ internal fun ModsScreen() {
         if (visibility) Toggle(tr("Descartar modelos fora da câmera", "Cull models outside the camera"), ini["gow2018_bounds"] != "0") {
             save(mapOf("gow2018_bounds" to if (it) "1" else "0"))
         }
-        Text(tr("Se objetos sumirem, desligue primeiro o descarte de modelos. As consultas de visibilidade do jogo continuam ativas enquanto o descarte geral estiver ligado.",
-            "If objects disappear, disable model culling first. Game visibility queries remain active while the main culling option is on."), color = colors.textMuted)
+        Text(tr("Se objetos sumirem, desligue primeiro o descarte de modelos. A predicação da GPU fica desativada.",
+            "If objects disappear, disable model culling first. GPU predication stays disabled."), color = colors.textMuted)
         Text(tr("Reflexos e iluminação", "Reflections and lighting"), color = colors.gold, fontWeight = FontWeight.Bold)
         Toggle(tr("Desativar espelhos e SSR", "Disable mirrors and SSR"), noMirrors) {
             save(mapOf("gow2018_no_mirrors" to if (it) "1" else "0"))

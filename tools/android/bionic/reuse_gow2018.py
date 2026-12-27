@@ -11,7 +11,7 @@ if sys.argv[2:] == ['--check']:
 gpu = Path('out/bionic/parallel/libgow3gpu.so')
 binary = gpu.read_bytes()
 if binary[:6] != b'\x7fELF\x02\x01' or binary[18:20] != b'\xb7\x00' or b'GOW94 visibility' not in binary:
-    raise ValueError('Expected R94 AArch64 renderer')
+    raise ValueError('Expected R95 AArch64 renderer')
 assets=Path("out/android-release/assets")
 jni=Path("out/bionic/apk-jni/arm64-v8a")
 for p in (assets,jni):
@@ -35,7 +35,7 @@ with tarfile.open(fileobj=io.BytesIO(native),mode='r:gz') as src,tarfile.open(ou
                 raw=Path(files.pop(entry.name)).read_bytes()
             else:
                 info=json.load(data)
-                info.update(version='0.1.0-r94-isolated-bionic',runtime_name='daedalus-gow2018-bionic-0.1.0-r94-isolated')
+                info.update(version='0.1.0-r95-isolated-bionic',runtime_name='daedalus-gow2018-bionic-0.1.0-r95-isolated')
                 raw=(json.dumps(info,indent=2)+'\n').encode()
             entry.size=len(raw)
             data=io.BytesIO(raw)

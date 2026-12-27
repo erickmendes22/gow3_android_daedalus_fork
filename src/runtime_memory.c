@@ -410,7 +410,9 @@ static uintptr_t early_base, early_lo, early_hi;
 // R63: both crashes stream below the old +0x2600000000 guard. The latest
 // trace maps a 256 KiB tile starting exactly at +0x4210000000, so the
 // exclusive guard end must extend past that tile (not stop at its start).
-#define GOW_PRT_REQUIRED_LO UINT64_C(0x21b0000000)
+// Keep the lower streaming band inside every accepted Android layout.
+// The guard must already own it when FEX and the Vulkan driver start.
+#define GOW_PRT_REQUIRED_LO UINT64_C(0x21a0000000)
 #define GOW_PRT_REQUIRED_HI UINT64_C(0x4220000000)
 static int full_prt_window(uintptr_t lo, uintptr_t hi) {
     return lo<=GOW_PRT_REQUIRED_LO && hi>=GOW_PRT_REQUIRED_HI;
