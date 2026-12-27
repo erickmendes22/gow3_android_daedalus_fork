@@ -31,6 +31,7 @@
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/texture_cache/texture_cache.h"
+#include "gow113_fsr.h"
 
 namespace Vulkan {
 
@@ -495,7 +496,20 @@ bool TemporalUpscaler::EnsureResources(u32 w, u32 h, u32 ow, u32 oh, bool hdr) {
             PrintIssues("create info", issues);
             return false;
         }
+#ifdef GOW113_READY
+        if (gow_fsr && !std::getenv("GOW113_STOCK"))
+            device_info.getDeviceProcAddr = &Gow113::Get;
+#endif
         auto create_result = ffxVkPortableUpscaleContextCreate(&device_info, &create_info, &context);
+#ifdef GOW113_READY
+        if (device_info.getDeviceProcAddr == &Gow113::Get &&
+            create_result == FFX_VK_PORTABLE_ERROR_BACKEND) {
+            std::fprintf(stderr,"GOW113 FSR retry=stock-sdk\n");
+            device_info.getDeviceProcAddr = VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceProcAddr;
+            context = nullptr;
+            create_result = ffxVkPortableUpscaleContextCreate(&device_info, &create_info, &context);
+        }
+#endif
         if (gow_fsr && create_result == FFX_VK_PORTABLE_ERROR_BACKEND &&
             (device_info.shaderFloat16Enabled || device_info.subgroupSizeControlEnabled)) {
             // Retry only backend failures. Let Vulkan choose the subgroup size.

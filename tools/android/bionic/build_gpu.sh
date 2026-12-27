@@ -114,6 +114,17 @@ fi
     git apply "$r93"
     trap 'git apply -R "$r93"; git apply -R "$r92"; git apply -R "$r86"; git apply -R "$r84"; git apply -R "$r83"; git apply -R "$r82"; git apply -R "$r68"; git apply -R "$r61"; git apply -R "$r60"; git apply -R "$r59"; git apply -R "$final57"; git apply -R "$next"; git apply -R "$work"; git apply -R "$extra"; git apply --recount -R "$variant"' EXIT
     cmake --build "$build" --target gow3gpu --parallel "${GOW3_JOBS:-2}" -- -k 0
+    (
+        shader_dir=gpu/shadps4/video_core/renderer_vulkan
+        gen="$shader_dir/gow113_data.inc"
+        backup=$(mktemp)
+        cp "$gen" "$backup"
+        trap 'cp "$backup" "$gen"; rm -f "$backup"' EXIT
+        validator=$(find "$ndk" -type f -name spirv-val -print -quit)
+        if [[ -z "$validator" ]]; then validator=$(command -v spirv-val); fi
+        python3 "$shader_dir/gow113_fsr.py" "$build/libgow3gpu.so" "$gen" "$validator"
+        cmake --build "$build" --target gow3gpu --parallel "${GOW3_JOBS:-2}" -- -k 0
+    )
     mkdir -p "$out/parallel"
     cp "$build/libgow3gpu.so" "$out/parallel/"
     if [[ ${1:-} != --parallel-only ]] && cmp -s "$out/lib/libgow3gpu.so" "$out/parallel/libgow3gpu.so"; then
