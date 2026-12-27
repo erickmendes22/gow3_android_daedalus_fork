@@ -2857,6 +2857,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
     boost::container::small_vector<u32, 8> image_descriptor_array_sizes;
     // TextureSetMemo: what this call resolves, to remember when the set qualifies.
     std::array<TextureSetEntry, TextureSet::MaxImages> resolved{};
+    const auto set_generation = texture_cache.RegistryGeneration();
     bool set_ok = set_slot != nullptr;
     // SampleSceneProxies: bindings that may read a reduced scene proxy instead of the native
     // image (normalized sampling only; see Shader::ImageResource::needs_native).
@@ -2925,6 +2926,9 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
 
             if (!memory->IsValidGpuMapping(tsharp.Address(), 0) ||
                 !IsKnownFormat(data_fmt, num_fmt)) {
+                // A temporarily unmapped texture can become resident with
+                // identical descriptor bytes. Retry it on the next draw.
+                set_ok = false;
                 GowGraphicsLog::Record(GowGraphicsLog::InvalidTexture, unsigned(stage.sw_stage),
                     stage.pgm_hash, image_index, tsharp.Address(), 0, 0);
                 LOG_WARNING(Render_Vulkan,
@@ -3126,7 +3130,8 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
             }
         }
     }
-    if (set_ok && image_bindings.size() == stage.images.size()) {
+    if (set_ok && image_bindings.size() == stage.images.size() &&
+        set_generation == texture_cache.RegistryGeneration()) {
         // Remember the set: the same T#s resolve the same way while no image is (un)registered.
         set_slot->generation = texture_cache.RegistryGeneration();
         set_slot->scene_generation = scene_targets->Generation();
@@ -3196,6 +3201,9 @@ Rasterizer::BeginSignature Rasterizer::MakeBeginSignature(const GraphicsPipeline
     sig.mrt_mask = key.mrt_mask;
     sig.num_samples = key.num_samples;
     sig.motion = key.motion_vectors;
+    // BeginRenderingFull redirects blended HUD draws, but invalidates the
+    // temporal target on opaque writes to the very same guest attachment.
+    sig.hud_blend = upscaler->GowFsr() && regs.blend_control[0].enable;
     sig.scene_started = scene_started;
     sig.raster_scaling = upscaler->RasterScaling();
     sig.upscaler_state = upscaler->RedirectState();

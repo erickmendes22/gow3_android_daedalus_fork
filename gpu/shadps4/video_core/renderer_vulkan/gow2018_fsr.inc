@@ -194,7 +194,15 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute,*gow_decode);
     cmd.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute,*gow_decode_layout,0,writes);
     cmd.dispatch((w+7)/8,(h+7)/8,1);
-    barrier(rgb,general,general,vk::AccessFlagBits2::eShaderRead);
+    if (Capture106::decoded.load(std::memory_order_relaxed)) {
+        const auto src = vk::ImageLayout::eTransferSrcOptimal;
+        barrier(rgb,general,src,vk::AccessFlagBits2::eTransferRead);
+        Capture106::Save(instance,scheduler,cmd,rgb,src,vk::Format::eR16G16B16A16Sfloat,
+                         w,h,true,"input",frame_id+1,true);
+        barrier(rgb,src,general,vk::AccessFlagBits2::eShaderRead);
+    } else {
+        barrier(rgb,general,general,vk::AccessFlagBits2::eShaderRead);
+    }
     barrier(output,undefined,general,vk::AccessFlagBits2::eShaderWrite);
     const auto read = [&](VideoCore::Image* im, vk::ImageAspectFlagBits aspect) {
         return Describe(im->GetImage(),im->info.pixel_format,w,h,im->usage_flags,aspect,
@@ -231,6 +239,10 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
     info.enableSharpening = VK_TRUE;
     info.reset = (gow_used_uv != uv || gow_history.restart(flip,dt)) ? VK_TRUE : VK_FALSE;
     info.frameId = frame_id++;
+    if (Capture106::temporal.load(std::memory_order_relaxed))
+        std::fprintf(stderr,"GOW107 FSR seq=%llu phase=%u jitter=%.4f,%.4f motion=%s scale=%.1f,%.1f dt=%.2f reset=%d\n",
+            (unsigned long long)info.frameId+1,unsigned(n),Halton(n,2)-0.5f,Halton(n,3)-0.5f,
+            uv ? "TAA-UV" : "MRT4",scale[0],scale[1],dt,int(info.reset));
     FfxVkPortableUpscaleCreateInfo create{};
     create.structSize = sizeof(create);
     create.maxRenderSize = {w,h};

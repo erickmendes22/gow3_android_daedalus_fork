@@ -538,7 +538,8 @@ bool TemporalUpscaler::EnsureResources(u32 w, u32 h, u32 ow, u32 oh, bool hdr) {
             .imageType=vk::ImageType::e2D, .format=vk::Format::eR16G16B16A16Sfloat,
             .extent={w,h,1}, .mipLevels=1, .arrayLayers=1, .samples=vk::SampleCountFlagBits::e1,
             .tiling=vk::ImageTiling::eOptimal,
-            .usage=vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled,
+            .usage=vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled |
+                   vk::ImageUsageFlagBits::eTransferSrc,
             .initialLayout=vk::ImageLayout::eUndefined,
         },true);
         if (!gow_rgb) return false;

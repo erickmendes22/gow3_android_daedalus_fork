@@ -6,21 +6,26 @@
 #include <string>
 #include <vk_mem_alloc.h>
 namespace Vulkan::Capture106 {
-inline std::atomic<unsigned> temporal{}, finalOutput{};
+inline std::atomic<unsigned> temporal{}, finalOutput{}, decoded{};
 inline void Begin() {
     if (std::getenv("GOW2018_FSR")) {
+        decoded.store(3);
         temporal.store(3);
         finalOutput.store(3);
     }
 }
-inline void End() { temporal.store(0); finalOutput.store(0); }
+inline void End() { decoded.store(0); temporal.store(0); finalOutput.store(0); }
 template<class Device, class Queue>
 bool Save(const Device& device, Queue& queue, vk::CommandBuffer cmd, vk::Image image,
           vk::ImageLayout layout, vk::Format format, unsigned w, unsigned h,
-          bool beforeBlit, const char* stage, unsigned long long sequence) {
-    auto& remaining = beforeBlit ? temporal : finalOutput;
+          bool beforeBlit, const char* stage, unsigned long long sequence, bool input = false) {
+    auto& remaining = input ? decoded : (beforeBlit ? temporal : finalOutput);
     auto n = remaining.load(std::memory_order_relaxed);
-    if (!n || !((w==1280 && h==720) || (w==1920 && h==1080))) return false;
+    if (!n) return false;
+    if (input) {
+        if (!((w==640 && h==360) || (w==854 && h==480) ||
+              (w==960 && h==540) || (w==1280 && h==720))) return false;
+    } else if (!((w==1280 && h==720) || (w==1920 && h==1080))) return false;
     unsigned bpp;
     switch (format) {
     case vk::Format::eR16G16B16A16Sfloat: bpp=8; break;

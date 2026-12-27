@@ -786,7 +786,11 @@ void PipelineCache::FinishCompilations() {
 }
 
 bool PipelineCache::AsyncCompilation() const {
-    return compiler && Gow3Settings::Get().async_shaders.load(std::memory_order_relaxed);
+    // Both asynchronous miss paths return nullptr to the rasterizer. For
+    // GOW2018 that drops the current draw, including writes to later inputs.
+    // Keep the policy stable even if a saved UI preference changes at runtime.
+    static const bool required = std::getenv("GOW2018_REQUIRE_PIPELINES") != nullptr;
+    return !required && compiler && Gow3Settings::Get().async_shaders.load(std::memory_order_relaxed);
 }
 
 void PipelineCache::SeedWorkerCaches() {
@@ -870,6 +874,12 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
     if (!RefreshGraphicsKey(sel)) {
         if (sel.compilation_pending) {
             ++g_gow3_pending_draws;
+            if (!AsyncCompilation()) {
+                static std::atomic<unsigned> unexpected{};
+                const auto count = unexpected.fetch_add(1, std::memory_order_relaxed) + 1;
+                if (count <= 4 || count % 1024 == 0)
+                    std::fprintf(stderr, "GOW107 unexpected missing stage after sync count=%u\n", count);
+            }
         }
         return nullptr;
     }
