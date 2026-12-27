@@ -118,6 +118,7 @@ private:
 
     Frontend::WindowSDL& window;
     Instance instance;
+    bool spatial2018{};
     HostPasses::FsrPass fsr_pass;
     HostPasses::FsrPass::Settings fsr_settings{};
     HostPasses::PostProcessingPass::Settings pp_settings{};

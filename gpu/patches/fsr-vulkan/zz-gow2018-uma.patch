@@ -1,0 +1,142 @@
+--- a/upstream/ffx-1.1.4/sdk/src/backends/vk/ffx_vk.cpp
++++ b/upstream/ffx-1.1.4/sdk/src/backends/vk/ffx_vk.cpp
+@@ -23,2 +23,3 @@
+ #include <FidelityFX/host/ffx_interface.h>
++#include <cstdio>
+ #include <FidelityFX/host/ffx_util.h>
+@@ -441,6 +442,14 @@
+
+-            // if just device-local memory is requested, make sure this is the invisible heap to prevent over-subscribing the local heap
+-            if (requestedProperties == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT && (memoryProperties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
+-                continue;
+-
++            // UMA can expose only host-visible local heaps. Prefer dedicated
++            // memory but keep a compatible unified type for GPU-only resources.
++            if (requestedProperties == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) {
++                if (memoryProperties & (VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT | VK_MEMORY_PROPERTY_PROTECTED_BIT))
++                    continue;
++                if (!(memoryProperties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) {
++                    outProperties = memoryProperties;
++                    return i;
++                }
++                if (bestCandidate != UINT32_MAX)
++                    continue;
++            }
+             bestCandidate = i;
+@@ -454,2 +463,11 @@
+
++    if (requestedProperties == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) {
++        static thread_local bool reported = false;
++        if (!reported || bestCandidate == UINT32_MAX) {
++            std::fprintf(stderr, "GOW2018 FSR memory bits=%x index=%u flags=%x\n",
++                         memRequirements.memoryTypeBits, bestCandidate,
++                         bestCandidate == UINT32_MAX ? 0u : outProperties);
++            reported = true;
++        }
++    }
+     return bestCandidate;
+@@ -966,3 +984,3 @@
+     if (allocInfo.memoryTypeIndex == UINT32_MAX) {
+-        return FFX_ERROR_BACKEND_API_ERROR;
++        return (std::fprintf(stderr, "GOW2018 FSR backend %s line=%d\n", __func__, __LINE__), FFX_ERROR_BACKEND_API_ERROR);
+     }
+@@ -977,3 +995,3 @@
+         default:
+-            return FFX_ERROR_BACKEND_API_ERROR;
++            return (std::fprintf(stderr, "GOW2018 FSR backend %s line=%d\n", __func__, __LINE__), FFX_ERROR_BACKEND_API_ERROR);
+         }
+@@ -1623,3 +1641,3 @@
+         if (backendContext->vkFunctionTable.vkCreateDescriptorPool(backendContext->device, &descriptorPoolCreateInfo, nullptr, &backendContext->descriptorPool) != VK_SUCCESS) {
+-            return FFX_ERROR_BACKEND_API_ERROR;
++            return (std::fprintf(stderr, "GOW2018 FSR backend %s line=%d\n", __func__, __LINE__), FFX_ERROR_BACKEND_API_ERROR);
+         }
+@@ -1647,3 +1665,3 @@
+             {
+-                return FFX_ERROR_BACKEND_API_ERROR;
++                return (std::fprintf(stderr, "GOW2018 FSR backend %s line=%d\n", __func__, __LINE__), FFX_ERROR_BACKEND_API_ERROR);
+             }
+@@ -1681,3 +1699,3 @@
+                 {
+-                    return FFX_ERROR_BACKEND_API_ERROR;
++                    return (std::fprintf(stderr, "GOW2018 FSR backend %s line=%d\n", __func__, __LINE__), FFX_ERROR_BACKEND_API_ERROR);
+                 }
+@@ -1695,3 +1713,3 @@
+                 default:
+-                    return FFX_ERROR_BACKEND_API_ERROR;
++                    return (std::fprintf(stderr, "GOW2018 FSR backend %s line=%d\n", __func__, __LINE__), FFX_ERROR_BACKEND_API_ERROR);
+                 }
+@@ -1704,3 +1722,3 @@
+             {
+-                return FFX_ERROR_BACKEND_API_ERROR;
++                return (std::fprintf(stderr, "GOW2018 FSR backend %s line=%d\n", __func__, __LINE__), FFX_ERROR_BACKEND_API_ERROR);
+             }
+@@ -1710,3 +1728,3 @@
+             {
+-                return FFX_ERROR_BACKEND_API_ERROR;
++                return (std::fprintf(stderr, "GOW2018 FSR backend %s line=%d\n", __func__, __LINE__), FFX_ERROR_BACKEND_API_ERROR);
+             }
+@@ -1718,3 +1736,3 @@
+             if (GetDeviceCapabilitiesVK(backendInterface, &devCaps) != FFX_OK)
+-                return FFX_ERROR_BACKEND_API_ERROR;
++                return (std::fprintf(stderr, "GOW2018 FSR backend %s line=%d\n", __func__, __LINE__), FFX_ERROR_BACKEND_API_ERROR);
+
+@@ -1735,3 +1753,3 @@
+                 FFX_ASSERT_FAIL("Cannot create test Breadcrumbs buffer to find memory requirements!");
+-                return FFX_ERROR_BACKEND_API_ERROR;
++                return (std::fprintf(stderr, "GOW2018 FSR backend %s line=%d\n", __func__, __LINE__), FFX_ERROR_BACKEND_API_ERROR);
+             }
+@@ -1745,3 +1763,3 @@
+                     backendContext->vkFunctionTable.vkDestroyBuffer(backendContext->device, testBuffer, nullptr);
+-                    return FFX_ERROR_BACKEND_API_ERROR;
++                    return (std::fprintf(stderr, "GOW2018 FSR backend %s line=%d\n", __func__, __LINE__), FFX_ERROR_BACKEND_API_ERROR);
+                 }
+@@ -1813,3 +1831,3 @@
+                 FFX_ASSERT_FAIL("No memory that satisfies requirements requested by Breadcrumbs buffer type!");
+-                return FFX_ERROR_BACKEND_API_ERROR;
++                return (std::fprintf(stderr, "GOW2018 FSR backend %s line=%d\n", __func__, __LINE__), FFX_ERROR_BACKEND_API_ERROR);
+             }
+@@ -2387,3 +2405,3 @@
+         if (backendContext->vkFunctionTable.vkCreateBuffer(backendContext->device, &bufferInfo, NULL, &backendResource->bufferResource) != VK_SUCCESS) {
+-            return FFX_ERROR_BACKEND_API_ERROR;
++            return (std::fprintf(stderr, "GOW2018 FSR backend %s line=%d\n", __func__, __LINE__), FFX_ERROR_BACKEND_API_ERROR);
+         }
+@@ -2402,3 +2420,3 @@
+         if (backendContext->vkFunctionTable.vkBindBufferMemory(backendContext->device, backendResource->bufferResource, backendResource->deviceMemory, 0) != VK_SUCCESS) {
+-            return FFX_ERROR_BACKEND_API_ERROR;
++            return (std::fprintf(stderr, "GOW2018 FSR backend %s line=%d\n", __func__, __LINE__), FFX_ERROR_BACKEND_API_ERROR);
+         }
+@@ -2467,3 +2485,3 @@
+         if (backendContext->vkFunctionTable.vkCreateImage(backendContext->device, &imageInfo, nullptr, &backendResource->imageResource) != VK_SUCCESS) {
+-            return FFX_ERROR_BACKEND_API_ERROR;
++            return (std::fprintf(stderr, "GOW2018 FSR backend %s line=%d\n", __func__, __LINE__), FFX_ERROR_BACKEND_API_ERROR);
+         }
+@@ -2482,3 +2500,3 @@
+         if (backendContext->vkFunctionTable.vkBindImageMemory(backendContext->device, backendResource->imageResource, backendResource->deviceMemory, 0) != VK_SUCCESS) {
+-            return FFX_ERROR_BACKEND_API_ERROR;
++            return (std::fprintf(stderr, "GOW2018 FSR backend %s line=%d\n", __func__, __LINE__), FFX_ERROR_BACKEND_API_ERROR);
+         }
+@@ -2547,3 +2565,3 @@
+         if (backendContext->vkFunctionTable.vkCreateImageView(backendContext->device, &imageViewCreateInfo, NULL, &backendContext->pResourceViews[backendResource->srvViewIndex].imageView) != VK_SUCCESS) {
+-            return FFX_ERROR_BACKEND_API_ERROR;
++            return (std::fprintf(stderr, "GOW2018 FSR backend %s line=%d\n", __func__, __LINE__), FFX_ERROR_BACKEND_API_ERROR);
+         }
+@@ -3534,3 +3552,3 @@
+     if (backendContext->vkFunctionTable.vkCreateDescriptorSetLayout(backendContext->device, &layoutInfo, nullptr, &pPipelineLayout->descriptorSetLayout) != VK_SUCCESS) {
+-        return FFX_ERROR_BACKEND_API_ERROR;
++        return (std::fprintf(stderr, "GOW2018 FSR backend %s line=%d\n", __func__, __LINE__), FFX_ERROR_BACKEND_API_ERROR);
+     }
+@@ -3592,3 +3610,3 @@
+     if (backendContext->vkFunctionTable.vkCreatePipelineLayout(backendContext->device, &pipelineLayoutInfo, nullptr, &pPipelineLayout->pipelineLayout) != VK_SUCCESS) {
+-        return FFX_ERROR_BACKEND_API_ERROR;
++        return (std::fprintf(stderr, "GOW2018 FSR backend %s line=%d\n", __func__, __LINE__), FFX_ERROR_BACKEND_API_ERROR);
+     }
+@@ -3733,3 +3751,3 @@
+     if (backendContext->vkFunctionTable.vkCreateShaderModule(backendContext->device, &shaderModuleCreateInfo, nullptr, &shaderModule) != VK_SUCCESS) {
+-        return FFX_ERROR_BACKEND_API_ERROR;
++        return (std::fprintf(stderr, "GOW2018 FSR backend %s line=%d\n", __func__, __LINE__), FFX_ERROR_BACKEND_API_ERROR);
+     }
+@@ -3763,3 +3781,3 @@
+     if (backendContext->vkFunctionTable.vkCreateComputePipelines(backendContext->device, nullptr, 1, &pipelineCreateInfo, nullptr, &computePipeline) != VK_SUCCESS) {
+-        return FFX_ERROR_BACKEND_API_ERROR;
++        return (std::fprintf(stderr, "GOW2018 FSR backend %s line=%d\n", __func__, __LINE__), FFX_ERROR_BACKEND_API_ERROR);
+     }

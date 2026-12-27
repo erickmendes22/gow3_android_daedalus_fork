@@ -462,7 +462,16 @@ bool TemporalUpscaler::EnsureResources(u32 w, u32 h, u32 ow, u32 oh, bool hdr) {
             PrintIssues("create info", issues);
             return false;
         }
-        const auto create_result = ffxVkPortableUpscaleContextCreate(&device_info, &create_info, &context);
+        auto create_result = ffxVkPortableUpscaleContextCreate(&device_info, &create_info, &context);
+        if (gow_fsr && create_result == FFX_VK_PORTABLE_ERROR_BACKEND &&
+            (device_info.shaderFloat16Enabled || device_info.subgroupSizeControlEnabled)) {
+            // Retry only backend failures. Let Vulkan choose the subgroup size.
+            std::fprintf(stderr,"GOW2018 FSR backend=%d retry=fp32-native-wave\n", int(create_result));
+            device_info.shaderFloat16Enabled = VK_FALSE;
+            device_info.subgroupSizeControlEnabled = VK_FALSE;
+            context = nullptr;
+            create_result = ffxVkPortableUpscaleContextCreate(&device_info, &create_info, &context);
+        }
         if (create_result != FFX_VK_PORTABLE_OK) {
             std::printf("GOW3_FSR_STATUS state=CONTEXT_FAILED code=%d input=%ux%u output=%ux%u hdr=%d half=%d subgroup=%d storage_without_format=%d\n",
                         int(create_result), w, h, ow, oh, int(hdr),

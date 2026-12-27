@@ -157,10 +157,9 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
         free_queue.push(&frame);
     }
 
-    // Android FSR 3.1 runs at the scene boundary and does not need a
-    // spatial FSR 1 pass. Avoid compiling two unused compute pipelines,
-    // creating descriptors and reserving intermediary render targets.
-    if (!std::getenv("GOW3_ANDROID_PORT")) {
+    spatial2018 = std::getenv("GOW3_ANDROID_PORT") && std::getenv("GOW2018_FSR") &&
+                  instance.MaxPushDescriptors() >= 3 && instance.IsStorageImageWriteWithoutFormatEnabled();
+    if (!std::getenv("GOW3_ANDROID_PORT") || spatial2018) {
         fsr_pass.Create(device, instance.GetAllocator(), num_images);
     }
     pp_pass.Create(device, swapchain.GetSurfaceFormat().format);
@@ -515,7 +514,8 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
         image_view = *image.FindView(view_info).image_view;
         image_size = vk::Extent2D{image.info.size.width, image.info.size.height};
         runtime.Transit(&image, vk::ImageLayout::eShaderReadOnlyOptimal,
-                        vk::PipelineStageFlagBits2::eFragmentShader,
+                        spatial2018 ? vk::PipelineStageFlagBits2::eAllCommands :
+                                      vk::PipelineStageFlagBits2::eFragmentShader,
                         vk::AccessFlagBits2::eShaderRead);
         runtime.FlushBarriers();
     }
@@ -524,9 +524,11 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     // gow3: FSR 1, RCAS and its strength come from the in-game menu, every frame.
     const auto& graphics = Gow3Settings::Get();
     const bool native_android = std::getenv("GOW3_ANDROID_PORT") != nullptr;
-    fsr_settings.enable = !native_android && graphics.fsr1;
-    fsr_settings.use_rcas = !native_android && graphics.rcas;
-    fsr_settings.rcas_attenuation = Gow3Graphics::RcasAttenuation(graphics.rcas_strength);
+    const bool spatial = spatial2018 && !upscaled && !frame->is_hdr &&
+                         image_size.width < frame->width && image_size.height < frame->height;
+    fsr_settings.enable = spatial || (!native_android && graphics.fsr1);
+    fsr_settings.use_rcas = spatial || (!native_android && graphics.rcas);
+    fsr_settings.rcas_attenuation = spatial ? 1.5f : Gow3Graphics::RcasAttenuation(graphics.rcas_strength);
     Gow3Settings::Get().image_width = int(image_size.width);
     Gow3Settings::Get().image_height = int(image_size.height);
     Gow3Settings::Get().window_width = int(frame->width);
@@ -535,11 +537,16 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
         fsr_settings.use_rcas &&
         Gow3Graphics::FsrPassRuns(fsr_settings.enable, true, int(image_size.width), int(image_size.height),
                                   int(frame->width), int(frame->height));
-    // The pass is not created on Android. Never dispatch or touch its
-    // uninitialized descriptor/pipeline resources on that presentation path.
-    if (!native_android) {
+    if (!native_android || spatial) {
         image_view = fsr_pass.Render(cmdbuf, image_view, image_size, {frame->width, frame->height},
                                      fsr_settings, frame->is_hdr);
+        if (spatial) {
+            static thread_local u64 count{};
+            if (++count <= 2 || count % 300 == 0)
+                std::fprintf(stderr,"GOW2018 FSR spatial=EASU+RCAS input=%ux%u output=%ux%u\n",
+                             image_size.width,image_size.height,frame->width,frame->height);
+            image_size = vk::Extent2D{frame->width, frame->height};
+        }
     }
 
     // Vulkan has no sRGB variant of the 10-bit format, so an A2R10G10B10Srgb buffer reaches
