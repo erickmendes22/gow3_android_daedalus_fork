@@ -405,8 +405,15 @@ static void drop_range(uintptr_t start, uintptr_t end) {
 /* Reserve before returning the PRT base. The R16 collision at offset
  * 0x3818800000 is outside the old temporary 0x3dfa000000 probe. No
  * physical backing is committed until the guest installs each page.
- * Only the middle VMA owns a host mapping. The two outer VMAs stay
- * guest-only and still require NOREPLACE, even after a base change. */
+ * Only the streaming interval and the exact fixed scratch range are
+ * owned. Sparse gaps always require NOREPLACE. */
+#define GOW_FIXED_START UINT64_C(0x4f80000000)
+#define GOW_FIXED_END   UINT64_C(0x4f80010000)
+static int fixed_owned;
+static void release_fixed(void) {
+    if (fixed_owned) munmap((void*)GOW_FIXED_START,GOW_FIXED_END-GOW_FIXED_START);
+    fixed_owned=0;
+}
 #define GOW_GUARD (UINT64_MAX-1)
 static uintptr_t guard_start, guard_end;
 static uintptr_t early_base, early_lo, early_hi;
@@ -431,26 +438,34 @@ static int full_prt_window(uintptr_t lo, uintptr_t hi) {
     return lo<=GOW_PRT_REQUIRED_LO && hi>=GOW_PRT_REQUIRED_HI;
 }
 int runtime_memory_prt_ready(void) {
-    return early_base && full_prt_window(early_lo,early_hi);
+    return fixed_owned && early_base && full_prt_window(early_lo,early_hi);
 }
 void runtime_memory_reserve(void) {
     if (early_base || guard_start) return;
+    // R100: FEX or Vulkan can otherwise take the fixed boot page before
+    // direct_map. Never replace an existing host mapping to acquire it.
+    if (!prt_claim(GOW_FIXED_START,GOW_FIXED_END)) {
+        fprintf(stderr,"GOW2018: PRT fixed scratch busy before CPU init\n");
+        return;
+    }
+    fixed_owned=1;
     // Reserve the entire active span before FEX or Vulkan can occupy it.
     // Try a margin first, then the exact verified minimum; no incomplete
     // fallback is accepted on Android. All pages are PROT_NONE/NORESERVE.
     const uintptr_t ends[]={0x4300000000ULL,GOW_PRT_REQUIRED_HI};
     for(unsigned w=0;w<sizeof(ends)/sizeof(ends[0]);++w) {
         const uintptr_t lo=GOW_PRT_REQUIRED_LO,hi=ends[w];
-        const uintptr_t first=align_up(0x4f80010000ULL-lo,0x10000000ULL);
+        const uintptr_t first=align_up(GOW_FIXED_END-lo,0x10000000ULL);
         for(uintptr_t base=first;base+hi<=0x8000000000ULL;base+=0x10000000ULL) {
             uintptr_t start=base+lo, end=base+hi;
             if(!prt_claim(start,end)) continue;
             early_base=base; early_lo=lo; early_hi=hi;
-            printf("GOW2018: PRT guard early base=%p start=%p end=%p continuous=1\n",
+            printf("GOW2018: PRT guard early base=%p start=%p end=%p continuous=1 scratch64K=1\n",
                    (void*)base,(void*)start,(void*)end);
             return;
         }
     }
+    release_fixed();
 }
 static uintptr_t reserve_prt(uint64_t size, uint64_t alignment) {
     const struct { uintptr_t lo, hi; } windows[]={
@@ -494,7 +509,8 @@ static uintptr_t reserve_prt(uint64_t size, uint64_t alignment) {
         if (!w && (align_up(early_base,alignment)!=early_base || overlaps(early_base,early_base+size,0))) {
             munmap((void*)(early_base+early_lo),early_hi-early_lo);
             early_base=0;
-            continue;
+            release_fixed();
+            return 0;
         }
         size_t span=windows[w].hi-windows[w].lo;
         for (uintptr_t at=w ? align_up(GOW_PRT_BASE,alignment) : early_base;
@@ -502,7 +518,9 @@ static uintptr_t reserve_prt(uint64_t size, uint64_t alignment) {
             if (!w && at!=early_base) break;
             if (overlaps(at,at+size,0)) continue;
             uintptr_t start=at+windows[w].lo, end=start+span;
-            if (start<=0x4f80000000ULL && end>0x4f80000000ULL) continue;
+            if (start<GOW_FIXED_END && end>GOW_FIXED_START) continue;
+            const int boot=!w && fixed_owned;
+            if (boot && (at>=GOW_FIXED_START || start<=GOW_FIXED_END)) return 0;
             void *want=(void*)start;
             void *got=!w ? want : mmap(want,span,PROT_NONE,
                 MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE|MAP_FIXED_NOREPLACE,-1,0);
@@ -512,11 +530,15 @@ static uintptr_t reserve_prt(uint64_t size, uint64_t alignment) {
                 continue;
             }
             if (!w) early_base=0;
-            size_t idx=vma_index(at), before=vma_count;
-            if (vma_insert(idx,(Vma){at,start,KIND_RESERVED,0,0,GOW_SPARSE,{0}}) ||
-                vma_insert(idx+1,(Vma){start,end,KIND_RESERVED,0,0,GOW_GUARD,{0}}) ||
-                vma_insert(idx+2,(Vma){end,at+size,KIND_RESERVED,0,0,GOW_SPARSE,{0}})) {
-                if (vma_count>before) vma_erase(idx,vma_count-before);
+            size_t idx=vma_index(at), first_idx=idx, before=vma_count;
+            // Publish the two owned ranges without claiming the gap.
+            if ((boot && (vma_insert(idx++,(Vma){at,GOW_FIXED_START,KIND_RESERVED,0,0,GOW_SPARSE,{0}}) ||
+                          vma_insert(idx++,(Vma){GOW_FIXED_START,GOW_FIXED_END,KIND_RESERVED,0,0,GOW_GUARD,{0}}))) ||
+                vma_insert(idx++,(Vma){boot?GOW_FIXED_END:at,start,KIND_RESERVED,0,0,GOW_SPARSE,{0}}) ||
+                vma_insert(idx++,(Vma){start,end,KIND_RESERVED,0,0,GOW_GUARD,{0}}) ||
+                vma_insert(idx,(Vma){end,at+size,KIND_RESERVED,0,0,GOW_SPARSE,{0}})) {
+                if (vma_count>before) vma_erase(first_idx,vma_count-before);
+                if (boot) release_fixed();
                 munmap((void*)start,span);
                 return 0;
             }
@@ -682,8 +704,9 @@ static int32_t unmap_locked(uintptr_t start, uint64_t size, int notify) {
     // R21: an unmapped PRT tile was reclaimed by the host before the next
     // upload. Keep the address reserved between uses. Only replace a range
     // still fully owned by our guard or direct mappings, never a hole.
-    if (guard_start && start>=guard_start && end<=guard_end && start<end &&
-        covered(start,end,1)) {
+    const int scratch=fixed_owned && start>=GOW_FIXED_START && end<=GOW_FIXED_END;
+    if (((guard_start && start>=guard_start && end<=guard_end) || scratch) &&
+        start<end && covered(start,end,1)) {
         int owned=1;
         for (size_t j=vma_index(start);j<vma_count && vmas[j].start<end;++j) {
             if (vmas[j].kind!=KIND_DIRECT &&

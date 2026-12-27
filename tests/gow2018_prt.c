@@ -270,6 +270,16 @@ int main(void) {
     // No layout can own the complete interval while this page is live.
     assert(!runtime_memory_prt_ready() && *(int*)busy==163);
     assert(!munmap(busy,180224));
+    // A failed stream reservation releases the boot page. Conversely a
+    // busy boot page rejects the layout without displacing its owner.
+    void *fixed=(void*)0x4f80000000ULL;
+    const int anon=MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE;
+    assert(mmap(fixed,65536,PROT_READ|PROT_WRITE,anon,-1,0)==fixed);
+    memset(fixed,0x5c,65536);
+    runtime_memory_reserve();
+    assert(!runtime_memory_prt_ready());
+    assert(((unsigned char*)fixed)[65535]==0x5c);
+    assert(!munmap(fixed,65536));
     // A sparse host page outside the active span must still survive.
     busy=(void*)0x4e18000000ULL;
     assert(mmap(busy,180224,PROT_READ|PROT_WRITE,
@@ -281,14 +291,26 @@ int main(void) {
     assert(!full_prt_window(GOW_PRT_REQUIRED_LO, GOW_PRT_REQUIRED_HI-16384));
     assert(!full_prt_window(0x21b0000000ULL, GOW_PRT_REQUIRED_HI));
     assert(early_lo<=0x1800000000ULL);
+    assert(runtime_memory_prt_ready());
+    // Reproduce the interval between early reservation and guest mapping.
+    assert(mmap(fixed,65536,PROT_NONE,anon,-1,0)==MAP_FAILED && errno==EEXIST);
+    void *gap=(char*)fixed+65536;
+    assert(mmap(gap,PAGE,PROT_READ|PROT_WRITE,anon,-1,0)==gap);
+    *(int*)gap=17;
     uintptr_t expected=early_base;
     assert(!reserve_range(&base,GOW_PRT_SIZE,MAP_NO_OVERWRITE,PAGE));
     assert((uintptr_t)base==expected && !early_base);
     assert(!set_prt(0,base,GOW_PRT_SIZE));
     int64_t phys=0;
     assert(!direct_allocate(0,POOL_SIZE,8<<20,PAGE,0,&phys));
-    void *fixed=(void*)0x4f80000000ULL;
+    assert(vmas[vma_index((uintptr_t)fixed)].phys==GOW_GUARD);
     assert(!direct_map(&fixed,65536,3,MAP_FIXED_FLAG,phys,PAGE));
+    memset(fixed,0x52,65536);
+    assert(!direct_unmap(fixed,65536));
+    assert(mmap(fixed,65536,PROT_NONE,anon,-1,0)==MAP_FAILED && errno==EEXIST);
+    assert(!direct_map(&fixed,65536,3,MAP_FIXED_FLAG,phys,PAGE));
+    assert(((unsigned char*)fixed)[65535]==0x52 && *(int*)gap==17);
+    assert(!munmap(gap,PAGE));
     *(int*)fixed=42;
     phys+=65536;
     // Exercise a low, a high and a tail tile in the lower stream band.
