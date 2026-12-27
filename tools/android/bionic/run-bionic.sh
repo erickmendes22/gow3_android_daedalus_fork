@@ -25,7 +25,8 @@ unset GOW2018_FSR GOW3_RENDER_RES GOW3_OUTPUT_RES GOW2018_FSR_PRESET
 selection=$resolution
 export GOW3_UPSCALER=none GOW3_FSR1=0 GOW3_RCAS=0
 case "$resolution" in
-    fsr720q)  resolution=480p; export GOW2018_FSR=1 GOW3_RENDER_RES=854x480 ;;
+    fsr720q)  resolution=540p; export GOW2018_FSR=1 GOW3_RENDER_RES=960x540 ;;
+    fsr720b)  resolution=480p; export GOW2018_FSR=1 GOW3_RENDER_RES=854x480 ;;
     fsr720p)  resolution=360p; export GOW2018_FSR=1 GOW3_RENDER_RES=640x360 ;;
     fsr1080q) resolution=720p; export GOW2018_FSR=1 GOW3_RENDER_RES=1280x720 ;;
     fsr1080p) resolution=540p; export GOW2018_FSR=1 GOW3_RENDER_RES=960x540 ;;
@@ -33,8 +34,8 @@ esac
 if [ "${GOW2018_FSR:-0}" = 1 ]; then
     # The GOW2018 path consumes guest velocity, not the legacy camera estimator.
     export GOW2018_FSR_PRESET="$selection" GOW3_UPSCALER=fsr3
-    case "$resolution" in
-        360p|480p) export GOW3_SCREEN_W=1280 GOW3_SCREEN_H=720 ;;
+    case "$selection" in
+        fsr720q|fsr720b|fsr720p) export GOW3_SCREEN_W=1280 GOW3_SCREEN_H=720 ;;
         *) export GOW3_SCREEN_W=1920 GOW3_SCREEN_H=1080 ;;
     esac
     export GOW3_OUTPUT_RES="${GOW3_SCREEN_W}x${GOW3_SCREEN_H}"
@@ -133,7 +134,7 @@ export GOW3_IME_FILE="$base/ime.request" GOW3_AUDIO_FIFO="$base/audio.fifo"
 # The sky SPIR-V embeds the input extent. Never warm a binary generated
 # for a different preset, even with the system driver or after recovery.
 if [ "${GOW2018_FSR:-0}" = 1 ]; then
-    fsr_root="$files/gpu-fsr31/${driver_key:-system}/${level:-0}/$selection"
+    fsr_root="$files/gpu-fsr31/${driver_key:-system}/${level:-0}/$selection-$resolution"
     export GOW3_GPU_USER_DIR="$fsr_root/runtime" MESA_SHADER_CACHE_DIR="$fsr_root/mesa"
     mkdir -p "$GOW3_GPU_USER_DIR" "$MESA_SHADER_CACHE_DIR"
 fi
@@ -181,7 +182,7 @@ export GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-1024}"
 [ -r "$runtime/parallel/libgow3gpu.so" ] || { echo 'Missing graphics runtime' >&2; exit 2; }
 export LD_LIBRARY_PATH="$runtime/parallel:$LD_LIBRARY_PATH"
 echo "GOW2018 readback: mode=$GOW3_READBACKS linearImages=$GOW3_READBACK_LINEAR asyncFault=$GOW2018_ASYNC_FAULT prefetch=$GOW2018_PREFETCH balanced=$GOW2018_BALANCED lightMask=$GOW2018_LIGHT_MASK hdrPipeline=$GOW2018_HDR_PIPELINE"
-echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R102-isolated"
+echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R103-isolated"
 echo "GOW2018 CPU memory fault window: ${GOW3_FAULT_WINDOW} KiB (scene-calibrated; override for A/B)"
 echo "GOW61 CPU counters: trace=$GOW61_TRACE (set GOW61_TRACE=1 to collect per-draw push/descriptor counts)"
 export GOW2018_FILTER_GEOMETRY=1 GOW3_DEFERRED_READBACK=1 GOW2018_WAIT_SITES=1

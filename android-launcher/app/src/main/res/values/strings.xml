@@ -261,7 +261,8 @@
     <string name="pipeline_precompile_empty">No compatible saved pipeline cache was found. Run the game once before preparing it offline.</string>
     <string name="pipeline_precompile_failed_count">Offline preparation failed (exit %1$d). See pipeline-precompile.log.</string>
     <string name="pipeline_precompile_failed_detail">Offline pipeline compilation failed: %1$s</string>
-    <string name="gow_fsr720q">720p · FSR 3.1 Qualidade (854×480)</string>
+    <string name="gow_fsr720q">720p · FSR 3.1 Qualidade (960×540)</string>
+    <string name="gow_fsr720b">720p · FSR 3.1 Equilibrado (854×480)</string>
     <string name="gow_fsr720p">720p · FSR 3.1 Desempenho (640×360)</string>
     <string name="gow_fsr1080q">1080p · FSR 3.1 Qualidade (1280×720)</string>
     <string name="gow_fsr1080p">1080p · FSR 3.1 Desempenho (960×540)</string>

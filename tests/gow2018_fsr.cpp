@@ -8,12 +8,13 @@
 #include <set>
 using namespace Gow2018;
 int main(int argc, char** argv) {
-    constexpr Profile modes[]={{854,480,1280,720},{640,360,1280,720},
+    constexpr Profile modes[]={{960,540,1280,720},{854,480,1280,720},{640,360,1280,720},
                                {1280,720,1920,1080},{960,540,1920,1080}};
-    constexpr Profile bad{960,540,1280,720};
+    constexpr Profile bad{960,480,1280,720};
     static_assert(!bad.valid());
     for (const auto p:modes) {
         assert(p.valid());
+        assert(p.phases()==unsigned(std::round(8.0*p.ow*p.ow/(p.w*p.w))));
         const auto shader=Decode(p.w,p.h);
         std::set<unsigned> bounds;
         for(size_t i=5;i<shader.size();) {

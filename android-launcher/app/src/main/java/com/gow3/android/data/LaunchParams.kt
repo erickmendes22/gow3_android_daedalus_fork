@@ -75,6 +75,7 @@ internal object LaunchParams {
                 LaunchOption("720p", R.string.param_resolution_720),
                 LaunchOption("native", R.string.param_resolution_original),
                 LaunchOption("fsr720q", R.string.gow_fsr720q),
+                LaunchOption("fsr720b", R.string.gow_fsr720b),
                 LaunchOption("fsr720p", R.string.gow_fsr720p),
                 LaunchOption("fsr1080q", R.string.gow_fsr1080q),
                 LaunchOption("fsr1080p", R.string.gow_fsr1080p),
