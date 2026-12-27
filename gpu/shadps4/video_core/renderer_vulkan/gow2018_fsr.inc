@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Included by vk_temporal_upscaler.cpp inside namespace Vulkan.
+// CUSA07408 01.35. No guest address is stable across flips or save loads.
+void TemporalUpscaler::GowGeometry(VideoCore::ImageId z, VideoCore::ImageId mv, u64 flip) {
+    if (gow_depth.id == z && gow_motion.id == mv && gow_flip == flip &&
+        texture_cache.TryGetImage(z,gow_depth.uid) && texture_cache.TryGetImage(mv,gow_motion.uid)) return;
+    auto& d = texture_cache.GetImage(z);
+    auto& m = texture_cache.GetImage(mv);
+    if (d.info.pixel_format != vk::Format::eD32SfloatS8Uint ||
+        m.info.pixel_format != vk::Format::eR16G16Sfloat ||
+        d.info.size.width != render_width || d.info.size.height != render_height ||
+        m.info.size.width != render_width || m.info.size.height != render_height) return;
+    if (gow_flip != flip) {
+        gow_scene = {};
+        if (gow_history.ready && flip != gow_history.last+1) gow_history.drop();
+    }
+    gow_flip = flip;
+    gow_depth = {z, d.image_uid};
+    gow_motion = {mv, m.image_uid};
+    gow_hud = 0;
+}
+
+std::array<float,2> TemporalUpscaler::GowOffset(VideoCore::ImageId z) {
+    // Include the depth prepass, which can precede the first five-target draw.
+    const auto& d = texture_cache.GetImage(z);
+    if (d.info.pixel_format != vk::Format::eD32SfloatS8Uint ||
+        d.info.size.width != render_width || d.info.size.height != render_height) return {};
+    const auto n = gow_history.phase+1;
+    return {Halton(n,2)-0.5f, Halton(n,3)-0.5f};
+}
+
+void TemporalUpscaler::GowInvalidate(VideoCore::ImageId color) {
+    if (!gow_hud) return;
+    const auto address = texture_cache.GetImage(color).info.guest_address;
+    if (address != gow_hud) return;
+    std::scoped_lock lock{display_mutex};
+    displays[address].valid = false;
+    gow_hud = 0;
+}
+
+bool TemporalUpscaler::GowHud(VideoCore::ImageId color, const VideoCore::ImageViewInfo& view,
+                              Target& target) {
+    if (!gow_hud || texture_cache.GetImage(color).info.guest_address != gow_hud) return false;
+    std::scoped_lock lock{display_mutex};
+    auto& out = displays.at(gow_hud);
+    if (!out.valid || view.format != out.format) {
+        out.valid = false;
+        gow_hud = 0;
+        return false;
+    }
+    target = {Mirror(vk::Image(out.image), out.views, view.format, {}),
+              vk::ImageLayout::eGeneral, out.width, out.height, true};
+    return true;
+}
+
+void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id, u64 flip) {
+    if (ps != 0xa78f6982 && ps != 0x1ec2004d) return;
+    auto& dst = texture_cache.GetImage(id);
+    const auto address = dst.info.guest_address;
+    if (dst.info.pixel_format != vk::Format::eA2B10G10R10UnormPack32 ||
+        dst.info.size.width != render_width || dst.info.size.height != render_height) return;
+    if (ps == 0xa78f6982) {
+        // Preserve the guest history write for fallback. FSR always reads
+        // the pre-TAA composite, never the sharpened guest display image.
+        gow_scene = {id, dst.image_uid};
+        return;
+    }
+    if (!FrameCapture::IsDisplayBuffer(address)) return;
+    auto get = [&](Input2018 input) -> VideoCore::Image* {
+        if (!input.id) return nullptr;
+        auto* im = texture_cache.TryGetImage(input.id, input.uid);
+        if (!im || im->image_uid != input.uid || !im->backing || !(im->usage_flags & vk::ImageUsageFlagBits::eSampled) ||
+            im->info.size.width != render_width || im->info.size.height != render_height ||
+            im->info.resources.layers != 1 || im->info.resources.levels != 1) return nullptr;
+        return im;
+    };
+    auto* c = get(gow_scene);
+    auto* d = get(gow_depth);
+    auto* m = get(gow_motion);
+    gow_scene = {}; gow_depth = {}; gow_motion = {};
+    if (!c || !d || !m || flip != gow_flip || c == &dst) {
+        gow_history.drop();
+        static unsigned misses{};
+        if (++misses <= 3 || misses%300 == 0)
+            std::fprintf(stderr,"GOW2018 FSR fallback color=%d depth=%d velocity=%d sameFlip=%d\n",
+                         !!c,!!d,!!m,flip == gow_flip);
+        return;
+    }
+    const auto [w,h,ow,oh] = gow_profile;
+    scheduler.EndRendering();
+    if (!EnsureResources(w,h,ow,oh,false) || !context) {
+        failed = true;
+        return;
+    }
+    // Use one display image per guest buffer, so presentation can overlap
+    // recording of the next frame. Never overwrite a guest texture.
+    std::unique_lock lock{display_mutex};
+    auto& out = displays[address];
+    out.valid = false;
+    if (!out.image) {
+        out.width = ow;
+        out.height = oh;
+        out.format = dst.info.pixel_format;
+        out.image = VideoCore::UniqueImage(instance.GetDevice(),instance.GetAllocator());
+        out.image.Create(vk::ImageCreateInfo{
+            .flags = vk::ImageCreateFlagBits::eMutableFormat,
+            .imageType = vk::ImageType::e2D, .format = out.format,
+            .extent = {ow,oh,1}, .mipLevels = 1, .arrayLayers = 1,
+            .samples = vk::SampleCountFlagBits::e1, .tiling = vk::ImageTiling::eOptimal,
+            .usage = vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eColorAttachment |
+                     vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eTransferSrc,
+            .initialLayout = vk::ImageLayout::eUndefined,
+        });
+    }
+    const auto now = std::chrono::steady_clock::now();
+    const float dt = std::chrono::duration<float,std::milli>(now-last_frame).count();
+    last_frame = now;
+    for (auto* im : {c,d,m})
+        runtime.Transit(im, vk::ImageLayout::eGeneral, vk::PipelineStageFlagBits2::eComputeShader,
+                        vk::AccessFlagBits2::eShaderRead);
+    runtime.FlushBarriers();
+    auto cmd = scheduler.CommandBuffer();
+    const auto barrier = [&](vk::Image image, vk::ImageLayout from, vk::ImageLayout to,
+                             vk::AccessFlags2 dst_access) {
+        const vk::ImageMemoryBarrier2 b{
+            .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+            .srcAccessMask = vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite,
+            .dstStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+            .dstAccessMask = dst_access, .oldLayout = from, .newLayout = to, .image = image,
+            .subresourceRange = {vk::ImageAspectFlagBits::eColor,0,1,0,1},
+        };
+        cmd.pipelineBarrier2({.imageMemoryBarrierCount=1,.pImageMemoryBarriers=&b});
+    };
+    const auto general = vk::ImageLayout::eGeneral;
+    const auto undefined = vk::ImageLayout::eUndefined;
+    const auto output = vk::Image(output_image);
+    const auto rgb = vk::Image(gow_rgb);
+    barrier(rgb,undefined,general,vk::AccessFlagBits2::eShaderWrite);
+    const vk::DescriptorImageInfo packed{
+        .imageView=CachedView(*c,c->info.pixel_format,vk::ImageAspectFlagBits::eColor),
+        .imageLayout=general};
+    const vk::DescriptorImageInfo linearized{.imageView=*gow_rgb_view,.imageLayout=general};
+    const std::array<vk::WriteDescriptorSet,2> writes{{
+        {.dstBinding=0,.descriptorCount=1,.descriptorType=vk::DescriptorType::eSampledImage,
+         .pImageInfo=&packed},
+        {.dstBinding=1,.descriptorCount=1,.descriptorType=vk::DescriptorType::eStorageImage,
+         .pImageInfo=&linearized},
+    }};
+    cmd.bindPipeline(vk::PipelineBindPoint::eCompute,*gow_decode);
+    cmd.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute,*gow_decode_layout,0,writes);
+    cmd.dispatch((w+7)/8,(h+7)/8,1);
+    barrier(rgb,general,general,vk::AccessFlagBits2::eShaderRead);
+    barrier(output,undefined,general,vk::AccessFlagBits2::eShaderWrite);
+    const auto read = [&](VideoCore::Image* im, vk::ImageAspectFlagBits aspect) {
+        return Describe(im->GetImage(),im->info.pixel_format,w,h,im->usage_flags,aspect,
+                        FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
+    };
+    FfxVkPortableUpscaleDispatchInfo info{};
+    info.structSize = sizeof(info);
+    info.commandBuffer = cmd;
+    info.color = Describe(rgb,vk::Format::eR16G16B16A16Sfloat,w,h,
+        vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eStorage,
+        vk::ImageAspectFlagBits::eColor,FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
+    info.depth = read(d,vk::ImageAspectFlagBits::eDepth);
+    info.motionVectors = read(m,vk::ImageAspectFlagBits::eColor);
+    info.output = Describe(output,vk::Format::eR16G16B16A16Sfloat,ow,oh,
+        vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled |
+        vk::ImageUsageFlagBits::eTransferSrc, vk::ImageAspectFlagBits::eColor,
+        FFX_VK_PORTABLE_RESOURCE_STATE_UNORDERED_ACCESS);
+    info.exposure.structSize = sizeof(info.exposure);
+    info.reactiveMask.structSize = sizeof(info.reactiveMask);
+    info.transparencyAndCompositionMask.structSize = sizeof(info.transparencyAndCompositionMask);
+    const auto n = gow_history.phase+1;
+    info.jitterOffset = {Halton(n,2)-0.5f, Halton(n,3)-0.5f};
+    const auto scale = gow_profile.scale();
+    info.motionVectorScale = {scale[0],scale[1]};
+    info.renderSize = {w,h};
+    info.outputSize = {ow,oh};
+    info.frameTimeMilliseconds = dt>0 && dt<150 ? dt : 16.667f;
+    info.preExposure = 1.0f;
+    info.cameraNear = 0.1f;
+    info.cameraFar = 3000.0f;
+    info.cameraVerticalFovRadians = 1.0471976f;
+    info.viewSpaceToMeters = 1.0f;
+    info.sharpness = 0.2f;
+    info.enableSharpening = VK_TRUE;
+    info.reset = gow_history.restart(flip,dt) ? VK_TRUE : VK_FALSE;
+    info.frameId = frame_id++;
+    FfxVkPortableUpscaleCreateInfo create{};
+    create.structSize = sizeof(create);
+    create.maxRenderSize = {w,h};
+    create.maxOutputSize = {ow,oh};
+    if (auto issues = ffxVkPortableValidateUpscaleDispatchInfo(&create,&info)) {
+        PrintIssues("GOW2018 FSR",issues);
+        failed = true;
+        return;
+    }
+    if (ffxVkPortableUpscaleContextRecordDispatch(context,&info) != FFX_VK_PORTABLE_OK) {
+        std::fprintf(stderr,"GOW2018 FSR dispatch failed, restoring guest presentation\n");
+        failed = true;
+        return;
+    }
+    // Format conversion only, never scale twice. Preserve 10-bit encoded
+    // color for the guest HUD and the presenter's existing sRGB decode.
+    const auto display = vk::Image(out.image);
+    barrier(output,general,vk::ImageLayout::eTransferSrcOptimal,vk::AccessFlagBits2::eTransferRead);
+    barrier(display,undefined,vk::ImageLayout::eTransferDstOptimal,vk::AccessFlagBits2::eTransferWrite);
+    vk::ImageBlit region{};
+    region.srcSubresource = region.dstSubresource = vk::ImageSubresourceLayers{vk::ImageAspectFlagBits::eColor,0,0,1};
+    region.srcOffsets[1] = region.dstOffsets[1] = vk::Offset3D{int(ow),int(oh),1};
+    cmd.blitImage(output,vk::ImageLayout::eTransferSrcOptimal,display,
+                  vk::ImageLayout::eTransferDstOptimal,region,vk::Filter::eNearest);
+    barrier(display,vk::ImageLayout::eTransferDstOptimal,general,
+            vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eColorAttachmentWrite |
+            vk::AccessFlagBits2::eShaderRead);
+    out.valid = true;
+    gow_hud = address;
+    gow_history.accept(flip,gow_profile);
+    if (frame_id <= 2 || frame_id%300 == 0)
+        std::fprintf(stderr,"GOW2018 FSR dispatch=%llu reset=%d motion=MRT4 input=%ux%u output=%ux%u\n",
+                     (unsigned long long)frame_id,int(info.reset),w,h,ow,oh);
+}

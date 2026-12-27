@@ -13,7 +13,7 @@ import sys
 SHA = '6d9f62874da27d9545b3b215dae82177aae5ec1019d659a3a5de0926a7e548ba'
 CALL = bytes.fromhex('e86ef2b300')
 SITE = 0x130edd
-MODES = {'720p': (1280, 720), '540p': (960, 540), '360p': (640, 360)}
+MODES = {'480p': (854, 480), '720p': (1280, 720), '540p': (960, 540), '360p': (640, 360)}
 
 
 # Model draw groups. The two dispatch paths enter only after the original
@@ -51,8 +51,8 @@ def plan(fps, resolution, low, fog="0", shadows="all", reflections="auto", ssr="
         raise ValueError('Invalid reflection resolution')
     if model != "0" and model not in LOD_SCALES:
         raise ValueError('Invalid model detail')
-    # Only the 720p main-render mode has validated surface RVAs. The
-    # experimental choices never change the main render dimensions.
+    # FSR uses the same verified mirror/refraction RVAs. Bound each pair
+    # by the internal viewport, including when the user picked a larger mirror.
     # The XML's 0x400000 load base is absent from G3PATCH2 offsets.
     yield 0xcd70d,struct.pack('<Q',0xfaaaa00000),struct.pack('<Q',0x4f80000000)
     if fps == '60':
@@ -70,10 +70,12 @@ def plan(fps, resolution, low, fog="0", shadows="all", reflections="auto", ssr="
         for at in (0xe6667,0xe667b):
             yield at,word(1080),word(h)
         yield 0xe66de,b'\xbf'+word(1920),b'\xbf'+word(w)
-        if resolution == '720p':
+        if resolution == '720p' or os.getenv('GOW2018_FSR') == '1':
             # CUSA07408 01.35 fixed-size mirror and opaque refraction pairs.
             # Change only width and height, preserving format, flags and names.
             rw,rh = (w,h) if reflections == 'auto' else (512,288) if reflections == '288p' else MODES[reflections]
+            if os.getenv("GOW2018_FSR") == "1" and rw > w:
+                rw,rh = w,h
             for at in (0x10097e0, 0x1009800, 0x1009820, 0x1009840):
                 yield at, struct.pack('<II',1920,1080), struct.pack('<II',rw,rh)
     if fog == '1':
@@ -181,7 +183,7 @@ def build(game,out,fps,resolution,low,fog="0",shadows="all",reflections="auto", 
                 if f.read(len(old)) != old:
                     raise ValueError(f'Original bytes mismatch at RVA {at:#x}')
             data.extend(struct.pack('<QQ',at,len(new))+new)
-    print(f'GOW62 eboot reflections_requested={reflections} applied={reflections if resolution == "720p" else "auto"} main={resolution} AO={ao} SSR={ssr if ao == "1" else "0"}')
+    print(f'GOW62 eboot reflections_requested={reflections} applied={reflections if resolution == "720p" or os.getenv("GOW2018_FSR") == "1" else "auto"} main={resolution} AO={ao} SSR={ssr if ao == "1" else "0"}')
     print(f'GOW93 reflection_pass=preserved mirrors_ssr_off={int(no_reflections)}')
     print(f'GOW86 model_lod={model}')
     print(f'GOW63 eboot DOF_camera={dof}')

@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "gow2018_fsr.h"
+#include "gow2018_decode.h"
+#include "gow57_schedule.h"
+#include <cassert>
+#include <cmath>
+#include <fstream>
+#include <set>
+using namespace Gow2018;
+int main(int argc, char** argv) {
+    constexpr Profile modes[]={{854,480,1280,720},{640,360,1280,720},
+                               {1280,720,1920,1080},{960,540,1920,1080}};
+    constexpr Profile bad{960,540,1280,720};
+    static_assert(!bad.valid());
+    for (const auto p:modes) {
+        assert(p.valid());
+        const auto shader=Decode(p.w,p.h);
+        std::set<unsigned> bounds;
+        for(size_t i=5;i<shader.size();) {
+            unsigned n=shader[i]>>16;
+            assert(n && n<=shader.size()-i);
+            if((shader[i]&65535)==43 && n==4 && shader[i+1]==9) bounds.insert(shader[i+3]);
+            i+=n;
+        }
+        assert(bounds.contains(p.w) && bounds.contains(p.h));
+        if(argc>1) {
+            std::ofstream out(std::string(argv[argc-1])+"/decode"+std::to_string(p.w)+".spv",std::ios::binary);
+            out.write(reinterpret_cast<const char*>(shader.data()),shader.size()*4);
+            assert(out);
+        }
+        History hist;
+        const auto s=p.scale();
+        for(unsigned frame=0;frame<256;frame++) {
+            assert(hist.restart(frame,16.667f)==(frame==0));
+            assert(hist.phase==frame%p.phases());
+            // Rasterize a translating plane in current and prior clip coordinates.
+            for(int y=0;y<int(p.h);y+=31) for(int x=0;x<int(p.w);x+=29) {
+                const int dx=int(frame%29)-14,dy=int(frame%13)-6;
+                float nx=2.f*(x+.5f)/p.w-1, ny=1-2.f*(y+.5f)/p.h;
+                float px=2.f*(x+.5f-dx)/p.w-1,py=1-2.f*(y+.5f-dy)/p.h;
+                assert(std::abs((nx-px)*s[0]+dx)<0.0002f);
+                assert(std::abs((ny-py)*s[1]+dy)<0.0002f);
+            }
+            hist.accept(frame,p);
+        }
+        assert(hist.restart(258,16) && hist.restart(256,151));
+        hist.drop();
+        assert(hist.restart(256,16) && !hist.phase);
+        // Feed private SPIR-V captures only when explicitly provided locally.
+        if (argc!=3) continue;
+        std::string resolution=std::to_string(p.w)+"x"+std::to_string(p.h);
+        setenv("GOW2018_FSR","1",1);
+        setenv("GOW3_RENDER_RES",resolution.c_str(),1);
+        for(const std::string shader:{"a78f6982","417fd8da","2b5ba6df"}) {
+            std::ifstream in(std::string(argv[1])+"/00000000"+shader+"-0.spv",std::ios::binary|std::ios::ate);
+            assert(in && in.tellg()>0);
+            std::vector<uint32_t> words(size_t(in.tellg())/4);
+            in.seekg(0); in.read(reinterpret_cast<char*>(words.data()),words.size()*4);
+            assert(in);
+            if (shader=="a78f6982") assert(Gow57::sky95(words));
+            if (shader=="417fd8da") assert(Gow57::remap58(words));
+            if (shader=="2b5ba6df") assert(Gow57::order(words,131106) && Gow57::tile89(words,0x2b5ba6df));
+            std::set<uint32_t> constants;
+            for(size_t i=5;i<words.size();) {
+                auto n=words[i]>>16;
+                assert(n>0 && n<=words.size()-i);
+                if((words[i]&65535)==43 && n==4) constants.insert(words[i+3]);
+                i+=n;
+            }
+            if(shader=="a78f6982") assert(constants.contains(p.w) && constants.contains(p.h));
+            std::ofstream out(std::string(argv[2])+"/"+resolution+"-"+shader+".spv",std::ios::binary);
+            out.write(reinterpret_cast<const char*>(words.data()),words.size()*4);
+            assert(out);
+        }
+    }
+}

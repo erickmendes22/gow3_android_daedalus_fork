@@ -143,6 +143,7 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
       rasterizer{std::make_unique<Rasterizer>(instance, draw_scheduler, runtime, liverpool)},
       texture_cache{rasterizer->GetTextureCache()} {
     const u32 num_images = swapchain.GetImageCount();
+    if (std::getenv("GOW2018_FSR")) SetExpectedGameSize(window.GetWidth(),window.GetHeight());
     const vk::Device device = instance.GetDevice();
 
     // Create presentation frames.
@@ -156,8 +157,8 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
         free_queue.push(&frame);
     }
 
-    // Android uses direct guest-resolution patches and never selects a
-    // reconstruction pass. Avoid compiling two unused compute pipelines,
+    // Android FSR 3.1 runs at the scene boundary and does not need a
+    // spatial FSR 1 pass. Avoid compiling two unused compute pipelines,
     // creating descriptors and reserving intermediary render targets.
     if (!std::getenv("GOW3_ANDROID_PORT")) {
         fsr_pass.Create(device, instance.GetAllocator(), num_images);
@@ -489,8 +490,10 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
         draw_scheduler.DeferOperation([device, image_view] { device.destroyImageView(image_view); });
         image_size = vk::Extent2D{display.width, display.height};
         const vk::ImageMemoryBarrier2 to_read{
-            .srcStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-            .srcAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite,
+            .srcStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput |
+                            vk::PipelineStageFlagBits2::eTransfer,
+            .srcAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite |
+                             vk::AccessFlagBits2::eTransferWrite,
             .dstStageMask = vk::PipelineStageFlagBits2::eAllCommands,
             .dstAccessMask = vk::AccessFlagBits2::eShaderRead,
             .oldLayout = vk::ImageLayout::eGeneral,
@@ -972,6 +975,14 @@ Frame* Presenter::GetRenderFrame() {
 }
 
 void Presenter::SetExpectedGameSize(s32 width, s32 height) {
+    if (std::getenv("GOW2018_FSR")) {
+        const auto extent = swapchain.GetExtent();
+        if (extent.width && extent.height) {
+            expected_frame_width = extent.width;
+            expected_frame_height = extent.height;
+            return;
+        }
+    }
     if (width <= 0 || height <= 0) {
         return; // no surface (minimized window): keep the last frame size
     }

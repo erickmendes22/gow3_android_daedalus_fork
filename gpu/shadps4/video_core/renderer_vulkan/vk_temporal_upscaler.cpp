@@ -5,6 +5,7 @@
 #include "video_core/renderer_vulkan/vk_scene_resolution.h"
 #include "video_core/renderer_vulkan/ui_composition.h"
 
+#include "gow2018_decode.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -200,6 +201,17 @@ TemporalUpscaler::TemporalUpscaler(const Instance& instance_, Scheduler& schedul
             render_width = w;
             render_height = h;
         }
+    }
+    gow_profile = {render_width, render_height, target_width, target_height};
+    if (std::getenv("GOW2018_FSR") && std::getenv("GOW3_ANDROID_PORT")) {
+        const auto props = instance.GetPhysicalDevice();
+        gow_fsr = gow_profile.valid() && instance.IsStorageImageWriteWithoutFormatEnabled() &&
+            (props.getFormatProperties(vk::Format::eR16G16B16A16Sfloat).optimalTilingFeatures &
+             vk::FormatFeatureFlagBits::eBlitSrc) &&
+            (props.getFormatProperties(vk::Format::eA2B10G10R10UnormPack32).optimalTilingFeatures &
+             vk::FormatFeatureFlagBits::eBlitDst);
+        std::fprintf(stderr,"GOW2018 FSR deviceEligible=%d input=%ux%u output=%ux%u\n",
+                     int(gow_fsr),render_width,render_height,target_width,target_height);
     }
     // Scene depth copied into the output-size UI depth by a blit (depth aspect).
     const auto features = instance.GetPhysicalDevice()
@@ -477,18 +489,20 @@ bool TemporalUpscaler::EnsureResources(u32 w, u32 h, u32 ow, u32 oh, bool hdr) {
     const auto allocator = instance.GetAllocator();
     motion_view.reset();
     output_view.reset();
-    motion_image = VideoCore::UniqueImage(device, allocator);
-    motion_image.Create(vk::ImageCreateInfo{
-        .imageType = vk::ImageType::e2D,
-        .format = vk::Format::eR16G16Sfloat,
-        .extent = {w, h, 1},
-        .mipLevels = 1,
-        .arrayLayers = 1,
-        .samples = vk::SampleCountFlagBits::e1,
-        .tiling = vk::ImageTiling::eOptimal,
-        .usage = vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled,
-        .initialLayout = vk::ImageLayout::eUndefined,
-    });
+    if (!gow_fsr) {
+        motion_image = VideoCore::UniqueImage(device, allocator);
+        motion_image.Create(vk::ImageCreateInfo{
+            .imageType = vk::ImageType::e2D,
+            .format = vk::Format::eR16G16Sfloat,
+            .extent = {w, h, 1},
+            .mipLevels = 1,
+            .arrayLayers = 1,
+            .samples = vk::SampleCountFlagBits::e1,
+            .tiling = vk::ImageTiling::eOptimal,
+            .usage = vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled,
+            .initialLayout = vk::ImageLayout::eUndefined,
+        });
+    }
     output_image = VideoCore::UniqueImage(device, allocator);
     output_image.Create(vk::ImageCreateInfo{
         .imageType = vk::ImageType::e2D,
@@ -502,6 +516,47 @@ bool TemporalUpscaler::EnsureResources(u32 w, u32 h, u32 ow, u32 oh, bool hdr) {
                  vk::ImageUsageFlagBits::eTransferSrc,
         .initialLayout = vk::ImageLayout::eUndefined,
     });
+    if (gow_fsr) {
+        // The guest stores its pre-TAA composite in a packed, non-RGB format.
+        // Decode once at input resolution. MRT4 is sampled directly.
+        gow_rgb_view.reset();
+        gow_rgb = VideoCore::UniqueImage(device,allocator);
+        gow_rgb.Create(vk::ImageCreateInfo{
+            .imageType=vk::ImageType::e2D, .format=vk::Format::eR16G16B16A16Sfloat,
+            .extent={w,h,1}, .mipLevels=1, .arrayLayers=1, .samples=vk::SampleCountFlagBits::e1,
+            .tiling=vk::ImageTiling::eOptimal,
+            .usage=vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled,
+            .initialLayout=vk::ImageLayout::eUndefined,
+        });
+        gow_rgb_view = Check(device.createImageViewUnique({
+            .image=vk::Image(gow_rgb), .viewType=vk::ImageViewType::e2D,
+            .format=vk::Format::eR16G16B16A16Sfloat,
+            .subresourceRange={vk::ImageAspectFlagBits::eColor,0,1,0,1},
+        }));
+        const std::array<vk::DescriptorSetLayoutBinding,2> bindings{{
+            {.binding=0,.descriptorType=vk::DescriptorType::eSampledImage,
+             .descriptorCount=1,.stageFlags=vk::ShaderStageFlagBits::eCompute},
+            {.binding=1,.descriptorType=vk::DescriptorType::eStorageImage,
+             .descriptorCount=1,.stageFlags=vk::ShaderStageFlagBits::eCompute},
+        }};
+        gow_decode_set = Check(device.createDescriptorSetLayoutUnique({
+            .flags=vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
+            .bindingCount=2,.pBindings=bindings.data(),
+        }));
+        gow_decode_layout = Check(device.createPipelineLayoutUnique({
+            .setLayoutCount=1,.pSetLayouts=&*gow_decode_set,
+        }));
+        const auto words = Gow2018::Decode(w,h);
+        const auto module = CompileSPV(words,device);
+        gow_decode = Check(device.createComputePipelineUnique({},vk::ComputePipelineCreateInfo{
+            .stage={.stage=vk::ShaderStageFlagBits::eCompute,.module=module,.pName="main"},
+            .layout=*gow_decode_layout,
+        }));
+        device.destroyShaderModule(module);
+        resources_ready = true;
+        resources_taa = resources_fsr4 = false;
+        return context != nullptr;
+    }
     output_view = Check(device.createImageViewUnique({
         .image = vk::Image(output_image),
         .viewType = vk::ImageViewType::e2D,
@@ -2048,6 +2103,8 @@ bool TemporalUpscaler::RedirectSampled(VideoCore::ImageId image,
     return true;
 }
 
+#include "gow2018_fsr.inc"
+
 bool TemporalUpscaler::DisplayOverride(VAddr address, Display& display) {
     std::scoped_lock lock{display_mutex};
     const auto it = displays.find(address);
@@ -2055,6 +2112,15 @@ bool TemporalUpscaler::DisplayOverride(VAddr address, Display& display) {
         return false;
     }
     display = {vk::Image(it->second.image), it->second.format, it->second.width, it->second.height};
+    if (gow_fsr) {
+        // Consume once. A movie, menu or skipped pass must never reuse a stale frame.
+        it->second.valid = false;
+        static u64 shown{};
+        if (++shown <= 2 || shown%300 == 0)
+            std::fprintf(stderr,"GOW2018 FSR presenter=%llu output=%ux%u\n",
+                         (unsigned long long)shown,display.width,display.height);
+        return true;
+    }
     // This runs in the actual presenter, after guest draw redirection. A
     // recorded dispatch alone is not evidence that its image was displayed.
     if (completed_temporal_frame) {

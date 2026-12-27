@@ -521,7 +521,7 @@ public final class GameActivity extends Activity {
          */
         if (bionicRuntime()) {
             String res=setting("render_resolution");
-            if ("native".equals(res)) res="1080p";
+            res=SettingsDialog.resolutionLabel(res);
             if (res==null || res.isEmpty()) res="720p";
             setDetail(graphicsItem,res+" · "+("30".equals(setting("fps_limit")) ? "30" : "60")+" FPS");
         } else {
@@ -664,7 +664,9 @@ public final class GameActivity extends Activity {
         if (updateDir!=null) env.put("GOW3_PATCH_DIR",updateDir);
         if (bionicRuntime()) {
             GpuDriverManager.configureEnvironment(this,env);
-            env.put("GOW3_SCREEN_W","1280"); env.put("GOW3_SCREEN_H","720");
+            String mode=setting("render_resolution");
+            boolean full="fsr1080q".equals(mode) || "fsr1080p".equals(mode);
+            env.put("GOW3_SCREEN_W",full?"1920":"1280"); env.put("GOW3_SCREEN_H",full?"1080":"720");
             env.put("PATH","/system/bin"); env.put("TMPDIR",BASE+"/tmp"); env.put("XDG_RUNTIME_DIR",BASE+"/tmp");
             env.put("LD_LIBRARY_PATH",BASE+"/arm64/lib:"+BASE+"/arm64/python/lib");
             env.put("GOW3_PRESENT_SOCKET",BASE+"/present.sock");

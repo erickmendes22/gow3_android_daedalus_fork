@@ -184,12 +184,17 @@
      struct MetaDataInfo {
 --- a/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
 +++ b/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
-@@ -35,7 +35,10 @@
+@@ -35,7 +35,15 @@
          request.resources.levels != 1 || cached.resources.levels != 1 ||
          request.resources.layers != 1 || cached.resources.layers != 1 ||
          request.props.is_block || cached.props.is_block || request.props.is_depth || cached.props.is_depth ||
 -        !((request.size.width == 1280 && request.size.height == 720) ||
 +        !((request.size.width == 1024 && request.size.height == 576) ||
++          (std::getenv("GOW2018_FSR") && ((request.size.width == 960 && request.size.height == 540) ||
++           (request.size.width == 854 && request.size.height == 480) ||
++           (request.size.width == 480 && request.size.height == 270) || (request.size.width == 427 && request.size.height == 240) ||
++           (request.size.width == 320 && request.size.height == 180) || (request.size.width == 120 && request.size.height == 68) ||
++           (request.size.width == 107 && request.size.height == 60) || (request.size.width == 80 && request.size.height == 45))) ||
 +          (request.size.width == 512 && request.size.height == 288) ||
 +          (request.size.width == 128 && request.size.height == 72) ||
 +          (request.size.width == 1280 && request.size.height == 720) ||

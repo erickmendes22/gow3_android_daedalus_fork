@@ -18,6 +18,28 @@ mkdir -p "$TMPDIR" "$HOME/.fex-emu" "$HOME/.cache/fex-emu" "$base/user" "$base/l
 [ -f "$GOW3_CONFIG" ] || cp "$base/gow3.default.ini" "$GOW3_CONFIG"
 setting() { sed -n "s/^$1=//p" "$GOW3_CONFIG" | tail -n 1; }
 chip=$("$runtime/bin/kgsl-chip-id" 2>/dev/null || true)
+export GOW3_ANDROID_PORT=1
+# One immutable selection for both cache warmup and game startup.
+resolution=$(setting render_resolution)
+unset GOW2018_FSR GOW3_RENDER_RES GOW3_OUTPUT_RES GOW2018_FSR_PRESET
+selection=$resolution
+export GOW3_UPSCALER=none GOW3_FSR1=0 GOW3_RCAS=0
+case "$resolution" in
+    fsr720q)  resolution=480p; export GOW2018_FSR=1 GOW3_RENDER_RES=854x480 ;;
+    fsr720p)  resolution=360p; export GOW2018_FSR=1 GOW3_RENDER_RES=640x360 ;;
+    fsr1080q) resolution=720p; export GOW2018_FSR=1 GOW3_RENDER_RES=1280x720 ;;
+    fsr1080p) resolution=540p; export GOW2018_FSR=1 GOW3_RENDER_RES=960x540 ;;
+esac
+if [ "${GOW2018_FSR:-0}" = 1 ]; then
+    # The GOW2018 path consumes guest velocity, not the legacy camera estimator.
+    export GOW2018_FSR_PRESET="$selection" GOW3_UPSCALER=fsr3
+    case "$resolution" in
+        360p|480p) export GOW3_SCREEN_W=1280 GOW3_SCREEN_H=720 ;;
+        *) export GOW3_SCREEN_W=1920 GOW3_SCREEN_H=1080 ;;
+    esac
+    export GOW3_OUTPUT_RES="${GOW3_SCREEN_W}x${GOW3_SCREEN_H}"
+    echo "GOW2018 FSR requested $GOW3_RENDER_RES -> $GOW3_OUTPUT_RES"
+fi
 unset GOW2018_UBWC54 GOW2018_TRAFFIC55 GOW2018_WORK55
 turnip=${GOW3_BIONIC_DRIVER:-auto}
 case "$turnip" in
@@ -108,6 +130,13 @@ if { [ "$action" = game ] || [ "$action" = precompile ]; } && [ "$turnip" = cust
 fi
 export GOW3_ANDROID_INPUT=1 GOW3_PAD_FILE="$base/android-pad.state" GOW3_PAD_QUIET=1
 export GOW3_IME_FILE="$base/ime.request" GOW3_AUDIO_FIFO="$base/audio.fifo"
+# The sky SPIR-V embeds the input extent. Never warm a binary generated
+# for a different preset, even with the system driver or after recovery.
+if [ "${GOW2018_FSR:-0}" = 1 ]; then
+    fsr_root="$files/gpu-fsr31/${driver_key:-system}/${level:-0}/$selection"
+    export GOW3_GPU_USER_DIR="$fsr_root/runtime" MESA_SHADER_CACHE_DIR="$fsr_root/mesa"
+    mkdir -p "$GOW3_GPU_USER_DIR" "$MESA_SHADER_CACHE_DIR"
+fi
 export GOW3_PRESENT_SOCKET="$base/present.sock"
 export GOW3_BACKGROUND_WARMUP=0
 if [ "$action" = precompile ]; then
@@ -180,14 +209,14 @@ if [ "$action" = game ] || [ "$action" = precompile ]; then
     if [ "${driver_key:-}" = "56166d0d906f9540df2781685a5d73123d921626f573e4b149423773eb9cd974" ] || [ "$profile59" = 1 ]; then
         export GOW2018_SCHEDULE57=1
     fi
-    render57=$(setting render_resolution)
+    render57=$resolution
     unset GOW2018_TILES58 GOW95_SKY_720
-    if [ "${render57:-720p}" = 720p ]; then
+    if [ "${render57:-720p}" = 720p ] || [ "${GOW2018_FSR:-0}" = 1 ]; then
         export GOW2018_TILES58=1
         export GOW95_SKY_720=1
     fi
     echo "GOW58 tiles=${GOW2018_TILES58:-0}"
-    if [ "${render57:-720p}" = 720p ]; then
+    if [ "${render57:-720p}" = 720p ] || [ "${GOW2018_FSR:-0}" = 1 ]; then
         export GOW2018_LAYOUT57=1
     fi
     echo "GOW57 schedule=${GOW2018_SCHEDULE57:-0} layout=${GOW2018_LAYOUT57:-0}"
@@ -239,7 +268,6 @@ echo 'GOW 2018 | Linking game modules'
 "$runtime/bin/gow3-prepare" "$game" "$out"
 echo 'GOW 2018 | Checking eboot and patch locations'
 fps=$(setting fps_limit)
-resolution=$(setting render_resolution)
 low=$(setting gow2018_low)
 fog=$(setting gow2018_fog_off)
 shadows=$(setting gow2018_shadows)
@@ -265,7 +293,6 @@ export GOW62_ANISO_CAP="${aniso62:-0}" GOW62_MIP_BIAS="${mip62:-0}"
 echo "GOW62 texture settings anisotropy=$GOW62_ANISO_CAP mip=$GOW62_MIP_BIAS"
 "$python" "$base/scripts/gow2018.py" "$game" "$out" "${fps:-60}" "${resolution:-720p}" "${low:-0}" "${fog:-1}" "${shadows:-sun}" "${reflections:-auto}" "${ssr:-1}" "${ao:-1}" "${dof:-1}" "${model:-0}"
 echo "GOW94 visibility=$GOW92_VISIBILITY predication=$GOW3_PREDICATION bounds=$GOW94_BOUNDS mirrorsAndSsrOff=$GOW92_NO_MIRRORS"
-export GOW3_ANDROID_PORT=1 GOW3_UPSCALER=none GOW3_FSR1=0 GOW3_RCAS=0
 export GOW3_DMEM_MB=5056 GOW3_VBLANK_HZ=60 GOW3_ENGINE_FPS=60 GOW3_FPS_LIMIT="${fps:-60}"
 export GOW2018_IMPORT_LOG=1 GOW3_PRESENT_THREAD=1 GOW3_STALE_READBACK=0 GOW3_FRAME_STATS=1
 export GOW3_THREAD_TRACE="${GOW3_THREAD_TRACE:-1}"

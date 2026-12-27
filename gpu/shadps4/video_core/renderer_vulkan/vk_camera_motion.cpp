@@ -58,7 +58,7 @@ CameraMotion::CameraMotion(const Instance& instance_, Scheduler& scheduler_,
     const char* upscaler = std::getenv("GOW3_UPSCALER");
     // The upscaler can be switched on from the menu at any time: the camera is always tracked
     // unless GOW3_UPSCALER=none.
-    for_upscaler = !(upscaler && std::strcmp(upscaler, "none") == 0);
+    for_upscaler = !std::getenv("GOW2018_FSR") && !(upscaler && std::strcmp(upscaler, "none") == 0);
     const auto device = instance.GetDevice();
     if (for_upscaler) {
         const std::array<vk::DescriptorSetLayoutBinding, 3> motion_bindings = {{

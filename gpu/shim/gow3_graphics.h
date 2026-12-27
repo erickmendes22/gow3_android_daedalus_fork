@@ -44,6 +44,10 @@ inline int ParseFpsLimit(int value) {
 inline int ParseResolution(std::string_view text) {
     // Accept values written by older APKs, but never expose them as separate
     // resolution options. 480p/720p still use their original game patches.
+    if (text == "fsr720q") text = "480p";
+    else if (text == "fsr720p") text = "360p";
+    else if (text == "fsr1080q") text = "720p";
+    else if (text == "fsr1080p") text = "540p";
     if (text == "426x240") text = "240p";
     else if (text == "640x360") text = "360p";
     else if (text == "752x424") text = "424p";

@@ -13,6 +13,7 @@
 #pragma once
 
 #include <array>
+#include "gow2018_fsr.h"
 #include <chrono>
 #include <memory>
 #include <mutex>
@@ -73,8 +74,8 @@ public:
     /// gow3: the state RedirectColor/RedirectDepth/RasterScaling depend on, for memoizing a
     /// draw's render state (Rasterizer::BeginRendering).
     [[nodiscard]] u64 RedirectState() const noexcept {
-        return u64(ui_phase) | u64(display_redirect) << 1 | u64(done_this_frame) << 2 |
-               u64(ui_color.index) << 8 | u64(ui_depth.index) << 36;
+        return (gow_fsr ? u64(gow_hud) : 0) ^ (u64(ui_phase) | u64(display_redirect) << 1 | u64(done_this_frame) << 2 |
+               u64(ui_color.index) << 8 | u64(ui_depth.index) << 36);
     }
 
 
@@ -124,6 +125,15 @@ public:
         u32 width, height;
     };
     bool DisplayOverride(VAddr address, Display& display);
+
+    // The CUSA07408 path owns its inputs. Keep the legacy camera search,
+    // object-motion shaders and target scaling disabled on Android.
+    bool GowFsr() const { return gow_fsr && !failed; }
+    void GowGeometry(VideoCore::ImageId z, VideoCore::ImageId mv, u64 flip);
+    std::array<float,2> GowOffset(VideoCore::ImageId z);
+    void GowComposite(u64 ps, VideoCore::ImageId color, u64 flip);
+    bool GowHud(VideoCore::ImageId color, const VideoCore::ImageViewInfo& view, Target& target);
+    void GowInvalidate(VideoCore::ImageId color);
 
 private:
     /// gow3: views of guest images the upscaler reads, kept across frames: FSR 4 registers
@@ -199,6 +209,18 @@ private:
     bool last_active = false, last_jitter = false;
 
 
+    VideoCore::UniqueImage gow_rgb;
+    vk::UniqueImageView gow_rgb_view;
+    vk::UniqueDescriptorSetLayout gow_decode_set;
+    vk::UniquePipelineLayout gow_decode_layout;
+    vk::UniquePipeline gow_decode;
+    bool gow_fsr{};
+    Gow2018::Profile gow_profile{};
+    Gow2018::History gow_history{};
+    struct Input2018 { VideoCore::ImageId id{}; u64 uid{}; };
+    Input2018 gow_depth{}, gow_motion{}, gow_scene{};
+    u64 gow_flip{};
+    VAddr gow_hud{};
     bool enabled = false;
     bool failed = false;
     u64 trigger_hash = 0x9a9cf8a9;

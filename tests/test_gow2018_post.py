@@ -7,7 +7,7 @@ from test_gow2018_surfaces import load
 class Post(unittest.TestCase):
     def test_surface_and_no_cosmetic_overrides(self):
         g=load()
-        self.assertEqual(set(g.MODES), {'720p','540p','360p'})
+        self.assertEqual(set(g.MODES), {'720p','540p','480p','360p'})
         self.assertRaises(ValueError, list, g.plan('60','576p','0'))
         for mode,low,dof in itertools.product((*g.MODES, 'native'),'01','01'):
             edits=list(g.plan('60',mode,low,'1','off','360p','0','0',dof,model='3'))

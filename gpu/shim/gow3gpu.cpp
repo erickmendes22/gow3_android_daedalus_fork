@@ -1,3 +1,4 @@
+#include <string_view>
 #include "gow3_write_log.h"
 // gow3: glue between the C loader and the vendored shadPS4 video core.
 #include "gow3_overlay.h"
@@ -291,7 +292,12 @@ extern "C" int gow3gpu_init(const Gow3GpuConfig* config) {
 #endif
     Core::Emulator::FillElfInfo(*config);
     const std::string title = config->title ? config->title : "God of War III";
-    const s32 width = config->width, height = config->height;
+    s32 width = config->width, height = config->height;
+    if (std::getenv("GOW2018_FSR")) {
+        const char* output = std::getenv("GOW3_OUTPUT_RES");
+        if (output && std::string_view(output) == "1920x1080") { width=1920; height=1080; }
+        if (output && std::string_view(output) == "1280x720") { width=1280; height=720; }
+    }
     g_window_thread = std::thread([title, width, height] {
         Common::SetCurrentThreadName("gow3:window");
         auto* window = new Frontend::WindowSDL(width, height, title.c_str());

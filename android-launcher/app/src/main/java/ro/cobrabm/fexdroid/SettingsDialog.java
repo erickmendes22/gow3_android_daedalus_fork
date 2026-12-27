@@ -59,8 +59,12 @@ final class SettingsDialog {
     };
     // One selector for all original and newly verified in-game resolutions.
     // The PS4 original uses the "native" storage key but appears as 1080p.
-    private static final String[] RESOLUTION_VALUES={"360p","540p","720p","native"};
-    private static final String[] RESOLUTION_NAMES={"360p","540p","720p","1080p"};
+    private static final String[] RESOLUTION_VALUES={"360p","540p","720p","native","fsr720q","fsr720p","fsr1080q","fsr1080p"};
+    static String resolutionLabel(String code) {
+        for (int i=0;i<RESOLUTION_VALUES.length;i++) if (RESOLUTION_VALUES[i].equals(code)) return RESOLUTION_NAMES[i];
+        return "720p";
+    }
+    private static final String[] RESOLUTION_NAMES={"360p","540p","720p","1080p","720p · FSR 3.1 Qualidade","720p · FSR 3.1 Desempenho","1080p · FSR 3.1 Qualidade","1080p · FSR 3.1 Desempenho"};
     // FPS 上限只给运行时 FPS_LIMITS 的取值（gow3_graphics.h 的 FpsLimits：30/60/120/240/0）。
     // 原来还提供 40/45，但 ParseFpsLimit 把不在表里的值一律映射成 0（不限制），等于"看着限帧、
     // 实际无限"，因此删除；取值域与 my-docs/gow3/LAUNCHER.md §3.2 及 Home 页 LaunchParams.kt 对齐。

@@ -394,7 +394,12 @@ inline bool sky95(std::vector<W>& code) {
                           (2u<<16)|248,repair});
     // Bound each fetch to the image. Reject foreground neighbours and
     // leave the sample alone if none carry a far-plane depth.
-    const W dx=literal(10,13),width=literal(10,1280),height=literal(10,720);
+    unsigned w=1280,h=720;
+    if (const char* res=std::getenv("GOW3_RENDER_RES"); res && std::getenv("GOW2018_FSR")) {
+        if (std::sscanf(res,"%ux%u",&w,&h)!=2 || !((w==1280&&h==720)||(w==854&&h==480)||
+            (w==960&&h==540)||(w==640&&h==360))) return false;
+    }
+    const W dx=literal(10,(13*h+360)/720),width=literal(10,w),height=literal(10,h);
     W result=490;
     for(int i=0;i<4;++i) {
         const W coord=i<2?174:173;

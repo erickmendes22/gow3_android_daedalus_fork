@@ -1533,6 +1533,11 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
             FrameCapture::Note(note);
         }
     }
+    if (upscaler->GowFsr() && !pred.predicated && cb_descs[0].first && num_indices == 3 &&
+        !regs.blend_control[0].enable && vs_info.pgm_hash == 0x4a821902) {
+        const auto* fs = pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
+        if (fs) upscaler->GowComposite(fs->pgm_hash, cb_descs[0].first, FrameCapture::FlipCount());
+    }
     if (probe17.trace) ProbePass(pipeline, false, false);
     DebugState.IncDrawCall();
 
@@ -3518,8 +3523,15 @@ RenderState Rasterizer::BeginRenderingFull(const GraphicsPipeline* pipeline) {
             attachment.image_layout = target.layout;
         }
         image->usage.render_target = 1u;
-        if (cb == 0 && upscaler->Enabled()) {
-            color_redirected = upscaler->RedirectColor(image_id, desc.view_info, redirect);
+        if (cb == 0 && (upscaler->Enabled() || upscaler->GowFsr())) {
+            if (upscaler->GowFsr()) {
+                if (state.num_color_attachments == 1 && !db_desc.first && regs.blend_control[0].enable)
+                    color_redirected = upscaler->GowHud(image_id, desc.view_info, redirect);
+                else
+                    upscaler->GowInvalidate(image_id);
+            } else {
+                color_redirected = upscaler->RedirectColor(image_id, desc.view_info, redirect);
+            }
             if (color_redirected) {
                 guest_extent = {image->info.size.width, image->info.size.height};
                 original_color = {attachment.image_view, attachment.image_layout};
@@ -3878,6 +3890,9 @@ void Rasterizer::UnmapMemory(VAddr addr, u64 size) {
 }
 
 void Rasterizer::UpdateDynamicState(const GraphicsPipeline* pipeline, const bool is_indexed) const {
+    if (upscaler->GowFsr() && db_desc.first && (pipeline->GetGraphicsKey().mrt_mask & 31) == 31 &&
+        cb_descs[4].first)
+        upscaler->GowGeometry(db_desc.first, cb_descs[4].first, FrameCapture::FlipCount());
     UpdateViewportScissorState();
     UpdateDepthStencilState();
     UpdatePrimitiveState(is_indexed);
@@ -3894,6 +3909,8 @@ void Rasterizer::UpdateDynamicState(const GraphicsPipeline* pipeline, const bool
 void Rasterizer::UpdateViewportScissorState() const {
     const auto& regs = Regs();
 
+    const auto offset2018 = (upscaler->GowFsr() && db_desc.first && regs.depth_control.depth_enable)
+        ? upscaler->GowOffset(db_desc.first) : draw_jitter;
     const auto combined_scissor_value_tl = [](s16 scr, s16 win, s16 gen, s16 win_offset) {
         return std::max({scr, s16(win + win_offset), s16(gen + win_offset)});
     };
@@ -3976,8 +3993,8 @@ void Rasterizer::UpdateViewportScissorState() const {
 
             // gow3: sub-pixel jitter of scene geometry for the temporal upscaler; the same
             // shift as jittering the projection.
-            viewport.x = (xoffset - xscale) * target_scale[0] + draw_jitter[0];
-            viewport.y = (yoffset - yscale) * target_scale[1] + draw_jitter[1];
+            viewport.x = (xoffset - xscale) * target_scale[0] + offset2018[0];
+            viewport.y = (yoffset - yscale) * target_scale[1] + offset2018[1];
             viewport.width = xscale * 2.0f * target_scale[0];
             viewport.height = yscale * 2.0f * target_scale[1];
         }

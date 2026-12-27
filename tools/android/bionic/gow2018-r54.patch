@@ -47,7 +47,7 @@
 +    .viewFormatCount = u32(std::size(views64)), .pViewFormats = views64};
 +
 +const void* List54(const Vulkan::Instance& instance, const vk::ImageCreateInfo& ci) {
-+    if (ci.extent.width != 1280 || ci.extent.height != 720 || ci.extent.depth != 1 ||
++    if (!((ci.extent.width == 1280 && ci.extent.height == 720) || (std::getenv("GOW2018_FSR") && ((ci.extent.width == 960 && ci.extent.height == 540) || (ci.extent.width == 854 && ci.extent.height == 480) || (ci.extent.width == 640 && ci.extent.height == 360)))) || ci.extent.depth != 1 ||
 +        ci.arrayLayers != 1 || ci.mipLevels != 1 || ci.samples != vk::SampleCountFlagBits::e1 ||
 +        ci.imageType != vk::ImageType::e2D || ci.tiling != vk::ImageTiling::eOptimal ||
 +        !(ci.usage & vk::ImageUsageFlagBits::eColorAttachment) ||
