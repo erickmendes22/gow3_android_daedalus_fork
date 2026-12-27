@@ -29,6 +29,15 @@ int main(int argc, char** argv) {
         order.start(); order.seal(); order.seal(); assert(!order.consume());
         order.start(); order.seal(); order.start(); assert(!order.consume());
         assert(p.phases()==unsigned(std::round(8.0*p.ow*p.ow/(p.w*p.w))));
+        const auto x=(p.w+7)/8, y=(p.h+7)/8;
+        assert(fuse110(p,2,2,2,1,true,x,y,1));
+        assert(!fuse110(p,1,1,1,0,false,x,y,1));
+        assert(!fuse110(p,3,3,3,1,true,x,y,1));
+        assert(!fuse110(p,2,0,2,1,true,x,y,1));
+        assert(!fuse110(p,2,2,0,1,true,x,y,1));
+        assert(!fuse110(p,2,2,2,1,true,x-1,y,1));
+        assert(!fuse110(p,2,2,2,1,true,x,y+1,1));
+        assert(!fuse110(p,2,2,2,1,true,x,y,2));
         const auto shader=Decode(p.w,p.h);
         std::set<unsigned> bounds;
         for(size_t i=5;i<shader.size();) {
@@ -42,6 +51,10 @@ int main(int argc, char** argv) {
             std::ofstream out(std::string(argv[argc-1])+"/decode"+std::to_string(p.w)+".spv",std::ios::binary);
             out.write(reinterpret_cast<const char*>(shader.data()),shader.size()*4);
             assert(out);
+            const auto fused=Decode(p.w,p.h,true);
+            std::ofstream other(std::string(argv[argc-1])+"/fused"+std::to_string(p.w)+".spv",std::ios::binary);
+            other.write(reinterpret_cast<const char*>(fused.data()),fused.size()*4);
+            assert(other);
         }
         History hist;
         const auto s=p.scale();

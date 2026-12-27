@@ -305,13 +305,14 @@
  
  namespace Vulkan {
  
-@@ -523,6 +525,23 @@
+@@ -523,6 +525,24 @@
      ASSERT_MSG(pipeline_result == vk::Result::eSuccess, "Failed to create graphics pipeline: {}",
                 vk::to_string(pipeline_result));
      pipeline = std::move(pipe);
 +    if (!needs_square_pass && Gow59V::pipeline89(vs_hash,ps_hash,key.num_color_attachments) && !shader_stages.empty() &&
 +        shader_stages.front().stage == vk::ShaderStageFlagBits::eVertex) {
 +        auto words59 = Gow59V::lookup(device, shader_stages.front().module, vs_hash);
++        if (!ps_hash && !key.num_color_attachments && shader_stages.size()==1) Gow57::depth110(words59,vs_hash);
 +        if (!words59.empty()) {
 +            const vk::ShaderModuleCreateInfo ci59{.codeSize = words59.size()*sizeof(u32),
 +                                                   .pCode = words59.data()};

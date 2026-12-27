@@ -1820,8 +1820,17 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline, const DrawPredi
     mark();
     if (probe17.trace) ProbePass(pipeline, false, true);
     pipeline->BindResources(set_writes, push_data);
-    if (cs.pgm_hash == 0x2b5ba6df && upscaler->GowFsr() && !pred.predicated)
-        upscaler->GowVelocity({bound_images.data(), bound_images.size()});
+    if (cs.pgm_hash == 0x2b5ba6df && upscaler->GowFsr() && !pred.predicated) {
+        const std::span<const VideoCore::ImageId> images{bound_images.data(),bound_images.size()};
+        upscaler->GowVelocity(images);
+        if (!probe17.trace && !FrameCapture::Active() &&
+            upscaler->GowSpatial110(images,cs_program.dim_x,cs_program.dim_y,cs_program.dim_z)) {
+            DebugState.IncDispatch();
+            ResetBindings(true);
+            scheduler.KickRecording();
+            return;
+        }
+    }
 
     const vk::Pipeline handle = pipeline->Handle();
     const u32 dim_x = cs_program.dim_x, dim_y = cs_program.dim_y, dim_z = cs_program.dim_z;

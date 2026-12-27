@@ -561,8 +561,76 @@ inline constexpr Profile87 compute109[] = {
     {0x4939957cu,4519,723855,0xcc7ebf1b49ab98daull,0x1f91ab52d1f2c6c8ull},
     {0x4939957cu,4519,723855,0x27260b0a35ad9422ull,0x2bab7d5c94126c38ull},
 };
+inline bool fixed110(uint64_t id) {
+    return id==0x69045f31 || id==0x4dd38678 || id==0x4cce254e;
+}
+
+// Only exact post-schedule modules. Keep all original bounds checks and stores.
+inline bool work110(std::vector<W>& code,uint64_t id) {
+    if (!fixed110(id)) return false;
+    const auto sig=fingerprint87(code);
+    std::vector<W> w;
+    uint64_t expected{};
+    if (id==0x69045f31 && code.size()==1195 && sig==0x78198f83d38477b1ull) {
+        // Constant 4x4x4 volume fill. Replace the per-slice lane permutation
+        // with LocalInvocationID. Every texel has exactly one writer.
+        w=code;
+        w[1038]=73; w[1043]=75; w[1048]=71;
+        w.erase(w.begin()+1014,w.begin()+1019);
+        w.erase(w.begin()+969,w.begin()+989);
+        w.erase(w.begin()+949,w.begin()+959);
+        w.erase(w.begin()+862,w.begin()+899);
+        expected=0x77185fb2797361c7ull;
+    } else if (id==0x4dd38678 && code.size()==1841 &&
+               (sig==0xe77dd4fae5bb8618ull || sig==0x02b174626f46de0bull)) {
+        // Fuse complementary selections and carry each true edge into
+        // the final Phi. Never execute either arm speculatively.
+        w=code;
+        constexpr unsigned a=1393,b=1630,c=1669,d=1767;
+        for (unsigned i=0;i<4;++i) {
+            w[d+7*i+5]=w[b+7*i+7];
+            w[d+7*i+6]=w[a+12];
+        }
+        w[a+5]=w[b+1]=w[d-1];
+        w[a+10]=w[c+1];
+        w.erase(w.begin()+b+2,w.begin()+c);
+        w.erase(w.begin()+a,w.begin()+a+4);
+        expected=sig==0xe77dd4fae5bb8618ull ? 0x981fcfefeb967f1eull : 0xde69fda6de42e865ull;
+    } else if (id==0x4cce254e && code.size()==790 && sig==0x1e6008083697133dull) {
+        // Guard both the source load and destination store with the
+        // intersection of the two unsigned buffer bounds.
+        w.assign(code.begin(),code.begin()+725);
+        w.insert(w.end(),{5u<<16|172,3,77,69,76,5u<<16|172,3,80,67,76,
+                          5u<<16|167,3,81,77,80,3u<<16|247,62,0,
+                          4u<<16|250,81,59,62,2u<<16|248,59});
+        w.insert(w.end(),code.begin()+739,code.begin()+749);
+        w.insert(w.end(),code.begin()+767,code.begin()+776);
+        w.insert(w.end(),{2u<<16|249,62,2u<<16|248,62});
+        w.insert(w.end(),code.begin()+784,code.end());
+        expected=0xa70a5d19058bdc35ull;
+    } else return false;
+    if (fingerprint87(w)!=expected) return false;
+    code.swap(w);
+    return true;
+}
+
+// Called only on an isolated single-instance vertex variant without
+// fragment consumers. Retain position, clipping and all rasterized draws.
+inline bool depth110(std::vector<W>& code,uint64_t id) {
+    const bool first=id==0x43139654 && code.size()==3644;
+    if (!first && !(id==0xd81b9b00 && code.size()==6063)) return false;
+    if (fingerprint87(code)!=(first?0x602d6c1186384921ull:0xccf769ef32d17692ull)) return false;
+    auto w=code;
+    if (first) w.erase(w.begin()+3606,w.begin()+3638);
+    else if (w.size()==6063) w.erase(w.begin()+5929,w.begin()+6057);
+    else return false;
+    if (!order(w,first?131894:132506) ||
+        fingerprint87(w)!=(first?0x8b3cc7d2656e5641ull:0x6344c7eb33502b77ull)) return false;
+    code.swap(w);
+    return true;
+}
 inline bool candidate(uint64_t id) {
-    if(enabled() && material102(id)) return true;
+    if(enabled() && (fixed110(id) || material102(id))) return true;
     if(useSky95(id)) return true;
     if (tiles58(id)) return true;
     if(!enabled())return false;
@@ -604,6 +672,8 @@ inline void prepareOriginal(std::vector<W>& code,uint64_t id) {
 
 inline void prepare(std::vector<W>& code,uint64_t id) {
     prepareOriginal(code,id);
+    if (enabled() && work110(code,id))
+        std::fprintf(stderr,"GOW110 fixed compute=%08x words=%zu\n",W(id),code.size());
     if (enabled() && (id==0x36a43e99 || id==0x4939957c)) {
         for (auto& row : compute109) {
             if (!try87(code,id,row)) continue;

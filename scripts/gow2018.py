@@ -40,6 +40,8 @@ def verify(path):
     if digest != SHA:
         raise ValueError(f'Unsupported eboot SHA-256 {digest}. Expected CUSA07408 01.35')
 
+SURFACES = {**MODES, '288p': (512,288), '240p': (427,240), '180p': (320,180)}
+
 def plan(fps, resolution, low, fog="0", shadows="all", reflections="auto", ssr="1", ao="1", dof="1", model="0"):
     if fps not in ('30', '60') or resolution not in (*MODES, 'native') or low not in ('0','1'):
         raise ValueError('Invalid GOW 2018 settings')
@@ -47,7 +49,7 @@ def plan(fps, resolution, low, fog="0", shadows="all", reflections="auto", ssr="
         raise ValueError('Invalid fog or shadow mode')
     if ssr not in ('0','1') or ao not in ('0','1') or dof not in ('0','1'):
         raise ValueError('Invalid AO, SSR or DOF mode')
-    if reflections not in ('auto', '540p', '360p', '288p'):
+    if reflections not in ('auto', '540p', '360p', '288p', '240p', '180p'):
         raise ValueError('Invalid reflection resolution')
     if model != "0" and model not in LOD_SCALES:
         raise ValueError('Invalid model detail')
@@ -74,7 +76,7 @@ def plan(fps, resolution, low, fog="0", shadows="all", reflections="auto", ssr="
                 os.getenv('GOW109_SURFACES') == '1'):
             # CUSA07408 01.35 fixed-size mirror and opaque refraction pairs.
             # Change only width and height, preserving format, flags and names.
-            rw,rh = (w,h) if reflections == 'auto' else (512,288) if reflections == '288p' else MODES[reflections]
+            rw,rh = (w,h) if reflections == 'auto' else SURFACES[reflections]
             if rw > w or rh > h:
                 rw,rh = w,h
             for at in (0x10097e0, 0x1009800, 0x1009820, 0x1009840):

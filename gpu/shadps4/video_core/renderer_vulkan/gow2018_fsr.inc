@@ -32,6 +32,71 @@ void TemporalUpscaler::GowVelocity(std::span<const VideoCore::ImageId> images) {
     if (paired) gow_uv = candidate;
 }
 
+bool TemporalUpscaler::GowSpatial110(std::span<const VideoCore::ImageId> images,
+                                      u32 x,u32 y,u32 z) {
+    if (!gow_spatial110 || !context || !resources_ready || gow_decoded110 ||
+        !Gow2018::fuse110(gow_profile,gow_order.next,gow_order.geometry,gow_order.composite,
+                          gow_history.last,gow_history.ready,x,y,z) ||
+        !gow_uv.id || !gow_depth.id || images.size()!=5 ||
+        images[0]!=gow_scene.id || images[2]!=gow_uv.id || !images[4]) return false;
+    auto* c=texture_cache.TryGetImage(gow_scene.id,gow_scene.uid);
+    auto* d=texture_cache.TryGetImage(gow_depth.id,gow_depth.uid);
+    auto* m=texture_cache.TryGetImage(gow_uv.id,gow_uv.uid);
+    auto* out=texture_cache.TryGetImage(images[4],0);
+    const auto valid=[&](const VideoCore::Image* im) {
+        return im && im->backing && im->info.size.width==render_width &&
+            im->info.size.height==render_height && im->info.resources.levels==1 &&
+            im->info.resources.layers==1 && im->info.num_samples==1;
+    };
+    if (!valid(c) || !valid(d) || !valid(m) || !valid(out) ||
+        c->image_uid!=gow_scene.uid || d->image_uid!=gow_depth.uid || m->image_uid!=gow_uv.uid ||
+        c->GetImage()==out->GetImage() || out->info.pixel_format!=c->info.pixel_format ||
+        c->info.pixel_format!=vk::Format::eA2B10G10R10UnormPack32 ||
+        !(out->usage_flags & vk::ImageUsageFlagBits::eStorage) ||
+        !(out->backing->state.access_mask & vk::AccessFlagBits2::eShaderWrite) ||
+        !(c->usage_flags & vk::ImageUsageFlagBits::eSampled) ||
+        !(m->usage_flags & vk::ImageUsageFlagBits::eSampled) ||
+        !(d->usage_flags & vk::ImageUsageFlagBits::eSampled)) return false;
+    const auto general=vk::ImageLayout::eGeneral;
+    runtime.Transit(c,general,vk::PipelineStageFlagBits2::eComputeShader,vk::AccessFlagBits2::eShaderRead);
+    runtime.Transit(out,general,vk::PipelineStageFlagBits2::eComputeShader,vk::AccessFlagBits2::eShaderWrite);
+    runtime.FlushBarriers();
+    if (auto* p=GpuProfiler::Get(); p && p->Records(&scheduler))
+        p->Mark(0xF5100110ull,[]{return std::string{"FSR110 fused input + guest spatial"};});
+    const vk::ImageMemoryBarrier2 b{
+        .srcStageMask=vk::PipelineStageFlagBits2::eAllCommands,
+        .srcAccessMask=vk::AccessFlagBits2::eMemoryRead|vk::AccessFlagBits2::eMemoryWrite,
+        .dstStageMask=vk::PipelineStageFlagBits2::eComputeShader,
+        .dstAccessMask=vk::AccessFlagBits2::eShaderWrite,
+        .oldLayout=vk::ImageLayout::eUndefined,.newLayout=general,.image=vk::Image(gow_rgb),
+        .subresourceRange={vk::ImageAspectFlagBits::eColor,0,1,0,1}};
+    const std::array<vk::DescriptorImageInfo,3> views{{
+        {.imageView=CachedView(*c,c->info.pixel_format,vk::ImageAspectFlagBits::eColor),.imageLayout=general},
+        {.imageView=*gow_rgb_view,.imageLayout=general},
+        {.imageView=CachedView(*out,out->info.pixel_format,vk::ImageAspectFlagBits::eColor),.imageLayout=general}}};
+    // Keep command recording asynchronous. Own every view and descriptor
+    // until the recorder consumes this dispatch.
+    scheduler.NeedGowCompute({},false);
+    scheduler.Record([b,views,x,y,pipeline=*gow_spatial110,layout=*gow_decode_layout](vk::CommandBuffer cmd) {
+        cmd.pipelineBarrier2({.imageMemoryBarrierCount=1,.pImageMemoryBarriers=&b});
+        std::array<vk::WriteDescriptorSet,3> writes{};
+        for (u32 i=0;i<3;++i) {
+            writes[i].dstBinding=i;
+            writes[i].descriptorCount=1;
+            writes[i].descriptorType=i ? vk::DescriptorType::eStorageImage : vk::DescriptorType::eSampledImage;
+            writes[i].pImageInfo=&views[i];
+        }
+        cmd.bindPipeline(vk::PipelineBindPoint::eCompute,pipeline);
+        cmd.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute,layout,0,writes);
+        cmd.dispatch(x,y,1);
+    });
+    gow_decoded110=gow_order.next;
+    if (frame_id < 3 || frame_id%300==0)
+        std::fprintf(stderr,"GOW110 fused guest resolve frame=%llu input=%ux%u\n",
+                     (unsigned long long)frame_id,render_width,render_height);
+    return true;
+}
+
 void TemporalUpscaler::GowGeometry(VideoCore::ImageId z, VideoCore::ImageId mv) {
     const auto generation = texture_cache.RegistryGeneration();
     if (gow_depth.id == z && gow_motion.id == mv && !gow_order.composite &&
@@ -108,6 +173,7 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
         // Preserve the guest history write for fallback. FSR always reads
         // the pre-TAA composite, never the sharpened guest display image.
         gow_uv = {};
+        gow_decoded110=0;
         gow_order.seal();
         gow_scene = {id, dst.image_uid};
         return;
@@ -130,6 +196,8 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
     gow_scene = {}; gow_depth = {}; gow_motion = {};
     const auto flip = gow_order.next;
     const auto source = gow_order.consume();
+    const bool decoded110 = gow_decoded110==flip;
+    gow_decoded110=0;
     if (!gow_history.inputs(c,d,m,c == &dst,source,flip)) {
         static unsigned misses{};
         if (++misses <= 3 || misses%300 == 0)
@@ -201,25 +269,27 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
     auto mark109 = [&](u64 id,const char* label) {
         if (timing) timing->Mark(0xF509000000000000ull + id,[label]{return std::string(label);});
     };
-    mark109(1,"FSR109 decode");
+    mark109(1,decoded110 ? "FSR109 input transition" : "FSR109 decode");
     const auto general = vk::ImageLayout::eGeneral;
     const auto undefined = vk::ImageLayout::eUndefined;
     const auto output = vk::Image(output_image);
     const auto rgb = vk::Image(gow_rgb);
-    barrier(rgb,undefined,general,vk::AccessFlagBits2::eShaderWrite);
-    const vk::DescriptorImageInfo packed{
-        .imageView=CachedView(*c,c->info.pixel_format,vk::ImageAspectFlagBits::eColor),
-        .imageLayout=general};
-    const vk::DescriptorImageInfo linearized{.imageView=*gow_rgb_view,.imageLayout=general};
-    const std::array<vk::WriteDescriptorSet,2> writes{{
-        {.dstBinding=0,.descriptorCount=1,.descriptorType=vk::DescriptorType::eSampledImage,
-         .pImageInfo=&packed},
-        {.dstBinding=1,.descriptorCount=1,.descriptorType=vk::DescriptorType::eStorageImage,
-         .pImageInfo=&linearized},
-    }};
-    cmd.bindPipeline(vk::PipelineBindPoint::eCompute,*gow_decode);
-    cmd.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute,*gow_decode_layout,0,writes);
-    cmd.dispatch((w+7)/8,(h+7)/8,1);
+    if (!decoded110) {
+        barrier(rgb,undefined,general,vk::AccessFlagBits2::eShaderWrite);
+        const vk::DescriptorImageInfo packed{
+            .imageView=CachedView(*c,c->info.pixel_format,vk::ImageAspectFlagBits::eColor),
+            .imageLayout=general};
+        const vk::DescriptorImageInfo linearized{.imageView=*gow_rgb_view,.imageLayout=general};
+        const std::array<vk::WriteDescriptorSet,2> writes{{
+            {.dstBinding=0,.descriptorCount=1,.descriptorType=vk::DescriptorType::eSampledImage,
+             .pImageInfo=&packed},
+            {.dstBinding=1,.descriptorCount=1,.descriptorType=vk::DescriptorType::eStorageImage,
+             .pImageInfo=&linearized},
+        }};
+        cmd.bindPipeline(vk::PipelineBindPoint::eCompute,*gow_decode);
+        cmd.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute,*gow_decode_layout,0,writes);
+        cmd.dispatch((w+7)/8,(h+7)/8,1);
+    }
     auto rgbLayout = general;
     if (Capture106::decoded.load(std::memory_order_relaxed)) {
         const auto src = vk::ImageLayout::eTransferSrcOptimal;

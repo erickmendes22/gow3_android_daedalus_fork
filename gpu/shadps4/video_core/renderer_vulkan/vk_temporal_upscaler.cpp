@@ -548,15 +548,17 @@ bool TemporalUpscaler::EnsureResources(u32 w, u32 h, u32 ow, u32 oh, bool hdr) {
             .format=vk::Format::eR16G16B16A16Sfloat,
             .subresourceRange={vk::ImageAspectFlagBits::eColor,0,1,0,1},
         }));
-        const std::array<vk::DescriptorSetLayoutBinding,2> bindings{{
+        const std::array<vk::DescriptorSetLayoutBinding,3> bindings{{
             {.binding=0,.descriptorType=vk::DescriptorType::eSampledImage,
              .descriptorCount=1,.stageFlags=vk::ShaderStageFlagBits::eCompute},
             {.binding=1,.descriptorType=vk::DescriptorType::eStorageImage,
              .descriptorCount=1,.stageFlags=vk::ShaderStageFlagBits::eCompute},
+            {.binding=2,.descriptorType=vk::DescriptorType::eStorageImage,
+             .descriptorCount=1,.stageFlags=vk::ShaderStageFlagBits::eCompute},
         }};
         gow_decode_set = Check(device.createDescriptorSetLayoutUnique({
             .flags=vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
-            .bindingCount=2,.pBindings=bindings.data(),
+            .bindingCount=instance.MaxPushDescriptors() >= 3 ? 3u : 2u,.pBindings=bindings.data(),
         }));
         gow_decode_layout = Check(device.createPipelineLayoutUnique({
             .setLayoutCount=1,.pSetLayouts=&*gow_decode_set,
@@ -570,6 +572,18 @@ bool TemporalUpscaler::EnsureResources(u32 w, u32 h, u32 ow, u32 oh, bool hdr) {
         device.destroyShaderModule(module);
         if (made.result != vk::Result::eSuccess) return false;
         gow_decode = std::move(made.value);
+        gow_spatial110.reset();
+        gow_decoded110 = 0;
+        if (instance.MaxPushDescriptors() >= 3 && instance.IsStorageImageWriteWithoutFormatEnabled()) {
+            const auto spatial = Gow2018::Decode(w,h,true);
+            const auto shader = CompileSPV(spatial,device);
+            auto fused = device.createComputePipelineUnique({},vk::ComputePipelineCreateInfo{
+                .stage={.stage=vk::ShaderStageFlagBits::eCompute,.module=shader,.pName="main"},
+                .layout=*gow_decode_layout,
+            });
+            device.destroyShaderModule(shader);
+            if (fused.result == vk::Result::eSuccess) gow_spatial110=std::move(fused.value);
+        }
         resources_ready = true;
         resources_taa = resources_fsr4 = false;
         return context != nullptr;

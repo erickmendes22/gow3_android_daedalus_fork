@@ -18,15 +18,15 @@ class R109(unittest.TestCase):
     def test_refraction(self):
         for preset, mode in PROFILES.items():
             with patch.dict(os.environ,GOW109_SURFACES='1',GOW2018_FSR=str(int(preset.startswith('fsr')))):
-                for choice in ['auto','540p','360p','288p']:
+                for choice in ['auto','540p','360p','288p','240p','180p']:
                     by_addr={a:n for a,_,n in g.plan('60',mode,'1',reflections=choice)}
-                    limit={'auto':1080,'540p':540,'360p':360,'288p':288}[choice]
+                    limit={'auto':1080,'540p':540,'360p':360,'288p':288,'240p':240,'180p':180}[choice]
                     h=min(limit,g.MODES[mode][1])
-                    size=(512,288) if h==288 else g.MODES[str(h)+'p']
+                    size={288:(512,288),240:(427,240),180:(320,180)}[h] if h<=288 else g.MODES[str(h)+'p']
                     for i in range(4):
                         self.assertEqual(by_addr[0x10097e0+32*i],struct.pack('<II',*size))
                     self.assertEqual(by_addr[0xcec710],struct.pack('<4I',*(g.MODES[mode]*2)))
-                for unsafe in ['240p','180p']:
+                for unsafe in ['241p','179p']:
                     with self.assertRaises(ValueError):
                         list(g.plan('60',mode,'1',reflections=unsafe))
 
@@ -103,3 +103,25 @@ int main(){
 }
 """)
             subprocess.run([exe],cwd=td,check=True)
+
+
+class R110(unittest.TestCase):
+    def test_surface_edges(self):
+        for name in ('240p','180p'):
+            w,h=g.SURFACES[name]
+            for tile in (8,16):
+                valid=bytearray(w*h)
+                for y in range((h+tile-1)//tile*tile):
+                    for x in range((w+tile-1)//tile*tile):
+                        if x<w and y<h:
+                            valid[y*w+x]+=1
+                self.assertEqual(valid.count(1),w*h)
+            for main_w,main_h in g.MODES.values():
+                for src,dst in ((w,main_w),(h,main_h)):
+                    indices={((2*i+1)*src)//(2*dst) for i in range(dst)}
+                    self.assertEqual(indices,set(range(src)))
+
+    def test_volume_coverage(self):
+        lut={((3959050260 >> ((i*2)&31))&3,
+              (4198580655 >> ((i*2)&31))&3,i>>4) for i in range(64)}
+        self.assertEqual(lut,{(i%4,i//4%4,i//16) for i in range(64)})

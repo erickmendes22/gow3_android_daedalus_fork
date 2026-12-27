@@ -77,13 +77,15 @@ internal fun ModsScreen() {
         }
         if (internalHeight > 0) {
             Text(tr(if (noMirrors) "Refração" else "Reflexos e refração", if (noMirrors) "Refraction" else "Reflections and refraction"), color = colors.gold)
-            val choices = listOf(540, 360, 288).filter { it < internalHeight }.map { "${it}p" }
+            val choices = listOf(540, 360, 288, 240, 180).filter { it < internalHeight }.map { "${it}p" }
             val selected = reflections.takeIf { it in choices } ?: "auto"
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                for (value in listOf("auto") + choices) {
-                    val label = if (value == "auto") "${internalHeight}p" else value
-                    Choice(label, selected == value, Modifier.weight(1f)) {
-                        save(mapOf("gow2018_reflections" to value))
+            for (group in (listOf("auto") + choices).chunked(3)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    for (value in group) {
+                        val label = if (value == "auto") "${internalHeight}p" else value
+                        Choice(label, selected == value, Modifier.weight(1f)) {
+                            save(mapOf("gow2018_reflections" to value))
+                        }
                     }
                 }
             }

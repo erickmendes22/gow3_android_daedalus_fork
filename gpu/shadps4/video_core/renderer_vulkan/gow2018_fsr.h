@@ -42,6 +42,14 @@ struct SceneOrder {
 };
 
 // Advance at the scene boundary, never from the asynchronous presentation thread.
+// Only the ordered 8x8 guest resolve can be fused into the input decoder.
+constexpr bool fuse110(Profile p, std::uint64_t serial, std::uint64_t geometry,
+                       std::uint64_t composite, std::uint64_t prior, bool ready,
+                       unsigned x, unsigned y, unsigned z) {
+    return p.valid() && ready && serial && serial==geometry && serial==composite &&
+           prior+1==serial && x==(p.w+7)/8 && y==(p.h+7)/8 && z==1;
+}
+
 struct History {
     unsigned phase{};
     bool ready{};

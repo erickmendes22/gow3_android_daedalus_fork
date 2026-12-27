@@ -132,6 +132,7 @@ public:
     // object-motion shaders and target scaling disabled on Android.
     bool GowFsr() const { return gow_fsr && !failed; }
     void GowVelocity(std::span<const VideoCore::ImageId> images);
+    bool GowSpatial110(std::span<const VideoCore::ImageId> images, u32 x, u32 y, u32 z);
     void GowGeometry(VideoCore::ImageId z, VideoCore::ImageId mv);
     std::array<float,2> GowOffset(VideoCore::ImageId z);
     void GowComposite(u64 ps, VideoCore::ImageId color);
@@ -216,7 +217,8 @@ private:
     vk::UniqueImageView gow_rgb_view;
     vk::UniqueDescriptorSetLayout gow_decode_set;
     vk::UniquePipelineLayout gow_decode_layout;
-    vk::UniquePipeline gow_decode;
+    vk::UniquePipeline gow_decode, gow_spatial110;
+    u64 gow_decoded110{};
     bool gow_fsr{};
     Gow2018::Profile gow_profile{};
     Gow2018::History gow_history{};
