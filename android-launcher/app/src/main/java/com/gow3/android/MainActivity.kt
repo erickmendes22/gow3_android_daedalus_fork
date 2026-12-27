@@ -43,7 +43,9 @@ class MainActivity : ComponentActivity() {
     }
     @Volatile private var precompileHolder: SurfaceHolder? = null
     @Volatile private var precompileProcess: Process? = null
-    @Volatile private var precompileRunning = false
+    private val precompileRunning = mutableStateOf(false)
+    @Volatile private var closing = false
+    private var offlineOwner: SurfaceHolder? = null
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(applyLanguage(newBase))
@@ -76,7 +78,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             Gow3LauncherTheme(dynamicColor = false) {
                 LauncherScreen(
-                    onStartGame = {
+                    onStartGame = launch@{
+                        if (precompileRunning.value || pkgBusy.value) return@launch
                         ro.cobrabm.fexdroid.Diagnostics.record(this, "Start requested. Storage granted=${hasStoragePermission()} game selected=${gameFolderManager.hasGameFolder()}")
                         if (!hasStoragePermission()) {
                             ensureInitialStorage()
@@ -94,6 +97,7 @@ class MainActivity : ComponentActivity() {
                     saves = saveManager,
                     logs = logManager,
                     precompileMessage = precompileMessage.value,
+                    preparing = precompileRunning.value,
                     onPrecompileSurface = { precompileHolder = it },
                     onChangeLanguage = { value ->
                         LanguageManager.set(this, value)
@@ -153,17 +157,17 @@ class MainActivity : ComponentActivity() {
             precompileMessage.value = getString(R.string.pipeline_precompile_bionic_required)
             return
         }
-        if (precompileRunning) return
+        if (precompileRunning.value || pkgBusy.value || closing) return
         val holder = precompileHolder
         if (holder == null || !holder.surface.isValid) {
             precompileMessage.value = getString(R.string.pipeline_precompile_surface_unavailable)
             return
         }
-        precompileRunning = true
+        precompileRunning.value = true
         precompileMessage.value = getString(R.string.pipeline_precompile_starting)
         precompileExecutor.execute {
             val base = File(filesDir, "gow3port")
-            var bridgeStarted = false
+            val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
             try {
                 ro.cobrabm.fexdroid.RuntimeInstaller.ensure(this, filesDir) { message ->
                     runOnUiThread { if (!isFinishing && !isDestroyed) precompileMessage.value = message }
@@ -172,11 +176,20 @@ class MainActivity : ComponentActivity() {
                 val bridgeLatch = CountDownLatch(1)
                 runOnUiThread {
                     try {
+                        if (cancelled.get() || closing || isFinishing || isDestroyed ||
+                            holder !== precompileHolder || !holder.surface.isValid) {
+                            bridgeResult[0] = getString(R.string.pipeline_precompile_surface_unavailable)
+                            return@runOnUiThread
+                        }
+                        offlineOwner = holder
                         bridgeResult[0] = ro.cobrabm.fexdroid.Gow3Present.start(
                             holder,
                             File(base, "present.sock").absolutePath,
                             getSharedPreferences("gow3", MODE_PRIVATE).getBoolean("android_fullscreen", false),
                         )
+                    } catch (error: LinkageError) {
+                        offlineOwner = null
+                        bridgeResult[0] = error.toString()
                     } catch (error: Exception) {
                         bridgeResult[0] = error.toString()
                     } finally {
@@ -185,11 +198,11 @@ class MainActivity : ComponentActivity() {
                 }
                 if (!bridgeLatch.await(10, TimeUnit.SECONDS)) throw IllegalStateException("Display bridge start timed out")
                 if (!bridgeResult[0].startsWith("bridge running:")) throw IllegalStateException(bridgeResult[0])
-                bridgeStarted = true
+                check(!closing)
 
                 val resultFile = File(filesDir, "diagnostics/pipeline-precompile.result")
-                resultFile.delete()
-                val logFile = ro.cobrabm.fexdroid.Diagnostics.nextRun(this)
+                check(!resultFile.exists() || resultFile.delete())
+                val logFile = ro.cobrabm.fexdroid.Diagnostics.offlineLog(this)
                 ro.cobrabm.fexdroid.Diagnostics.record(this,
                     "Offline pipeline compilation requested from launcher; guest EBOOT will not run")
                 val builder = ProcessBuilder("/system/bin/sh", File(base, "run-bionic.sh").absolutePath, "precompile")
@@ -220,8 +233,10 @@ class MainActivity : ComponentActivity() {
                 env["GOW2018_CAPTURE_DIR"] = File(ro.cobrabm.fexdroid.Diagnostics.directory(this), "gpu-capture").absolutePath
                 env["LD_LIBRARY_PATH"] = File(base, "arm64/lib").absolutePath + ":" + File(base, "arm64/python/lib").absolutePath
                 File(base, "tmp").mkdirs()
+                check(!closing)
                 val process = builder.start()
                 precompileProcess = process
+                check(!closing)
                 logFile.bufferedWriter(Charsets.UTF_8).use { output ->
                     process.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
                         lines.forEach { line -> output.write(line); output.newLine(); output.flush() }
@@ -229,9 +244,16 @@ class MainActivity : ComponentActivity() {
                 }
                 val exit = process.waitFor()
                 precompileProcess = null
-                val report = readPipelinePrecompileResult(resultFile)
-                val message = if (exit == 0) report.ifEmpty { getString(R.string.pipeline_precompile_complete) }
-                    else report.ifEmpty { getString(R.string.pipeline_precompile_failed_count, exit) }
+                val pt = resources.configuration.locales[0].language == "pt"
+                val message = when (exit) {
+                    0, 5 -> readPipelinePrecompileResult(resultFile, exit).ifEmpty {
+                        if (pt) "Sem relatório válido. Verifique o log de cache."
+                        else "Missing or invalid cache report. Check the cache log."
+                    }
+                    78 -> if (pt) "O modo sem cache está ativo. Desative a recuperação sem cache e inicie o jogo antes de preparar."
+                        else "Cache bypass is active. Disable cache bypass and run the game before preparing."
+                    else -> getString(R.string.pipeline_precompile_failed_count, exit)
+                }
                 ro.cobrabm.fexdroid.Diagnostics.record(this, "Offline pipeline compilation exit=$exit $message")
                 runOnUiThread { if (!isFinishing && !isDestroyed) precompileMessage.value = message }
             } catch (error: Exception) {
@@ -239,24 +261,37 @@ class MainActivity : ComponentActivity() {
                 ro.cobrabm.fexdroid.Diagnostics.record(this, "Offline pipeline compilation error: $error")
                 runOnUiThread { if (!isFinishing && !isDestroyed) precompileMessage.value = message }
             } finally {
+                cancelled.set(true)
+                precompileProcess?.destroyForcibly()
                 precompileProcess = null
-                if (bridgeStarted) runOnUiThread { ro.cobrabm.fexdroid.Gow3Present.stop() }
-                precompileRunning = false
+                runOnUiThread {
+                    offlineOwner?.let { ro.cobrabm.fexdroid.Gow3Present.stopIfAttached(it) }
+                    offlineOwner = null
+                    precompileRunning.value = false
+                }
             }
         }
     }
 
-    private fun readPipelinePrecompileResult(file: File): String {
+    private fun readPipelinePrecompileResult(file: File, exit: Int): String {
         if (!file.isFile) return ""
         val values = file.readLines().associate { line ->
             val separator = line.indexOf('=')
             if (separator <= 0) "" to "" else line.substring(0, separator) to line.substring(separator + 1)
         }
-        val loaded = values["loaded"] ?: "0"
-        val total = values["total"] ?: "0"
+        val loaded = values["loaded"]?.toLongOrNull() ?: return ""
+        val total = values["total"]?.toLongOrNull() ?: return ""
+        if (loaded < 0 || loaded > total) return ""
+        if ((exit == 0) != (values["status"] == "complete")) return ""
+        if (exit == 0 && (total == 0L || loaded != total)) return ""
         return when (values["status"]) {
-            "complete" -> getString(R.string.pipeline_precompile_complete_count, loaded, total)
-            "partial" -> getString(R.string.pipeline_precompile_partial, loaded, total)
+            "save-failed" -> if (resources.configuration.locales[0].language == "pt")
+                "Os pipelines foram preparados, mas o cache do driver não foi salvo."
+                else "Pipelines were prepared but the driver cache was not saved."
+            "complete" -> getString(R.string.pipeline_precompile_complete_count, loaded.toString(), total.toString())
+            "partial" -> if (resources.configuration.locales[0].language == "pt")
+                "Preparação parcial ($loaded/$total). Cache anterior preservado."
+                else "Partial preparation ($loaded/$total). Previous cache retained."
             "empty-or-incompatible" -> getString(R.string.pipeline_precompile_empty)
             else -> ""
         }
@@ -292,9 +327,11 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        closing = true
         precompileProcess?.destroyForcibly()
         precompileExecutor.shutdownNow()
-        if (precompileRunning && packageName == "com.daedalus.gow2018") ro.cobrabm.fexdroid.Gow3Present.stop()
+        offlineOwner?.let { ro.cobrabm.fexdroid.Gow3Present.stopIfAttached(it) }
+        offlineOwner = null
         super.onDestroy()
     }
 }

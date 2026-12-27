@@ -107,11 +107,12 @@ index 8de8015..b2d988b 100644
  #ifdef __ANDROID__
      if (state.num_color_attachments == 0 && !state.depth_stencil_attachment.image_view &&
          pipeline->GetStage(Shader::SwStage::Vertex).pgm_hash == 0x7beef78d &&
-@@ -1459,6 +1533,36 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
+@@ -1459,6 +1533,37 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
      const u32 num_instances = regs.num_instances.NumInstances();
      const u32 first_vertex = vertex_offset;
      const u32 first_instance = instance_offset;
-+    if (visible92 && !skip92 && !square && !zpass_query && !pred.predicated && !regs.IsClipDisabled() &&
++    static const bool bounds94 = EmulatorSettingsImpl::Flag("GOW94_BOUNDS", true);
++    if (visible92 && bounds94 && !skip92 && !square && !zpass_query && !pred.predicated && !regs.IsClipDisabled() &&
 +        state.num_color_attachments==5 && regs.num_instances.NumInstances()==1 &&
 +        regs.primitive_type==AmdGpu::PrimitiveType::TriangleList &&
 +        (vs93.pgm_hash==0x41a05242 || vs93.pgm_hash==0x719ac81d) &&
@@ -144,7 +145,7 @@ index 8de8015..b2d988b 100644
      const auto alt59 = pipeline->Single59();
      const bool candidate59=Gow59V::selected(vs_info.pgm_hash) &&
          Gow59V::eligible89(vs_info.pgm_hash,num_instances,num_indices,false,bool(square));
-@@ -4308,6 +4412,13 @@ void Rasterizer::MarkPass(const GraphicsPipeline* pipeline, const RenderState& s
+@@ -4308,6 +4413,13 @@ void Rasterizer::MarkPass(const GraphicsPipeline* pipeline, const RenderState& s
  
  void Rasterizer::NoteFrameStart() {
      predication.NewFrame92();

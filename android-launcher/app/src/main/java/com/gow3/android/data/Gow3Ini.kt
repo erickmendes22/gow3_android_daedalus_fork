@@ -33,10 +33,12 @@ internal object Gow3Ini {
      * 应用 `updates` 后整体重写 `path`（被修改的键替换其所在行，缺失的键追加到
      * 末尾；其余行原样保留）。成功返回 true；任何失败都会保持原文件不变并返回 false。
      */
+    @Synchronized
     fun write(path: File, updates: Map<String, String>): Boolean {
         val lines = try {
             path.readLines(Charsets.UTF_8)
         } catch (_: Exception) {
+            if (path.exists()) return false
             emptyList()
         }
         // Home may save a single option before runtime installation. Once the
@@ -51,7 +53,7 @@ internal object Gow3Ini {
             val key = if (eq > 0 && !line.startsWith("#")) line.substring(0, eq).trim() else null
             if (key != null && pending.containsKey(key)) {
                 out.add("$key=${pending.remove(key)}")
-            } else {
+            } else if (key == null || key !in updates) {
                 out.add(line)
             }
         }

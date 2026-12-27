@@ -256,16 +256,7 @@ public final class GameActivity extends Activity {
             new SettingsDialog(this,new File(BASE,"gow3.ini"),this::restartGame).showCheats();
         });
          */
-        menuItem("ic_refresh","Restart game","Unsaved progress is lost",() -> new AlertDialog.Builder(this)
-            .setTitle(UiText.get(this, "Restart God of War (2018)?")).setMessage(UiText.get(this, "Any unsaved progress will be lost."))
-            .setNegativeButton(UiText.get(this, "Cancel"),null).setPositiveButton(UiText.get(this, "Restart"),(dialog,which) -> restartGame()).show());
-
-        section("Graphics");
-        // Graphics 入口只保留运行时真正消费的那几项：upscaler / preset / sharpen / sharpness /
-        // show_fps / fps_limit。原来的 CPU 核心（thor_cpus）、特效（effect_*）、模型细节
-        // （model_lod）在本仓库启动链路没有消费方，已在 SettingsDialog.show() 里注释掉。
-        // fps_limit 的摘要取值域与 SettingsDialog.FPS_VALUES 和运行时 FPS_LIMITS
-        // （30/60/120/240/0）对齐。
+        section("Graphics")
         graphicsItem=menuItem("ic_tune","Graphics settings","",() -> {
             closeDrawer();
             new SettingsDialog(this,new File(BASE,"gow3.ini"),this::restartGame).show();
@@ -294,6 +285,7 @@ public final class GameActivity extends Activity {
             closeDrawer();
         });
 
+        section("Diagnostics");
         boolean capturePt="pt".equals(getResources().getConfiguration().getLocales().get(0).getLanguage());
         menuItem("ic_settings",capturePt?"Capturar diagnóstico gráfico":"Capture GPU diagnostics",
             capturePt?"Uma vez por execução · use Exportar logs depois":"Once per launch · export logs afterwards",
@@ -301,6 +293,11 @@ public final class GameActivity extends Activity {
         menuItem("ic_settings",getString(com.gow3.android.R.string.log_export),null,() -> {
             exportLogs.exportFromGame();
         });
+        section("Session");
+        menuItem("ic_refresh","Restart game","Unsaved progress is lost",() -> new AlertDialog.Builder(this)
+            .setTitle(UiText.get(this, "Restart God of War (2018)?")).setMessage(UiText.get(this, "Any unsaved progress will be lost."))
+            .setNegativeButton(UiText.get(this, "Cancel"),null).setPositiveButton(UiText.get(this, "Restart"),(dialog,which) -> restartGame()).show());
+
         menuItem("ic_exit","Quit game",null,() -> new AlertDialog.Builder(this)
             .setTitle(UiText.get(this, "Quit God of War (2018)?")).setMessage(UiText.get(this, "Any unsaved progress will be lost."))
             .setNegativeButton(UiText.get(this, "Cancel"),null).setPositiveButton(UiText.get(this, "Quit"),(dialog,which) -> finish()).show());
@@ -390,12 +387,17 @@ public final class GameActivity extends Activity {
         if ("1".equals(setting("cheat_item"))) cheats.add("infinite items");
         setDetail(cheatsItem,cheats.isEmpty() ? "Off" : String.join(" · ",cheats));
          */
-        String upscaler="off".equals(setting("upscaler")) ? "No upscaling" : "FSR 3.1";
-        String limit=setting("fps_limit");
-        // 取值域与 SettingsDialog.FPS_VALUES 一致：只有 30/60/120/240 会按原值显示，0 是"不限制"，
-        // 其余（键缺失、旧版遗留的 40/45）运行时 ParseFpsLimit 都当 0，所以回退显示 30。
-        setDetail(graphicsItem,upscaler+" · "+("0".equals(limit) ? "no FPS limit"
-            : (limit==null || !limit.matches("30|60|120|240") ? "30" : limit)+" FPS limit"));
+        if (bionicRuntime()) {
+            String res=setting("render_resolution");
+            if ("native".equals(res)) res="1080p";
+            if (res==null || res.isEmpty()) res="720p";
+            setDetail(graphicsItem,res+" · "+("30".equals(setting("fps_limit")) ? "30" : "60")+" FPS");
+        } else {
+            String upscaler="off".equals(setting("upscaler")) ? "No upscaling" : "FSR 3.1";
+            String limit=setting("fps_limit");
+            setDetail(graphicsItem,upscaler+" · "+("0".equals(limit) ? "no FPS limit"
+                : (limit==null || !limit.matches("30|60|120|240") ? "30" : limit)+" FPS limit"));
+        }
         setDetail(controllerItem,controllerEnabled() ? "On" : "Off");
         setDetail(swapFaceItem,getSharedPreferences("gow3",MODE_PRIVATE).getBoolean("swap_square_triangle",false) ? "On" : "Off");
     }
@@ -807,6 +809,7 @@ public final class GameActivity extends Activity {
             Process launched=bionicRuntime() ? process("/system/bin/sh",BASE+"/run-bionic.sh","game")
                 : process(ROOT+"/usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1",
                     ROOT+"/bin/sh",BASE+"/run-gow3.sh","game"); game=launched;
+            if (destroyed) { stopGame(); return; }
             Thread log=new Thread(() -> {
                 try (BufferedReader r=new BufferedReader(new InputStreamReader(launched.getInputStream()));
                      PrintWriter out=new PrintWriter(session)) {
@@ -837,10 +840,11 @@ public final class GameActivity extends Activity {
         File resultFile=new File(FILES,"diagnostics/pipeline-precompile.result");
         resultFile.delete();
         try {
-            File session=Diagnostics.nextRun(this);
+            File session=Diagnostics.offlineLog(this);
             Diagnostics.record(this,"Offline pipeline compilation requested. The guest EBOOT will not run.");
             Process launched=process("/system/bin/sh",BASE+"/run-bionic.sh","precompile");
             game=launched;
+            if (destroyed) { stopGame(); return; }
             Thread log=new Thread(() -> {
                 try (BufferedReader r=new BufferedReader(new InputStreamReader(launched.getInputStream()));
                      PrintWriter out=new PrintWriter(session)) {

@@ -32,7 +32,7 @@ if [ "$turnip" = gen8 ] || [ "$turnip" = adreno7xx ]; then
 elif [ "$turnip" = custom ]; then
  custom=${GOW3_CUSTOM_VULKAN_DRIVER:-}
  case "$custom" in "$files"/gpu-drivers/*/*.so) ;; *) echo 'Invalid custom driver path' >&2; exit 2 ;; esac
- [ -f "$custom" ] || { echo 'Selected custom driver is missing; select a driver on Home' >&2; exit 2; }
+ [ -f "$custom" ] || { echo 'Selected custom driver is missing; select a driver in Settings' >&2; exit 2; }
  export GOW3_VULKAN_DRIVER="$custom"
  # Companion libraries supplied in the package resolve beside the selected driver.
  export LD_LIBRARY_PATH="$LD_LIBRARY_PATH:${custom%/*}"
@@ -71,13 +71,13 @@ if { [ "$action" = game ] || [ "$action" = precompile ]; } && [ "$turnip" = cust
     case "$driver_key" in
         ''|*[!0-9a-fA-F]*) driver_key= ;;
     esac
-    if [ "$action" = game ] && [ "${#driver_key}" = 64 ]; then
+    if [ "${#driver_key}" = 64 ]; then
         previous="$files/diagnostics/logs/previous-game.log"
         gpu_root="$files/gpu-recovery/$driver_key"
         level=0
         if [ -f "$gpu_root/isolated" ]; then level=1; fi
         if [ -f "$gpu_root/cold" ]; then level=2; fi
-        if [ -r "$previous" ] &&
+        if [ "$action" = game ] && [ -r "$previous" ] &&
            grep -Fq "Host fault (signal 11) in $custom+" "$previous" &&
            grep -Fq "Exit 139" "$previous" &&
            ! grep -Fq 'GOW2018 buffers:' "$previous"; then
@@ -99,6 +99,11 @@ if { [ "$action" = game ] || [ "$action" = precompile ]; } && [ "$turnip" = cust
             mkdir -p "$GOW3_GPU_USER_DIR" "$MESA_SHADER_CACHE_DIR"
         fi
         if [ "$level" = 2 ]; then
+            # Never warm caches that the selected recovery mode bypasses.
+            if [ "$action" = precompile ]; then
+                echo "Offline preparation skipped: cold recovery active"
+                exit 78
+            fi
             export GOW3_DRIVER_CACHE=0 GOW3_PIPELINE_CACHE=0 MESA_SHADER_CACHE_DISABLE=true
             export GOW3_GPU_COMPILER_WORKERS=1
         fi
@@ -121,8 +126,12 @@ if [ "$action" = precompile ]; then
     rm -f "$GOW3_PRECOMPILE_RESULT" "$GOW3_PRECOMPILE_RESULT.tmp"
     echo 'GOW2018 offline pipeline compilation: saved pipelines only; guest eboot will not run'
 else
-    export GOW3_PARALLEL_WARMUP=1
-    echo 'GOW2018 pipeline warm-up: parallel and always enabled'
+    if [ "${level:-0}" = 2 ]; then
+        export GOW3_PARALLEL_WARMUP=0 GOW3_PIPELINE_BINARIES=0
+    else
+        export GOW3_PARALLEL_WARMUP=1
+    fi
+    echo "GOW2018 pipeline warm-up: parallel=$GOW3_PARALLEL_WARMUP"
 fi
 export GOW2018_FILTER_ALPHA=1 GOW2018_FILTER_ADD=1
 if [ "$(setting gow2018_filter_alpha)" = 0 ]; then export GOW2018_FILTER_ALPHA=0; fi
@@ -212,6 +221,8 @@ if [ "$action" = game ] || [ "$action" = precompile ]; then
         export GOW2018_EXPAND56=1
     fi
     echo "GOW56 selective=$GOW2018_SELECTIVE_VRS55 expanded=$GOW2018_EXPAND56 lists720=${GOW2018_UBWC54:-0}"
+fi
+if [ "$action" = game ]; then
     workdir="$files/diagnostics/logs/work55"
     mkdir -p "$workdir" && rm -f "$workdir"/work55-*.csv "$workdir"/work55-*.csv.tmp
     if [ "$GOW3_GPU_PROFILE" = 1 ] && [ -d "$workdir" ]; then
@@ -220,7 +231,7 @@ if [ "$action" = game ] || [ "$action" = precompile ]; then
         echo "GOW55 work samples enabled, KGSL traffic=${GOW2018_TRAFFIC55:-0}"
     fi
 fi
-rm -f "$GOW2018_CAPTURE_DIR/request"
+if [ "$action" = game ]; then rm -f "$GOW2018_CAPTURE_DIR/request"; fi
 probe="$runtime/bin/gow3-probe"
 case "$action" in vulkan) exec "$probe" --vulkan-only ;; esac
 out="$base/out"
@@ -259,6 +270,8 @@ ssr=$(setting gow2018_ssr)
 export GOW92_VISIBILITY=1
 if [ "$(setting gow2018_visibility)" = 0 ]; then export GOW92_VISIBILITY=0; fi
 export GOW3_PREDICATION="$GOW92_VISIBILITY"
+export GOW94_BOUNDS="$GOW92_VISIBILITY"
+if [ "$(setting gow2018_bounds)" = 0 ]; then export GOW94_BOUNDS=0; fi
 export GOW92_NO_MIRRORS=0
 if [ "$(setting gow2018_no_mirrors)" = 1 ]; then
     export GOW92_NO_MIRRORS=1
@@ -273,7 +286,7 @@ export GOW2018_SINGLE_MIP="$(setting gow2018_single_mip)"
 export GOW62_ANISO_CAP="${aniso62:-0}" GOW62_MIP_BIAS="${mip62:-0}"
 echo "GOW62 texture settings anisotropy=$GOW62_ANISO_CAP mip=$GOW62_MIP_BIAS"
 "$python" "$base/scripts/gow2018.py" "$game" "$out" "${fps:-60}" "${resolution:-720p}" "${low:-0}" "${fog:-1}" "${shadows:-sun}" "${reflections:-auto}" "${ssr:-1}" "${ao:-1}" "${dof:-1}" "${model:-0}"
-echo "GOW94 visibility=$GOW92_VISIBILITY mirrorsAndSsrOff=$GOW92_NO_MIRRORS"
+echo "GOW94 visibility=$GOW92_VISIBILITY bounds=$GOW94_BOUNDS mirrorsAndSsrOff=$GOW92_NO_MIRRORS"
 export GOW3_ANDROID_PORT=1 GOW3_UPSCALER=none GOW3_FSR1=0 GOW3_RCAS=0
 export GOW3_DMEM_MB=5056 GOW3_VBLANK_HZ=60 GOW3_ENGINE_FPS=60 GOW3_FPS_LIMIT="${fps:-60}"
 export GOW2018_IMPORT_LOG=1 GOW3_PRESENT_THREAD=1 GOW3_STALE_READBACK=0 GOW3_FRAME_STATS=1

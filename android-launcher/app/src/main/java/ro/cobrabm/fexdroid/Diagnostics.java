@@ -38,7 +38,10 @@ public final class Diagnostics {
     public static void start(Context context) {
         recoverCapture(context);
         Context c=context.getApplicationContext();
-        record(c,"GOW 2018 · 0.1.0-r68  Android "+Build.VERSION.SDK_INT+" "+Build.MANUFACTURER+" "+Build.MODEL);
+        String version="unknown";
+        try { version=c.getPackageManager().getPackageInfo(c.getPackageName(),0).versionName; }
+        catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
+        record(c,"GOW 2018 · "+version+"  Android "+Build.VERSION.SDK_INT+" "+Build.MANUFACTURER+" "+Build.MODEL);
         try {
             File old=new File(c.getFilesDir(),"gow3port/logs/android-game.log");
             File saved=new File(directory(c),"first-build.log");
@@ -49,6 +52,9 @@ public final class Diagnostics {
                     record(c,"Previous exit "+info.getTimestamp()+" reason="+info.getReason()+" status="+info.getStatus());
             }
         } catch (Exception ex) { record(c,ex.toString()); }
+    }
+    public static File offlineLog(Context context) {
+        return new File(directory(context),"pipeline-precompile.log");
     }
     public static synchronized File nextRun(Context context) {
         File dir=directory(context), now=new File(dir,"android-game.log");

@@ -9,6 +9,15 @@ import java.util.Locale;
 final class UiText {
     private static final Map<String,String> PT = new LinkedHashMap<>();
     static {
+        PT.put("Diagnostics", "Diagnóstico");
+        PT.put("Session", "Sessão");
+        PT.put("Shadows", "Sombras");
+        PT.put("All shadows", "Todas as sombras");
+        PT.put("Sun only", "Só sol");
+        PT.put("Cull invisible draws", "Descartar desenhos invisíveis");
+        PT.put("Cull models outside the camera", "Descartar modelos fora da câmera");
+        PT.put("Visibility", "Visibilidade");
+        PT.put("Texture filter cap", "Limite do filtro de texturas");
         PT.put("Anisotropic filtering", "Filtragem anisotrópica");
         PT.put("Game default", "Padrão do jogo");
         PT.put("Swipe left or press A to return", "Deslize para a esquerda ou pressione A para voltar");

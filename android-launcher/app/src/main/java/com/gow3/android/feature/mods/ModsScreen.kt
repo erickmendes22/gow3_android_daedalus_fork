@@ -34,7 +34,6 @@ internal fun ModsScreen() {
         if (!failed) ini = ini + changes
     }
 
-    val fps = ini["fps_limit"] ?: "60"
     val shadows = ini["gow2018_shadows"] ?: "sun"
     val fogOff = ini["gow2018_fog_off"] != "0"
     val low = ini["gow2018_low"] == "1"
@@ -47,12 +46,9 @@ internal fun ModsScreen() {
     val colors = LauncherColors
 
     ScreenColumn {
-        Text("Bachata S4  ·  0.2.8", color = colors.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text("GOD OF WAR   /   CUSA07408   ·   01.35", color = colors.gold, fontSize = 12.sp)
-        Text(tr("Correção de memória de 39 bits sempre ativa.", "The 39-bit memory fix is always on."), color = colors.textMuted)
-        Text(tr("CPU · R61 evita regravar descritores iguais. No último log, a otimização estava ativa. A preparação especulativa de draws usa 0 workers no Android.",
-            "CPU · R61 skips unchanged descriptor writes and was active in the latest log. Speculative draw preparation uses 0 workers on Android."), color = colors.textMuted)
-
+        Text(tr("Ajustes do jogo", "Game patches"), color = colors.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(tr("Reinicie o jogo após alterar. Resolução e limite de FPS ficam em Ajustes.",
+            "Restart after changes. Resolution and frame rate are in Settings."), color = colors.textMuted)
         Text(tr("Filtros de efeitos", "Effect filters"), color = colors.gold, fontWeight = FontWeight.Bold)
         Toggle(tr("Filtrar efeitos translúcidos", "Filter translucent effects"), ini["gow2018_filter_alpha"] != "0") {
             save(mapOf("gow2018_filter_alpha" to if (it) "1" else "0"))
@@ -94,21 +90,16 @@ internal fun ModsScreen() {
         }
         Text(tr("Antecipa as trocas de malha em grupos compatíveis, um nível por vez. Em Mín., algumas transições ficam mais curtas e podem ficar visíveis. Reinicie o jogo.",
             "Switches eligible groups to the next mesh earlier. Min shortens some transitions and may cause visible popping. Restart the game."), color = colors.textMuted)
-        Text(tr("Resolução da cena", "Scene resolution"), color = colors.gold, fontWeight = FontWeight.Bold)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            for ((value, label) in listOf("720p" to "720p", "540p" to "540p", "360p" to "360p")) {
-                Choice(label, res == value, Modifier.weight(1f)) {
-                    save(mapOf("render_resolution" to value))
-                }
-            }
-        }
-        Text(tr("Afeta a carga de pixels dos passes MRT e de profundidade. O ganho real de GPU deve ser conferido com tempos do mesmo cenário no log.",
-            "Changes pixel work in MRT and depth passes. Confirm actual GPU gains with same-scene timings in the log."), color = colors.textMuted, fontSize = 13.sp)
+        Text(tr("Visibilidade", "Visibility"), color = colors.gold, fontWeight = FontWeight.Bold)
         Toggle(tr("Descartar desenhos invisíveis", "Cull invisible draws"), visibility) {
             save(mapOf("gow2018_visibility" to if (it) "1" else "0"))
         }
-        Text(tr("Testa os limites de modelos compatíveis contra a câmera atual e usa consultas de visibilidade do jogo. Sem confirmação, mantém o desenho. Reinicie para aplicar.",
-            "Tests supported mesh bounds against the current camera and uses game visibility queries. Uncertain draws are kept. Restart to apply."), color = colors.textMuted)
+        if (visibility) Toggle(tr("Descartar modelos fora da câmera", "Cull models outside the camera"), ini["gow2018_bounds"] != "0") {
+            save(mapOf("gow2018_bounds" to if (it) "1" else "0"))
+        }
+        Text(tr("Se objetos sumirem, desligue primeiro o descarte de modelos. As consultas de visibilidade do jogo continuam ativas enquanto o descarte geral estiver ligado.",
+            "If objects disappear, disable model culling first. Game visibility queries remain active while the main culling option is on."), color = colors.textMuted)
+        Text(tr("Reflexos e iluminação", "Reflections and lighting"), color = colors.gold, fontWeight = FontWeight.Bold)
         Toggle(tr("Desativar espelhos e SSR", "Disable mirrors and SSR"), noMirrors) {
             save(mapOf("gow2018_no_mirrors" to if (it) "1" else "0"))
         }
@@ -145,7 +136,6 @@ internal fun ModsScreen() {
             save(mapOf("gow2018_fog_off" to if (it) "1" else "0"))
         }
         Text(tr("Patches adicionais", "Additional patches"), color = colors.gold, fontWeight = FontWeight.Bold)
-        Toggle("60 FPS · illusion", fps == "60") { save(mapOf("fps_limit" to if (it) "60" else "30")) }
         Toggle(stringResource(R.string.gow2018_low), low) { save(mapOf("gow2018_low" to if (it) "1" else "0")) }
         if (failed) Text(stringResource(R.string.patch_save_failed), color = colors.gold)
         Text("Bachata S4 · illusion · TL431", color = colors.textMuted, fontSize = 12.sp)

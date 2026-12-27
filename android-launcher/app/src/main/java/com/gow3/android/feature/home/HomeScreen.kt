@@ -52,6 +52,7 @@ internal fun HomeScreen(
     logs: com.gow3.android.data.LogManager,
 ) {
     val context = LocalContext.current
+    val pt = context.resources.configuration.locales[0].language == "pt"
 
     var gameDir by remember(pkgGeneration) { mutableStateOf(currentGameDir(context)) }
     var updateDir by remember(pkgGeneration) { mutableStateOf(currentUpdateDir(context)) }
@@ -77,10 +78,24 @@ internal fun HomeScreen(
         Text("ANDROID   ·   ARM64   /   $version", color = LauncherColors.gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(28.dp))
         LaunchButton(onStartGame)
+        Spacer(Modifier.height(16.dp))
+        Text(if (pt) "Jogo e atualização" else "Game and update", color = LauncherColors.gold, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(20.dp))
+        GameFoldersCard(gameDir, updateDir, onChooseGameFolder, onChooseUpdateFolder)
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            PkgAction(stringResource(R.string.pkg_install), onInstallBasePkg, !pkgInstallBusy, Modifier.weight(1f))
+            PkgAction(stringResource(R.string.pkg_update), onInstallUpdatePkg, !pkgInstallBusy, Modifier.weight(1f))
+        }
+        if (pkgInstallMessage != null) {
+            Text(pkgInstallMessage, color = LauncherColors.textMuted, fontSize = 12.sp)
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(if (pt) "Diagnóstico" else "Diagnostics", color = LauncherColors.gold, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             PkgAction(stringResource(R.string.view_logs), {
-                val preview = listOf("launcher.log", "android-game.log", "previous-game.log", "first-build.log")
+                val preview = listOf("launcher.log", "android-game.log", "pipeline-precompile.log", "previous-game.log", "first-build.log")
                     .map { File(logs.logsDir(), it) }.filter { it.isFile }.joinToString("\n\n") { f ->
                         f.name + "\n" + runCatching {
                             java.io.RandomAccessFile(f, "r").use { input ->
@@ -97,18 +112,6 @@ internal fun HomeScreen(
             }, true, Modifier.weight(1f))
             PkgAction(stringResource(R.string.log_export), { logs.exportFromGame() }, true, Modifier.weight(1f))
         }
-        Spacer(Modifier.height(20.dp))
-        GameFoldersCard(gameDir, updateDir, onChooseGameFolder, onChooseUpdateFolder)
-        GpuDriverCard()
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            PkgAction(stringResource(R.string.pkg_install), onInstallBasePkg, !pkgInstallBusy, Modifier.weight(1f))
-            PkgAction(stringResource(R.string.pkg_update), onInstallUpdatePkg, !pkgInstallBusy, Modifier.weight(1f))
-        }
-        if (pkgInstallMessage != null) {
-            Text(pkgInstallMessage, color = LauncherColors.textMuted, fontSize = 12.sp)
-        }
-        Spacer(Modifier.height(16.dp))
         Spacer(Modifier.height(24.dp))
     }
 }

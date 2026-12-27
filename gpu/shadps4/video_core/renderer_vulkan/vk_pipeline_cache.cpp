@@ -339,7 +339,8 @@ struct PipelineCache::DriverCacheState {
         if (worker.joinable()) { worker.request_stop(); wake.notify_all(); worker.join(); }
     }
     ~DriverCacheState() { Stop(); }
-    void Save(vk::Device device) {
+    bool Save(vk::Device device) {
+        bool primary_saved = false;
         std::scoped_lock lock{mutex};
         const auto& api = VULKAN_HPP_DEFAULT_DISPATCHER;
         for (size_t index = 0; index < caches.size(); ++index) {
@@ -348,15 +349,21 @@ struct PipelineCache::DriverCacheState {
             if (result != VK_SUCCESS || size < 32 || size > DriverCacheFile::MaxBytes) continue;
             std::vector<u8> bytes(size);
             result = api.vkGetPipelineCacheData(device, caches[index], &size, bytes.data());
-            if ((result != VK_SUCCESS && result != VK_INCOMPLETE) || size > bytes.size()) continue;
+            // A growing cache may only fit partially. Keep the preceding complete snapshot.
+            if (result != VK_SUCCESS || size < 32 || size > bytes.size()) continue;
             bytes.resize(size);
             const u64 hash = DriverCacheFile::Checksum(bytes);
-            if (saved_hashes[index] == hash) continue;
+            if (saved_hashes[index] == hash) {
+                if (index == 0) primary_saved = true;
+                continue;
+            }
             if (DriverCacheFile::Save(File(index), bytes, identity)) {
                 saved_hashes[index] = hash;
+                if (index == 0) primary_saved = true;
                 std::printf("Driver pipeline cache: saved %zu bytes (slot %zu)\n", size, index);
             }
         }
+        return primary_saved;
     }
 };
 
@@ -399,6 +406,12 @@ void PipelineCache::StartDriverCache() {
         }
     }
     state.caches.push_back(*pipeline_cache);
+    // Serial offline warm-up only populates the primary cache. Commit once
+    // after validation, without checkpointing empty worker slots over gameplay.
+    if (std::getenv("GOW3_PRECOMPILE_ONLY")) {
+        state.saved_hashes.resize(1);
+        return;
+    }
     for (const auto& cache : worker_pipeline_caches) state.caches.push_back(*cache);
     state.saved_hashes.resize(state.caches.size());
     state.worker = std::jthread([this, &state](std::stop_token stop) {
@@ -417,10 +430,13 @@ void PipelineCache::StopDriverCache() {
     if (driver_cache) driver_cache->Stop();
 }
 
-void PipelineCache::SaveDriverCache() {
-    if (!driver_cache) return;
-    try { driver_cache->Save(instance.GetDevice()); }
-    catch (...) { LOG_WARNING(Render_Vulkan, "Driver pipeline cache checkpoint skipped"); }
+bool PipelineCache::SaveDriverCache() {
+    if (!driver_cache) return false;
+    try { return driver_cache->Save(instance.GetDevice()); }
+    catch (...) {
+        LOG_WARNING(Render_Vulkan, "Driver pipeline cache checkpoint skipped");
+        return false;
+    }
 }
 
 PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
@@ -496,10 +512,11 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
     const auto driver_info = vk::PipelineCacheCreateInfo{
         .initialDataSize = driver_data.size(), .pInitialData = driver_data.empty() ? nullptr : driver_data.data()};
     auto created_cache = instance.GetDevice().createPipelineCacheUnique(driver_info);
+    const bool restored = created_cache.result == vk::Result::eSuccess && !driver_data.empty();
     if (created_cache.result != vk::Result::eSuccess && !driver_data.empty())
         created_cache = instance.GetDevice().createPipelineCacheUnique({});
     auto [cache_result, cache] = std::move(created_cache);
-    if (cache_result == vk::Result::eSuccess && !driver_data.empty())
+    if (restored)
         std::printf("Driver pipeline cache: loaded %zu bytes\n", driver_data.size());
     ASSERT_MSG(cache_result == vk::Result::eSuccess, "Failed to create pipeline cache: {}",
                vk::to_string(cache_result));

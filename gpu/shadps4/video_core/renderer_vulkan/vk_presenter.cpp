@@ -204,12 +204,12 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
     // so the driver's compiled pipeline cache is persisted before the short-lived process ends.
     if (std::getenv("GOW3_PRECOMPILE_ONLY")) {
         auto& cache = rasterizer->GetPipelineCache();
-        cache.Sync();
-        const bool complete = warmup_result.profile_compatible && warmup_result.total > 0 &&
-                              warmup_result.loaded == warmup_result.total;
+        const bool ready = warmup_result.profile_compatible && warmup_result.total > 0 &&
+                           warmup_result.loaded == warmup_result.total;
+        const bool complete = cache.Sync(ready);
         const char* status = !warmup_result.profile_compatible || warmup_result.total == 0
                                  ? "empty-or-incompatible"
-                                 : (complete ? "complete" : "partial");
+                                 : (!ready ? "partial" : (complete ? "complete" : "save-failed"));
         if (const char* result_path = std::getenv("GOW3_PRECOMPILE_RESULT")) {
             const std::string path{result_path};
             const std::string temporary = path + ".tmp";

@@ -218,9 +218,9 @@
     <string name="param_option_8x">8×</string>
     <string name="param_option_16x">16×</string>
     <string name="gpu_driver_title">VULKAN DRIVER</string>
-    <string name="gpu_driver_auto">Automatic (R6 on Adreno 7xx; V37 on 8xx; system otherwise)</string>
+    <string name="gpu_driver_auto">Automatic by GPU</string>
     <string name="gpu_driver_system">System driver</string>
-    <string name="gpu_driver_bundled">Bundled Turnip Gen8 V37 patched</string>
+    <string name="gpu_driver_bundled">Bundled Turnip Gen8</string>
     <string name="gpu_driver_import">Import driver ZIP</string>
     <string name="gpu_driver_importing">Importing driver…</string>
     <string name="gpu_driver_hint">Import an Android ARM64 AdrenoTools driver ZIP. Imported drivers are selected automatically. Changes apply the next time the game starts.</string>
@@ -259,6 +259,6 @@
     <string name="pipeline_precompile_complete_count">Offline pipeline cache ready: %1$s/%2$s; gameplay was not launched.</string>
     <string name="pipeline_precompile_partial">Offline pipeline cache incomplete: %1$s/%2$s; see the latest runtime log.</string>
     <string name="pipeline_precompile_empty">No compatible saved pipeline cache was found. Run the game once before preparing it offline.</string>
-    <string name="pipeline_precompile_failed_count">Offline pipeline compilation failed (exit %1$d); see the latest runtime log.</string>
+    <string name="pipeline_precompile_failed_count">Offline preparation failed (exit %1$d). See pipeline-precompile.log.</string>
     <string name="pipeline_precompile_failed_detail">Offline pipeline compilation failed: %1$s</string>
 </resources>

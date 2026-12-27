@@ -876,8 +876,10 @@ bool PipelineCache::CheckCacheProfile() {
     // Check if cache is compatible
     std::vector<u8> profile_data{};
     Storage::DataBase::Instance().Load(Storage::BlobType::ShaderProfile, "profile", profile_data);
+    const bool offline = std::getenv("GOW3_PRECOMPILE_ONLY") != nullptr;
     if (profile_data.empty()) {
         Storage::DataBase::Instance().FinishPreload();
+        if (offline) return false;
 
         profile_data.resize(sizeof(profile));
         std::memcpy(profile_data.data(), &profile, sizeof(profile));
@@ -894,6 +896,11 @@ bool PipelineCache::CheckCacheProfile() {
         std::memcpy(&cached_profile, profile_data.data(), sizeof(cached_profile));
     }
     if (profile_data.size() != sizeof(Shader::Profile) || cached_profile != profile) {
+        if (offline) {
+            // Only gameplay can collect replacement keys for a different profile.
+            Storage::DataBase::Instance().FinishPreload();
+            return false;
+        }
         // gow3: upstream closed the cache for the session here, so it was never rewritten
         // and every later session compiled every shader again (stutters on each new area).
         // Start a fresh cache for this build and GPU instead.
@@ -1357,12 +1364,13 @@ void PipelineCache::StopWarmUp() {
     Gow3Overlay::SetBackgroundLoading(0, 0);
 }
 
-void PipelineCache::Sync() {
+bool PipelineCache::Sync(bool persist_driver) {
     StopDriverCache();
     StopWarmUp();
     FinishCompilations();
-    SaveDriverCache();
+    const bool saved = persist_driver && SaveDriverCache();
     Storage::DataBase::Instance().Close();
+    return saved;
 }
 
 } // namespace Vulkan

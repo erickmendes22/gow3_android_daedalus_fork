@@ -34,10 +34,10 @@ public final class Gow3Present {
         if (attached != null && callback != null) attached.removeCallback(callback);
         attached = holder;
         callback = new SurfaceHolder.Callback() {
-            @Override public void surfaceCreated(SurfaceHolder h) { setSurface(h.getSurface()); }
+            @Override public void surfaceCreated(SurfaceHolder h) { if (attached == h) setSurface(h.getSurface()); }
             @Override public void surfaceChanged(SurfaceHolder h, int format, int w, int height) {}
             // The game keeps running: its frames are dropped until a surface is back.
-            @Override public void surfaceDestroyed(SurfaceHolder h) { setSurface(null); }
+            @Override public void surfaceDestroyed(SurfaceHolder h) { if (attached == h) setSurface(null); }
         };
         holder.addCallback(callback);
         setSurface(holder.getSurface().isValid() ? holder.getSurface() : null);
@@ -54,5 +54,15 @@ public final class Gow3Present {
     public static long framesIfLoaded() { return used ? nativeFrames() : 0; }
 
     /** Ends the listener and the display (the app is closing). */
-    public static synchronized void stop() { nativeShutdown(); }
+    public static synchronized void stopIfAttached(SurfaceHolder owner) {
+        if (owner != null && owner == attached) stop();
+    }
+
+    public static synchronized void stop() {
+        if (attached != null && callback != null) attached.removeCallback(callback);
+        callback = null;
+        attached = null;
+        if (used) nativeShutdown();
+        used = false;
+    }
 }

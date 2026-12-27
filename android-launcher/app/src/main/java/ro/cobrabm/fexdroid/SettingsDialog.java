@@ -86,7 +86,9 @@ final class SettingsDialog {
     private int dp(float n) { return Math.round(n*activity.getResources().getDisplayMetrics().density); }
     private String get(String key,String fallback) { String v=values.get(key); return v==null || v.isEmpty() ? fallback : v; }
 
+    private boolean loadFailed;
     private void load() {
+        loadFailed=false;
         values.clear(); lines.clear();
         if (!file.isFile()) return;
         try (BufferedReader r=new BufferedReader(new InputStreamReader(new FileInputStream(file),"UTF-8"))) {
@@ -95,17 +97,18 @@ final class SettingsDialog {
                 int eq=line.indexOf('=');
                 if (eq>0 && !line.startsWith("#")) values.put(line.substring(0,eq).trim(),line.substring(eq+1).trim());
             }
-        } catch (Exception ex) { android.util.Log.e("God of War (2018)","settings: "+ex); }
+        } catch (Exception ex) { loadFailed=true; android.util.Log.e("God of War (2018)","settings: "+ex); }
     }
     /** Changed keys replace their lines; new keys are appended. Written whole, then renamed. */
     private boolean save(Map<String,String> changed) {
+        if (loadFailed) return false;
         List<String> out=new ArrayList<>();
         Map<String,String> pending=new LinkedHashMap<>(changed);
         for (String line:lines) {
             int eq=line.indexOf('=');
             String key=eq>0 && !line.startsWith("#") ? line.substring(0,eq).trim() : null;
             if (key!=null && pending.containsKey(key)) out.add(key+"="+pending.remove(key));
-            else out.add(line);
+            else if (!changed.containsKey(key)) out.add(line);
         }
         for (Map.Entry<String,String> e:pending.entrySet()) out.add(e.getKey()+"="+e.getValue());
         File temporary=new File(file.getPath()+".tmp");
@@ -178,8 +181,60 @@ final class SettingsDialog {
         return -1;
     }
 
+    private void show2018() {
+        LinearLayout box=new LinearLayout(activity);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(24),dp(4),dp(24),dp(8));
+        List<Runnable> collect=new ArrayList<>();
+        Map<String,String> changed=new LinkedHashMap<>();
+        class Options {
+            void group(String title,String key,String[] names,String[] options,int fallback) {
+                heading(box,title);
+                int original=indexOf(options,get(key,options[fallback]),fallback);
+                RadioGroup buttons=choices(box,names,original);
+                collect.add(() -> {
+                    int selected=checkedIndex(buttons);
+                    if (selected>=0 && selected!=original) changed.put(key,options[selected]);
+                });
+            }
+            Switch flag(String title,String key,boolean fallback) {
+                boolean original="1".equals(get(key,fallback ? "1" : "0"));
+                Switch button=toggle(box,title,original);
+                collect.add(() -> {
+                    if (button.isChecked()!=original) changed.put(key,button.isChecked() ? "1" : "0");
+                });
+                return button;
+            }
+        }
+        Options options=new Options();
+        options.group("Render resolution","render_resolution",RESOLUTION_NAMES,RESOLUTION_VALUES,2);
+        options.group("FPS limit","fps_limit",FPS_NAMES,FPS_VALUES,1);
+        options.flag("Show FPS","show_fps",false);
+        options.group("Shadows","gow2018_shadows",new String[]{"All shadows","Sun only","Off"},
+                      new String[]{"all","sun","off"},1);
+        options.group("Texture filter cap","gow2018_aniso_cap",new String[]{"Game default","4×","2×","1×"},
+                      new String[]{"0","4","2","1"},0);
+        heading(box,"Visibility");
+        Switch visibility=options.flag("Cull invisible draws","gow2018_visibility",true);
+        Switch bounds=options.flag("Cull models outside the camera","gow2018_bounds",true);
+        bounds.setEnabled(visibility.isChecked());
+        visibility.setOnCheckedChangeListener((button,on) -> bounds.setEnabled(on));
+        ScrollView scroll=new ScrollView(activity);
+        scroll.addView(box);
+        new AlertDialog.Builder(activity).setTitle(UiText.get(activity,"Graphics settings")).setView(scroll)
+            .setNegativeButton(UiText.get(activity,"Cancel"),null)
+            .setPositiveButton(UiText.get(activity,"Apply & restart"),(d,w) -> {
+                for (Runnable read:collect) read.run();
+                apply(changed);
+            }).show();
+    }
+
     void show() {
         load();
+        if ("com.daedalus.gow2018".equals(activity.getPackageName())) {
+            show2018();
+            return;
+        }
         LinearLayout box=new LinearLayout(activity); box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(24),dp(4),dp(24),dp(8));
 

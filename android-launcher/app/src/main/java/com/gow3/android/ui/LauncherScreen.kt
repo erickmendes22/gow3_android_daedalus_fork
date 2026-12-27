@@ -63,6 +63,7 @@ internal fun LauncherScreen(
     saves: SaveManager,
     logs: LogManager,
     precompileMessage: String?,
+    preparing: Boolean,
     onPrecompileSurface: (SurfaceHolder?) -> Unit,
     onChangeLanguage: (String) -> Unit,
     onPrecompilePipelines: () -> Unit,
@@ -72,7 +73,7 @@ internal fun LauncherScreen(
 
     Scaffold(
         containerColor = Color.Transparent,
-        bottomBar = { BottomNavigation(tab) { selectedTab = it.ordinal } },
+        bottomBar = { if (!preparing) BottomNavigation(tab) { selectedTab = it.ordinal } },
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -100,7 +101,10 @@ internal fun LauncherScreen(
                 },
                 modifier = Modifier.size(1.dp).alpha(0f),
             )
-            when (tab) {
+            if (preparing) {
+                Text(precompileMessage.orEmpty(), color = LauncherColors.gold,
+                    modifier = Modifier.align(Alignment.Center).padding(24.dp))
+            } else when (tab) {
                 LauncherTab.HOME -> HomeScreen(onStartGame, onChooseGameFolder, onChooseUpdateFolder, onInstallBasePkg, onInstallUpdatePkg, pkgInstallBusy, pkgInstallMessage, pkgGeneration, logs)
                 LauncherTab.MODS -> ModsScreen()
                 LauncherTab.SETTINGS -> SettingsScreen(onChangeLanguage, onPrecompilePipelines, precompileMessage)

@@ -141,7 +141,7 @@ public:
     /// the results a few at a time (PumpWarmUp). False when it cannot (zip archive store).
     bool StartBackgroundWarmUp();
     void StartOnDemand();
-    void Sync();
+    bool Sync(bool persist_driver = true);
     void ReportCompilerStats();
 
     bool LoadComputePipeline(Serialization::Archive& ar);
@@ -227,7 +227,7 @@ private:
     std::vector<u8> LoadDriverCache();
     void StartDriverCache();
     void StopDriverCache();
-    void SaveDriverCache();
+    bool SaveDriverCache();
     vk::UniquePipelineLayout pipeline_layout;
     Shader::Profile profile{};
     Shader::Pools pools;

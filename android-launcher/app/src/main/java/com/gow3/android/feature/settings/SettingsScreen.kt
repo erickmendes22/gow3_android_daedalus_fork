@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.sp
 import com.gow3.android.R
 import com.gow3.android.data.Gow3Ini
 import com.gow3.android.feature.about.LanguageSetting
+import com.gow3.android.feature.home.GpuDriverCard
 import com.gow3.android.feature.home.LaunchSettings
 import com.gow3.android.ui.components.LauncherColors
 import com.gow3.android.ui.components.ScreenColumn
@@ -76,6 +77,23 @@ internal fun SettingsScreen(
         }
         Text(tr("Bilinear usa um nível por amostra e pode deixar as transições visíveis. Reinicie o jogo.",
             "Bilinear samples one mip level and can show transitions. Restart the game."), color = colors.textMuted)
+        Text(tr("Driver e recuperação", "Driver and recovery"), color = colors.gold, fontWeight = FontWeight.Bold)
+        GpuDriverCard()
+        Text(tr("Cache do driver importado", "Imported driver cache"), color = colors.textPrimary)
+        val recovery = ini["gow2018_cold_boot"]?.takeIf { it == "0" || it == "1" } ?: "auto"
+        for ((key, title) in listOf("auto" to tr("Recuperação automática", "Automatic recovery"),
+            "0" to tr("Usar cache mesmo após falha", "Use cache even after failure"),
+            "1" to tr("Iniciar sem cache", "Start without cache"))) {
+            Choice(title, recovery == key, Modifier.fillMaxWidth()) {
+                save(mapOf("gow2018_cold_boot" to key))
+            }
+        }
+        Text(tr("Em caso de travamento ao abrir, use a recuperação automática. Iniciar sem cache pode causar engasgos e impede a preparação offline.",
+            "Use automatic recovery for startup crashes. Bypassing caches can cause stutter and blocks offline preparation."), color = colors.textMuted)
+        Toggle(tr("Turnip · desativar LRZ", "Turnip · disable LRZ"), ini["gow2018_depth_fix"] == "1") {
+            save(mapOf("gow2018_depth_fix" to if (it) "1" else "0"))
+        }
+
         Text(tr("Preparação offline de shaders", "Offline shader preparation"), color = colors.gold, fontWeight = FontWeight.Bold)
         Text(tr("Reconstrói no driver os pipelines já salvos neste aparelho, sem executar o EBOOT nem entrar no gameplay. O cache é específico para este driver e GPU.",
             "Rebuilds saved pipelines on this device's driver without running the EBOOT or entering gameplay. The cache is specific to this driver and GPU."), color = colors.textMuted)
@@ -87,17 +105,7 @@ internal fun SettingsScreen(
         Text(tr("Exige pipelines coletados em uma execução anterior. O resultado informa quantos foram carregados e compilados.",
             "Requires pipelines collected in an earlier run. The result reports how many were loaded and compiled."), color = colors.textMuted)
 
-        Text(tr("Driver e recuperação", "Driver and recovery"), color = colors.gold, fontWeight = FontWeight.Bold)
-        Toggle(tr("Driver importado · inicialização sem caches", "Imported driver · start without caches"), ini["gow2018_cold_boot"] == "1") {
-            save(mapOf("gow2018_cold_boot" to if (it) "1" else "0"))
-        }
-        Text(tr("Use para falhas na inicialização. Reduz o paralelismo do compilador e pode causar engasgos.",
-            "Use for startup crashes. Reduces compiler parallelism and may cause stutter."), color = colors.textMuted)
-        Toggle(tr("Turnip · desativar LRZ", "Turnip · disable LRZ"), ini["gow2018_depth_fix"] == "1") {
-            save(mapOf("gow2018_depth_fix" to if (it) "1" else "0"))
-        }
-
-        Text(tr("Afinidade das threads · R94", "Thread affinity · R94"), color = colors.gold, fontWeight = FontWeight.Bold)
+        Text(tr("Avançado · Afinidade da CPU", "Advanced · CPU affinity"), color = colors.gold, fontWeight = FontWeight.Bold)
         val affinity = (ini["gow2018_isolation79"] ?: "1").toIntOrNull()
             ?.takeIf { it in 0..4 }?.toString() ?: "0"
         val affinityProfiles = listOf(
