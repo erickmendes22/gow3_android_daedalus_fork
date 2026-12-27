@@ -63,7 +63,9 @@ def accumulate(r):
     assert not any(x[0] in (99,224,225,62) for x in r[idx[0]:mul[-1]])
     # Delay rows 1..3 until the preceding row's final weighted product.
     drop = {x[2] for g in groups for x in g}
-    insert = dict(zip([idx[0],mul[3],mul[7],mul[11]],range(4)))
+    # The first row must follow all four x coordinates, including the
+    # final clamp. Later rows share those x values and use their own y.
+    insert = dict(zip([idx[3],mul[3],mul[7],mul[11]],range(4)))
     # For analytic Lanczos, match the entire structured diamond modulo
     # local SSA names. Keep the merge label for subsequent predecessors.
     seen, out, reused = {}, [], 0
@@ -106,6 +108,13 @@ def accumulate(r):
             j = 4*insert[i]
             for g in groups[j:j+4]:
                 out.extend(g)
+    # Guard against advancing a fetch ahead of a coordinate definition.
+    position = {x[2]:i for i,x in enumerate(out) if x[0] in (12,61,80,95,115)}
+    for group in groups:
+        coord,fetch = group[:2]
+        assert all(position[a] < position[coord[2]] for a in coord[3:])
+        assert position[coord[2]] < position[fetch[2]]
+        assert position[fetch[3]] < position[fetch[2]]
     assert reused == 12
     return out,reused
 
