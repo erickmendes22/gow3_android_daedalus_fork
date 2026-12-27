@@ -293,13 +293,13 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
     const auto undefined = vk::ImageLayout::eUndefined;
     const auto display = vk::Image(out.image);
     const bool capture112 = Capture106::temporal.load(std::memory_order_relaxed) != 0;
-    const bool packed112 = direct112 && out.storage112 && !capture112;
+    bool packed112 = direct112 && out.storage112 && !capture112;
     if (!packed112 && !EnsureOutput112(ow,oh)) {
         if (timing) timing->Resume(previous);
         gow_history.drop();
         return;
     }
-    const auto output = packed112 ? display : vk::Image(output_image);
+    auto output = packed112 ? display : vk::Image(output_image);
     const auto rgb = vk::Image(gow_rgb);
     if (!decoded110) {
         barrier(rgb,undefined,general,vk::AccessFlagBits2::eShaderWrite);
@@ -374,7 +374,20 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
     create.maxRenderSize = {w,h};
     create.maxOutputSize = {ow,oh};
     if (!gow_history.dispatch([&] {
-            const auto issues = ffxVkPortableValidateUpscaleDispatchInfo(&create,&info);
+            auto issues = ffxVkPortableValidateUpscaleDispatchInfo(&create,&info);
+            // A portable backend can reject a format the Vulkan driver accepts.
+            // Only retry before recording, never replay a partially recorded job.
+            if (issues && packed112 && EnsureOutput112(ow,oh)) {
+                PrintIssues("GOW112 packed output validation",issues);
+                output = vk::Image(output_image);
+                barrier(output,undefined,general,vk::AccessFlagBits2::eShaderWrite);
+                info.output = Describe(output,vk::Format::eR16G16B16A16Sfloat,ow,oh,
+                    vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled |
+                    vk::ImageUsageFlagBits::eTransferSrc,vk::ImageAspectFlagBits::eColor,
+                    FFX_VK_PORTABLE_RESOURCE_STATE_UNORDERED_ACCESS);
+                issues = ffxVkPortableValidateUpscaleDispatchInfo(&create,&info);
+                if (!issues) direct112 = packed112 = false;
+            }
             if (issues) PrintIssues("GOW2018 FSR",issues);
             return !issues;
         }, [&] {
