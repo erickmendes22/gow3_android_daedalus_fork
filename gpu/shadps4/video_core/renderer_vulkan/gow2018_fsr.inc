@@ -25,8 +25,14 @@ std::array<float,2> TemporalUpscaler::GowOffset(VideoCore::ImageId z) {
     const auto& d = texture_cache.GetImage(z);
     if (d.info.pixel_format != vk::Format::eD32SfloatS8Uint ||
         d.info.size.width != render_width || d.info.size.height != render_height) return {};
-    const auto n = gow_history.phase+1;
-    return {Halton(n,2)-0.5f, Halton(n,3)-0.5f};
+    // Avoid recomputing both series on every scene draw.
+    static const auto offsets = [] {
+        std::array<std::array<float,2>,32> table{};
+        for (u32 i=0;i<table.size();++i)
+            table[i]={Halton(i+1,2)-0.5f,Halton(i+1,3)-0.5f};
+        return table;
+    }();
+    return offsets[gow_history.phase];
 }
 
 void TemporalUpscaler::GowInvalidate(VideoCore::ImageId color) {
@@ -78,8 +84,7 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id, u64 flip) {
     auto* d = get(gow_depth);
     auto* m = get(gow_motion);
     gow_scene = {}; gow_depth = {}; gow_motion = {};
-    if (!c || !d || !m || flip != gow_flip || c == &dst) {
-        gow_history.drop();
+    if (!gow_history.inputs(c,d,m,c == &dst,gow_flip,flip)) {
         static unsigned misses{};
         if (++misses <= 3 || misses%300 == 0)
             std::fprintf(stderr,"GOW2018 FSR fallback color=%d depth=%d velocity=%d sameFlip=%d\n",
@@ -110,7 +115,12 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id, u64 flip) {
             .usage = vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eColorAttachment |
                      vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eTransferSrc,
             .initialLayout = vk::ImageLayout::eUndefined,
-        });
+        },true);
+        if (!out.image) {
+            std::fprintf(stderr,"GOW2018 FSR display allocation failed, using guest output\n");
+            failed=true;
+            return;
+        }
     }
     const auto now = std::chrono::steady_clock::now();
     const float dt = std::chrono::duration<float,std::milli>(now-last_frame).count();
@@ -190,12 +200,13 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id, u64 flip) {
     create.structSize = sizeof(create);
     create.maxRenderSize = {w,h};
     create.maxOutputSize = {ow,oh};
-    if (auto issues = ffxVkPortableValidateUpscaleDispatchInfo(&create,&info)) {
-        PrintIssues("GOW2018 FSR",issues);
-        failed = true;
-        return;
-    }
-    if (ffxVkPortableUpscaleContextRecordDispatch(context,&info) != FFX_VK_PORTABLE_OK) {
+    if (!gow_history.dispatch([&] {
+            const auto issues = ffxVkPortableValidateUpscaleDispatchInfo(&create,&info);
+            if (issues) PrintIssues("GOW2018 FSR",issues);
+            return !issues;
+        }, [&] {
+            return ffxVkPortableUpscaleContextRecordDispatch(context,&info) == FFX_VK_PORTABLE_OK;
+        })) {
         std::fprintf(stderr,"GOW2018 FSR dispatch failed, restoring guest presentation\n");
         failed = true;
         return;

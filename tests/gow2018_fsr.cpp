@@ -46,6 +46,20 @@ int main(int argc, char** argv) {
         assert(hist.restart(258,16) && hist.restart(256,151));
         hist.drop();
         assert(hist.restart(256,16) && !hist.phase);
+        for (unsigned mask=0;mask<32;mask++) {
+            hist.accept(7,p);
+            const bool good=hist.inputs(mask&1,mask&2,mask&4,mask&8,8,mask&16 ? 7 : 8);
+            assert(good==(mask==7));
+            assert(hist.ready==good);
+        }
+        for (unsigned mask=0;mask<4;mask++) {
+            hist.accept(7,p);
+            unsigned records=0;
+            bool success=hist.dispatch([&]{return mask&1;},[&]{++records;return mask&2;});
+            assert(records==(mask&1));
+            assert(success==(mask==3));
+            assert(hist.ready==success);
+        }
         // Feed private SPIR-V captures only when explicitly provided locally.
         if (argc!=3) continue;
         std::string resolution=std::to_string(p.w)+"x"+std::to_string(p.h);

@@ -87,3 +87,54 @@ class Fsr2018(unittest.TestCase):
                             self.assertNotIn((x+dx,y+dy),visited)
                             visited.add((x+dx,y+dy))
             self.assertEqual(len(visited),tx*ty)
+
+    def test_decode_spirv(self):
+        # Execute the numeric instructions of the exact input conversion
+        # module. This is not a substitute for a Vulkan/FSR dispatch.
+        import random
+        with tempfile.TemporaryDirectory() as tmp:
+            exe=Path(tmp)/'decode'
+            subprocess.run(['g++','-std=c++20','-I',VK,ROOT/'tests/gow2018_fsr.cpp','-o',exe],check=True)
+            subprocess.run([exe,tmp],check=True)
+            rng=random.Random(2018)
+            palette=[(0,0,0),(1,0,0),(0,1,0),(0,0,1),(1,1,1)]
+            palette.extend(tuple(rng.random() for _ in range(3)) for _ in range(1000))
+            for _,w,h,_,_ in MODES.values():
+                raw=(Path(tmp)/f'decode{w}.spv').read_bytes()
+                words=struct.unpack(f'<{len(raw)//4}I',raw)
+                ops=[]
+                i=5
+                while i<len(words):
+                    n,op=words[i]>>16,words[i]&65535
+                    self.assertTrue(n and i+n<=len(words))
+                    ops.append((op,words[i+1:i+n]))
+                    i+=n
+                def evaluate(pixel):
+                    v={}
+                    for op,a in ops:
+                        if op==43 and a[0]==10:
+                            v[a[1]]=struct.unpack('<f',struct.pack('<I',a[2]))[0]
+                        elif op==95: v[a[1]]=pixel
+                        elif op==81 and a[0]==10: v[a[1]]=v[a[2]][a[3]]
+                        elif op==129: v[a[1]]=v[a[2]]+v[a[3]]
+                        elif op==131: v[a[1]]=v[a[2]]-v[a[3]]
+                        elif op==133: v[a[1]]=v[a[2]]*v[a[3]]
+                        elif op==184: v[a[1]]=v[a[2]]<v[a[3]]
+                        elif op==12 and a[3]==43: v[a[1]]=max(v[a[5]],min(v[a[6]],v[a[4]]))
+                        elif op==12 and a[3]==26: v[a[1]]=v[a[4]]**v[a[5]]
+                        elif op==169: v[a[1]]=v[a[3]] if v[a[2]] else v[a[4]]
+                        elif op==80 and a[0]==13: v[a[1]]=tuple(v[t] for t in a[2:5])
+                        elif op==99: return v[a[2]]
+                    self.fail('missing image store')
+                def srgb(x):
+                    return 12.92*x if x<.0031308 else 1.055*x**(1/2.4)-.055
+                error=0
+                for r,g,b in palette:
+                    y=(r+2*g+b)/4
+                    q=round(4095*(y/7)**.25)
+                    def pack(c):
+                        return min(1023,max(0,round(511*(1+c/max(14*(q/4095)**4,1e-12)))))/1023
+                    actual=evaluate((q//4/1023,pack((r-b)/2),pack(g-y),q%4/3))
+                    expected=tuple(map(srgb,(b,g,r)))
+                    error+=sum(abs(x-y) for x,y in zip(actual,expected))
+                self.assertLess(error/(3*len(palette)),.002)

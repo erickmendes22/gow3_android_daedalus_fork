@@ -205,7 +205,8 @@ TemporalUpscaler::TemporalUpscaler(const Instance& instance_, Scheduler& schedul
     gow_profile = {render_width, render_height, target_width, target_height};
     if (std::getenv("GOW2018_FSR") && std::getenv("GOW3_ANDROID_PORT")) {
         const auto props = instance.GetPhysicalDevice();
-        gow_fsr = gow_profile.valid() && instance.IsStorageImageWriteWithoutFormatEnabled() &&
+        gow_fsr = gow_profile.valid() && instance.MaxPushDescriptors() >= 2 &&
+            instance.IsStorageImageWriteWithoutFormatEnabled() &&
             (props.getFormatProperties(vk::Format::eR16G16B16A16Sfloat).optimalTilingFeatures &
              vk::FormatFeatureFlagBits::eBlitSrc) &&
             (props.getFormatProperties(vk::Format::eA2B10G10R10UnormPack32).optimalTilingFeatures &
@@ -515,8 +516,9 @@ bool TemporalUpscaler::EnsureResources(u32 w, u32 h, u32 ow, u32 oh, bool hdr) {
         .usage = vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled |
                  vk::ImageUsageFlagBits::eTransferSrc,
         .initialLayout = vk::ImageLayout::eUndefined,
-    });
+    },gow_fsr);
     if (gow_fsr) {
+        if (!output_image) return false;
         // The guest stores its pre-TAA composite in a packed, non-RGB format.
         // Decode once at input resolution. MRT4 is sampled directly.
         gow_rgb_view.reset();
@@ -527,7 +529,8 @@ bool TemporalUpscaler::EnsureResources(u32 w, u32 h, u32 ow, u32 oh, bool hdr) {
             .tiling=vk::ImageTiling::eOptimal,
             .usage=vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled,
             .initialLayout=vk::ImageLayout::eUndefined,
-        });
+        },true);
+        if (!gow_rgb) return false;
         gow_rgb_view = Check(device.createImageViewUnique({
             .image=vk::Image(gow_rgb), .viewType=vk::ImageViewType::e2D,
             .format=vk::Format::eR16G16B16A16Sfloat,
@@ -548,11 +551,13 @@ bool TemporalUpscaler::EnsureResources(u32 w, u32 h, u32 ow, u32 oh, bool hdr) {
         }));
         const auto words = Gow2018::Decode(w,h);
         const auto module = CompileSPV(words,device);
-        gow_decode = Check(device.createComputePipelineUnique({},vk::ComputePipelineCreateInfo{
+        auto made = device.createComputePipelineUnique({},vk::ComputePipelineCreateInfo{
             .stage={.stage=vk::ShaderStageFlagBits::eCompute,.module=module,.pName="main"},
             .layout=*gow_decode_layout,
-        }));
+        });
         device.destroyShaderModule(module);
+        if (made.result != vk::Result::eSuccess) return false;
+        gow_decode = std::move(made.value);
         resources_ready = true;
         resources_taa = resources_fsr4 = false;
         return context != nullptr;

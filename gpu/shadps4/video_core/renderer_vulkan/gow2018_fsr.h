@@ -24,6 +24,22 @@ struct History {
     bool restart(std::uint64_t flip, float dt) const {
         return !ready || flip != last+1 || !(dt>0 && dt<150);
     }
+    bool inputs(bool color, bool depth, bool motion, bool alias, std::uint64_t source,
+                std::uint64_t display) {
+        if (!color || !depth || !motion || alias || source != display) {
+            drop();
+            return false;
+        }
+        return true;
+    }
+    template<class Validate, class Record>
+    bool dispatch(Validate validate, Record record) {
+        if (!validate() || !record()) {
+            drop();
+            return false;
+        }
+        return true;
+    }
     void accept(std::uint64_t flip, Profile p) {
         last=flip;
         ready=true;
