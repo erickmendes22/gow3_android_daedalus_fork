@@ -50,6 +50,13 @@ constexpr bool fuse110(Profile p, std::uint64_t serial, std::uint64_t geometry,
            prior+1==serial && x==(p.w+7)/8 && y==(p.h+7)/8 && z==1;
 }
 
+template<class Scheduler>
+inline void invalidateCompute110(Scheduler& recorder) {
+    if constexpr (requires { recorder.NeedGowCompute({},false); }) {
+        recorder.NeedGowCompute({},false);
+    }
+}
+
 struct History {
     unsigned phase{};
     bool ready{};

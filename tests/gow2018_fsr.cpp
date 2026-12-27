@@ -15,6 +15,17 @@ int main(int argc, char** argv) {
     for (const auto p:modes) {
         assert(p.valid());
         assert(std::abs(std::exp2(p.materialBias())*p.ow-p.w)<0.001f);
+        struct Basic {} basic;
+        struct Parallel {
+            bool cached=true;
+            bool NeedGowCompute(int handle,bool eligible) {
+                cached=handle && eligible;
+                return !cached;
+            }
+        } parallel;
+        invalidateCompute110(basic);
+        invalidateCompute110(parallel);
+        assert(!parallel.cached);
         SceneOrder order;
         for (unsigned i=1;i<=4096;i++) {
             // Multiple MRT draws, exactly one composite and display. Presentation

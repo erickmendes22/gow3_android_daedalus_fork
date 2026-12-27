@@ -76,7 +76,8 @@ bool TemporalUpscaler::GowSpatial110(std::span<const VideoCore::ImageId> images,
         {.imageView=CachedView(*out,out->info.pixel_format,vk::ImageAspectFlagBits::eColor),.imageLayout=general}}};
     // Keep command recording asynchronous. Own every view and descriptor
     // until the recorder consumes this dispatch.
-    scheduler.NeedGowCompute({},false);
+    // Only the parallel renderer caches consecutive compute pipeline binds.
+    Gow2018::invalidateCompute110(scheduler);
     scheduler.Record([b,views,x,y,pipeline=*gow_spatial110,layout=*gow_decode_layout](vk::CommandBuffer cmd) {
         cmd.pipelineBarrier2({.imageMemoryBarrierCount=1,.pImageMemoryBarriers=&b});
         std::array<vk::WriteDescriptorSet,3> writes{};
