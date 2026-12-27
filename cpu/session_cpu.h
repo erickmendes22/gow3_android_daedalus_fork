@@ -10,6 +10,11 @@ template<class State>
 struct CpuWorker {
     Worker slot;
     uint64_t invocation{};
+    unsigned locks{};
+    void mutex(int delta) {
+        if(delta>0) ++locks;
+        else if(locks) --locks;
+    }
     uintptr_t low{},high{};
     State shadow{};
     void stack(void *top,size_t bytes) {
@@ -18,7 +23,11 @@ struct CpuWorker {
     }
     template<class Reset>
     void park(Stop& gate,State& live,uintptr_t sp,unsigned depth,Reset reset) {
-        if (!gate.requested() || depth!=1 || sp<low || sp>=high) return;
+        if (!gate.requested()) return;
+        if (locks || depth!=1 || sp<low || sp>=high) {
+            slot.reason.store(locks?1:depth!=1?2:3,std::memory_order_relaxed);
+            return;
+        }
         RestoreFiberRegisters(shadow,live);
         if (gate.boundary(slot,{&shadow,reinterpret_cast<void*>(low),sizeof(shadow),
                                 high-low,invocation})) {

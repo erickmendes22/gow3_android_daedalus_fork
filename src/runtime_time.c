@@ -23,7 +23,10 @@ static ABI int guest_gettimeofday(GuestTimeval *value,GuestTimezone *zone) {
     if (value) { value->seconds=t.tv_sec; value->microseconds=t.tv_usec; }
     return 0;
 }
+#include "save_clock.inc"
 uintptr_t runtime_time_resolve(const char *name) {
+    if (!strcmp(name,"-o5uEDpN+oY#libkernel")) return (uintptr_t)save_utc_to_local;
+    if (!strcmp(name,"0NTHN1NKONI#libkernel")) return (uintptr_t)save_local_to_utc;
     if (!strcmp(name,"n88vx3C5nW8#libkernel")) return (uintptr_t)guest_gettimeofday;
     return 0;
 }

@@ -13,6 +13,8 @@ static unsigned char *mem;
 static int reg=13,saved;
 int guest_session_stop(int load,size_t cap,unsigned ms,int (*stage)(int,void*),void* state) {
     assert(cap && ms);
+    static int attempts;
+    if(!load && ++attempts<3) return attempts==1?ETIMEDOUT:EBUSY;
     int r=stage(load,state);
     if (!r) {
         if(load) reg=saved;

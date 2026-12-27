@@ -343,6 +343,10 @@ uint64_t ReadGuest(uintptr_t address) {
 
 extern "C" {
 #ifdef GOW_SESSION_LAB
+// Never park the owner of a guest mutex before it can unblock its waiters.
+__attribute__((visibility("default"))) void guest_session_mutex(int change) {
+    if(self && self->depth) self->session.mutex(change);
+}
 __attribute__((visibility("default"))) void guest_session_wait(uintptr_t key,uintptr_t arg,uintptr_t result,uintptr_t mode) {
     if(!self || self->depth!=1) return;
     auto& t=self->session;
@@ -354,6 +358,8 @@ __attribute__((visibility("default"))) void guest_session_wait(uintptr_t key,uin
         }
         return;
     }
+    // pthread_cond_wait releases exactly one lock while sleeping.
+    if(t.locks && !(mode==0x101 && t.locks==1)) return;
     auto sp=live.gregs[FEXCore::X86State::REG_RSP];
     if(sp<t.low || sp>=t.high) return;
     RestoreFiberRegisters(t.shadow,live);
@@ -581,6 +587,10 @@ void guest_cpu_set_gs(void* base) {
 
 void guest_cpu_abandon(void) {
     if (self) {
+#ifdef GOW_SESSION_LAB
+        session_stop.leave(self->session.slot);
+        self->session.locks=0;
+#endif
         self->depth = 0;
     }
 }

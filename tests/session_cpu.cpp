@@ -47,6 +47,17 @@ int main(){
     run(4); assert(op(true)==ESTALE && stack[120]==4);
     done=true; t.join(); gate.leave(cpu.slot);
     gate.join(cpu.slot);
+    gate.join(cpu.slot); // re-entry must not create a cycle
+    cpu.mutex(1); cpu.mutex(1); cpu.mutex(-1);
+    std::atomic<bool> released{false};
+    std::thread owner([&]{
+        while(!gate.requested()) std::this_thread::yield();
+        cpu.park(gate,live,reinterpret_cast<uintptr_t>(stack+32),1,[]{});
+        cpu.mutex(-1); released=true;
+        cpu.park(gate,live,reinterpret_cast<uintptr_t>(stack+32),1,[]{});
+    });
+    assert(!gate.transact(false,65536,100ms,[&](bool) noexcept {return released?0:EBUSY;}));
+    owner.join();
     auto wait=[&](uintptr_t key) { gate.sleep(cpu.slot,{&live,stack,sizeof(live),sizeof(stack),1,key,3,4,5}); };
     wait(42); live.rip=87; stack[1]=12; assert(!op(false)); assert(!gate.wake(cpu.slot));
     wait(43); live.rip=88; stack[1]=13; assert(op(true)==ESTALE); assert(!gate.wake(cpu.slot));

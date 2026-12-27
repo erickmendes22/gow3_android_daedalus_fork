@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include <atomic>
+#include <cstdio>
+#include <pthread.h>
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
@@ -20,6 +22,8 @@ struct View {
 struct Worker {
     Worker* next{};
     bool asleep{};
+    char name[16]{};
+    std::atomic<unsigned> reason{};
     View view{};
     uint64_t stopped{},restored{};
 };
@@ -90,6 +94,11 @@ class Stop {
 public:
     void join(Worker& w) {
         std::lock_guard lk(mu);
+        for(auto* p=first;p;p=p->next) if(p==&w) return;
+        w.asleep=false; w.restored=0; w.view={};
+#ifdef __linux__
+        pthread_getname_np(pthread_self(),w.name,sizeof(w.name));
+#endif
         w.next=first; first=&w; ++count; ++topology;
         changed=true; signal.notify_all();
     }
@@ -140,9 +149,19 @@ public:
         if(load && !saved.data) return ENOENT;
         if(load && saved.topology!=topology) return ESTALE;
         changed=false; parked=0;
-        for(auto *w=first;w;w=w->next) parked+=w->asleep;
+        for(auto *w=first;w;w=w->next) {
+            parked+=w->asleep;
+            w->reason.store(0,std::memory_order_relaxed);
+        }
         request.store(++serial,std::memory_order_release);
         const bool ready=signal.wait_for(lk,timeout,[&]{return changed || parked==count;});
+        if(!ready && !changed) {
+            for(auto* w=first;w;w=w->next) if(!w->asleep && w->stopped!=serial) {
+                unsigned reason=w->reason.load(std::memory_order_relaxed);
+                std::fprintf(stderr,"GOW97 state CPU %zu/%zu waiting=%s cause=%s\n",
+                    parked,count,w->name,reason==1?"mutex":reason==2?"nested":reason==3?"stack":"no-boundary");
+            }
+        }
         Image tmp;
         int rc=changed?ESTALE:!ready?ETIMEDOUT:load?compatible():stage(tmp,budget);
         if(!rc) rc=component(load);

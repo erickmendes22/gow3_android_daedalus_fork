@@ -108,6 +108,7 @@ public final class GameActivity extends Activity {
     private Process slotOwner,loadAfterAttach;
     private LinearLayout saveSlot,loadSlot,dropSlot,goHome;
     private long requestNumber, pendingRequest;
+    private char slotAction;
     private boolean hasSlot;
     private boolean ptSlot() {
         return "pt".equals(getResources().getConfiguration().getLocales().get(0).getLanguage());
@@ -153,10 +154,30 @@ public final class GameActivity extends Activity {
                 pad.reset();
                 closeDrawer();
             }
-            String message=ok ? (ptSlot()?"Estado atualizado":"State updated")
-                : (ptSlot()?"Falha ao processar estado · ":"State request failed · ")+code;
-            Diagnostics.record(this,"Session operation rc="+code+" slot="+hasSlot);
-            android.widget.Toast.makeText(this,message,android.widget.Toast.LENGTH_SHORT).show();
+            boolean pt=ptSlot();
+            String message;
+            if (ok) {
+                if(slotAction=='S') message=pt?"Estado salvo nesta sessão":"State saved for this session";
+                else if(slotAction=='L') message=pt?"Estado carregado":"State loaded";
+                else message=pt?"Estado excluído":"State deleted";
+            } else {
+                switch(code) {
+                    case 110: case 16:
+                        message=pt?"O jogo não conseguiu pausar todas as tarefas. Tente novamente com a cena estável.":"Game still busy. Try again once the scene settles.";
+                        break;
+                    case 116:
+                        message=pt?"A sessão mudou. Não foi possível restaurar o estado.":"Session changed. Unable to restore state.";
+                        break;
+                    case 28: case 12:
+                        message=pt?"Espaço ou memória insuficiente para o estado.":"Insufficient storage or memory for state.";
+                        break;
+                    default:
+                        message=pt?"Não foi possível concluir a operação.":"State request failed.";
+                }
+                message+=" ("+code+")";
+            }
+            Diagnostics.record(this,"Session operation rc="+code+" slot="+hasSlot+" action="+slotAction);
+            android.widget.Toast.makeText(this,message,android.widget.Toast.LENGTH_LONG).show();
         } catch (NumberFormatException ignored) {}
     }
     private void askSlot(char op) {
@@ -172,7 +193,9 @@ public final class GameActivity extends Activity {
         if (!slotLive() || pendingRequest!=0 || (op!='S' && !hasSlot)) return;
         Process owner=slotOwner;
         final long id=++requestNumber;
-        pendingRequest=id; pad.reset(); updateSlotRows();
+        pendingRequest=id; slotAction=op; pad.reset(); updateSlotRows();
+        if (op=='S') android.widget.Toast.makeText(this,ptSlot()?"Salvando estado…":"Saving state…",
+            android.widget.Toast.LENGTH_SHORT).show();
         worker.execute(()->{
             try {
                 if (game!=owner || destroyed) return;

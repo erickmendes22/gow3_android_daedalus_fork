@@ -8,7 +8,17 @@ extern int guest_session_erase_cpu(void);
 extern int runtime_session_pool(int,void*);
 extern void runtime_session_drop_pool(void);
 static int session_change(int load,void* state) {
-    return guest_session_stop(load,128U<<20,1200,session_stopped,state);
+    // Release the whole group between attempts so a guest thread waiting
+    // for another worker can make progress. Never continue a partial load.
+    static const unsigned windows[]={80,140,240,400};
+    int rc=0;
+    for(unsigned i=0;i<sizeof(windows)/sizeof(windows[0]);i++) {
+        if(i) usleep(32000+i*11000);
+        rc=guest_session_stop(load,128U<<20,windows[i],session_stopped,state);
+        fprintf(stderr,"GOW97 state %s attempt=%u rc=%d\n",load?"load":"save",i+1,rc);
+        if(rc!=ETIMEDOUT && rc!=EBUSY) break;
+    }
+    return rc;
 }
 static int session_clear(void* state) {
     SessionCoordinator *c=state;
