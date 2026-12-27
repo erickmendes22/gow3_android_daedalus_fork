@@ -35,7 +35,7 @@ with tarfile.open(fileobj=io.BytesIO(native),mode='r:gz') as src,tarfile.open(ou
                 raw=Path(files.pop(entry.name)).read_bytes()
             else:
                 info=json.load(data)
-                info.update(version='0.1.0-r95-isolated-bionic',runtime_name='daedalus-gow2018-bionic-0.1.0-r95-isolated')
+                info.update(version='0.1.0-r96-isolated-bionic',runtime_name='daedalus-gow2018-bionic-0.1.0-r96-isolated')
                 raw=(json.dumps(info,indent=2)+'\n').encode()
             entry.size=len(raw)
             data=io.BytesIO(raw)

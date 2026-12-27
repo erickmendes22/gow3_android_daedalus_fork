@@ -412,7 +412,7 @@ static uintptr_t early_base, early_lo, early_hi;
 // exclusive guard end must extend past that tile (not stop at its start).
 // Keep the lower streaming band inside every accepted Android layout.
 // The guard must already own it when FEX and the Vulkan driver start.
-#define GOW_PRT_REQUIRED_LO UINT64_C(0x21a0000000)
+#define GOW_PRT_REQUIRED_LO UINT64_C(0x2000000000)
 #define GOW_PRT_REQUIRED_HI UINT64_C(0x4220000000)
 static int full_prt_window(uintptr_t lo, uintptr_t hi) {
     return lo<=GOW_PRT_REQUIRED_LO && hi>=GOW_PRT_REQUIRED_HI;
@@ -425,11 +425,12 @@ void runtime_memory_reserve(void) {
     // Reserve the entire active span before FEX or Vulkan can occupy it.
     // Try a margin first, then the exact verified minimum; no incomplete
     // fallback is accepted on Android. All pages are PROT_NONE/NORESERVE.
-    const uintptr_t ranges[][2]={{0x2000000000ULL,0x4400000000ULL},
-                                 {0x2100000000ULL,0x4300000000ULL},
+    const uintptr_t ranges[][2]={{0x1e00000000ULL,0x4400000000ULL},
+                                 {0x2000000000ULL,0x4300000000ULL},
                                  {GOW_PRT_REQUIRED_LO, GOW_PRT_REQUIRED_HI}};
     for (unsigned w=0;w<sizeof(ranges)/sizeof(ranges[0]);w++) {
         const uintptr_t lo=ranges[w][0], hi=ranges[w][1];
+        if (!full_prt_window(lo,hi)) continue;
         // Include every aligned start above the independent 64 KiB mapping.
         const uintptr_t first=align_up(0x4f80010000ULL-lo,0x10000000ULL);
         for (uintptr_t base=first;base+hi<=0x8000000000ULL;base+=0x10000000ULL) {
@@ -452,8 +453,8 @@ static uintptr_t reserve_prt(uint64_t size, uint64_t alignment) {
         // Prefer a complete window, then narrower ranges retaining both
         // +0x3818800000 and the high streaming pages before legacy fallbacks.
         {early_lo,early_hi},
-        {0x2000000000ULL,0x4400000000ULL},
-        {0x2100000000ULL,0x4300000000ULL},
+        {0x1e00000000ULL,0x4400000000ULL},
+        {0x2000000000ULL,0x4300000000ULL},
         {GOW_PRT_REQUIRED_LO,GOW_PRT_REQUIRED_HI},
         {0x2400000000ULL,0x4400000000ULL},
         {0x2600000000ULL,0x4300000000ULL},

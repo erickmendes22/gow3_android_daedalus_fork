@@ -75,7 +75,7 @@ class Stability(unittest.TestCase):
         for visible, bounds in itertools.product(("0", "1", ""), repeat=2):
             env = self.policy("game", f"gow2018_visibility={visible}\ngow2018_bounds={bounds}\n")
             self.assertEqual(env["GOW3_PREDICATION"], "0")
-            self.assertEqual(env["GOW94_BOUNDS"], str(int("0" not in (visible, bounds))))
+            self.assertEqual(env["GOW94_BOUNDS"], "0")
             self.assertEqual(env["GOW3_AFFINITY_PROFILE"], "1")
         self.assertIn("visible92 && bounds94 && !skip92", (BIONIC / "gow2018-r93.patch").read_text())
 
@@ -88,10 +88,10 @@ class Stability(unittest.TestCase):
         self.assertIn("loaded != total", main)
         dialog = (BRIDGE / "SettingsDialog.java").read_text().split("private void show2018()")[1].split("void show()")[0]
         for key in ("gow2018_shadows", "gow2018_aniso_cap", "render_resolution", "fps_limit",
-                    "gow2018_visibility", "gow2018_bounds"):
+                    "gow2018_visibility",):
             self.assertIn('"'+key+'"', dialog)
             self.assertIn("setting "+key, SCRIPT)
-        for key in ("disable_dynamic_shadows", "patch_startup_black_screen", "upscaler"):
+        for key in ("gow2018_bounds", "disable_dynamic_shadows", "patch_startup_black_screen", "upscaler"):
             self.assertNotIn(key, dialog)
 
     def test_offline_commit_contract(self):

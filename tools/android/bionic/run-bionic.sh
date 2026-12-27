@@ -168,7 +168,7 @@ export GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-1024}"
 [ -r "$runtime/parallel/libgow3gpu.so" ] || { echo 'Missing graphics runtime' >&2; exit 2; }
 export LD_LIBRARY_PATH="$runtime/parallel:$LD_LIBRARY_PATH"
 echo "GOW2018 readback: mode=$GOW3_READBACKS linearImages=$GOW3_READBACK_LINEAR asyncFault=$GOW2018_ASYNC_FAULT prefetch=$GOW2018_PREFETCH balanced=$GOW2018_BALANCED lightMask=$GOW2018_LIGHT_MASK hdrPipeline=$GOW2018_HDR_PIPELINE"
-echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R95-isolated"
+echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R96-isolated"
 echo "GOW2018 CPU memory fault window: ${GOW3_FAULT_WINDOW} KiB (scene-calibrated; override for A/B)"
 echo "GOW61 CPU counters: trace=$GOW61_TRACE (set GOW61_TRACE=1 to collect per-draw push/descriptor counts)"
 export GOW2018_FILTER_GEOMETRY=1 GOW3_DEFERRED_READBACK=1 GOW2018_WAIT_SITES=1
@@ -272,8 +272,8 @@ export GOW92_VISIBILITY=1
 if [ "$(setting gow2018_visibility)" = 0 ]; then export GOW92_VISIBILITY=0; fi
 # Keep PM4 conditional rendering off independently of the CPU bounds controls.
 export GOW3_PREDICATION=0
-export GOW94_BOUNDS="$GOW92_VISIBILITY"
-if [ "$(setting gow2018_bounds)" = 0 ]; then export GOW94_BOUNDS=0; fi
+# Ignore legacy INI overrides. Camera bounds can suppress required draws.
+export GOW94_BOUNDS=0
 export GOW92_NO_MIRRORS=0
 if [ "$(setting gow2018_no_mirrors)" = 1 ]; then
     export GOW92_NO_MIRRORS=1
@@ -303,10 +303,10 @@ while :; do
     "$probe" "$out/boot-linked.bin" --content-profile "$out/content.bin" --patches "$out/patches.bin" \
  --app0 "$game" --user "$base/user" --timeout "${GOW3_TIMEOUT:-0}" || status=$?
     if [ "$status" -ne 86 ]; then exit "$status"; fi
-    if [ "$attempt" -ge 48 ]; then
-        echo 'GOW2018: PRT guard unavailable after 48 layouts' >&2
+    if [ "$attempt" -ge 96 ]; then
+        echo 'GOW2018: PRT guard unavailable after 96 layouts' >&2
         exit 86
     fi
     attempt=$((attempt+1))
-    echo "GOW2018: PRT guard retry $attempt/48"
+    echo "GOW2018: PRT guard retry $attempt/96"
 done

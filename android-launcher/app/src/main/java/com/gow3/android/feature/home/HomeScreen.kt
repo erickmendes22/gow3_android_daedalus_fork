@@ -70,29 +70,35 @@ internal fun HomeScreen(
     }
 
     ScreenColumn(horizontalAlignment = Alignment.CenterHorizontally) {
-        Spacer(Modifier.height(10.dp))
-        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.gow2018_mark), null, Modifier.height(66.dp))
-        Text(stringResource(R.string.gow2018_title), color = LauncherColors.textPrimary, fontFamily = FontFamily.Serif, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
-        Text("CUSA07408   /   01.35", color = LauncherColors.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium, letterSpacing = 2.sp)
-        val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "unknown"
-        Text("ANDROID   ·   ARM64   /   $version", color = LauncherColors.gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(28.dp))
-        LaunchButton(onStartGame)
+        val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.gow2018_mark), null, Modifier.height(44.dp))
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.gow2018_title), color = LauncherColors.textPrimary,
+                    fontFamily = FontFamily.Serif, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Text(version, color = LauncherColors.textMuted, fontSize = 12.sp)
+            }
+        }
         Spacer(Modifier.height(16.dp))
-        Text(if (pt) "Jogo e atualização" else "Game and update", color = LauncherColors.gold, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(20.dp))
-        GameFoldersCard(gameDir, updateDir, onChooseGameFolder, onChooseUpdateFolder)
+        LaunchButton(onStartGame, !pkgInstallBusy)
         Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            PkgAction(stringResource(R.string.pkg_install), onInstallBasePkg, !pkgInstallBusy, Modifier.weight(1f))
-            PkgAction(stringResource(R.string.pkg_update), onInstallUpdatePkg, !pkgInstallBusy, Modifier.weight(1f))
+        var expanded by remember(gameDir) { mutableStateOf(gameDir.isNullOrBlank()) }
+        val manage = if (pt) "Pastas e instalação" else "Folders and installation"
+        PkgAction(manage + if (expanded) "  −" else "  +", { expanded = !expanded }, true, Modifier.fillMaxWidth())
+        if (expanded) {
+            Spacer(Modifier.height(8.dp))
+            GameFoldersCard(gameDir, updateDir, onChooseGameFolder, onChooseUpdateFolder)
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                PkgAction(stringResource(R.string.pkg_install), onInstallBasePkg, !pkgInstallBusy, Modifier.weight(1f))
+                PkgAction(stringResource(R.string.pkg_update), onInstallUpdatePkg, !pkgInstallBusy, Modifier.weight(1f))
+            }
         }
         if (pkgInstallMessage != null) {
             Text(pkgInstallMessage, color = LauncherColors.textMuted, fontSize = 12.sp)
         }
         Spacer(Modifier.height(16.dp))
-        Text(if (pt) "Diagnóstico" else "Diagnostics", color = LauncherColors.gold, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             PkgAction(stringResource(R.string.view_logs), {
                 val preview = listOf("launcher.log", "android-game.log", "pipeline-precompile.log", "previous-game.log", "first-build.log")
@@ -120,6 +126,7 @@ internal fun HomeScreen(
 private fun PkgAction(label: String, action: () -> Unit, enabled: Boolean, modifier: Modifier = Modifier) {
     Text(
         text = label,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         color = if (enabled) LauncherColors.textPrimary else LauncherColors.textMuted,
         fontSize = 13.sp,
         fontWeight = FontWeight.Bold,
@@ -139,20 +146,20 @@ private fun currentUpdateDir(context: Context): String? =
     context.getSharedPreferences("gow3", Context.MODE_PRIVATE).getString("update_dir", null)
 
 @Composable
-private fun LaunchButton(onClick: () -> Unit) {
+private fun LaunchButton(onClick: () -> Unit, enabled: Boolean) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(84.dp)
+            .height(64.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(Brush.linearGradient(listOf(Color(0xFF21617C), Color(0xFF103B50), Color(0xFF21617C))))
             .border(BorderStroke(1.dp, LauncherColors.gold), RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(stringResource(R.string.launch_button), color = LauncherColors.textPrimary, fontFamily = FontFamily.Serif, fontSize = 30.sp, fontWeight = FontWeight.Black, letterSpacing = 1.3.sp)
-        Text(stringResource(R.string.start_game_button), color = LauncherColors.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.5.sp)
+        Text(stringResource(R.string.start_game_button), color = if (enabled) LauncherColors.textPrimary else LauncherColors.textMuted,
+            fontFamily = FontFamily.Serif, fontSize = 22.sp, fontWeight = FontWeight.Bold)
     }
 }

@@ -215,10 +215,7 @@ final class SettingsDialog {
         options.group("Texture filter cap","gow2018_aniso_cap",new String[]{"Game default","4×","2×","1×"},
                       new String[]{"0","4","2","1"},0);
         heading(box,"Visibility");
-        Switch visibility=options.flag("Cull invisible draws","gow2018_visibility",true);
-        Switch bounds=options.flag("Cull models outside the camera","gow2018_bounds",true);
-        bounds.setEnabled(visibility.isChecked());
-        visibility.setOnCheckedChangeListener((button,on) -> bounds.setEnabled(on));
+        options.flag("Cull invisible draws","gow2018_visibility",true);
         ScrollView scroll=new ScrollView(activity);
         scroll.addView(box);
         new AlertDialog.Builder(activity).setTitle(UiText.get(activity,"Graphics settings")).setView(scroll)

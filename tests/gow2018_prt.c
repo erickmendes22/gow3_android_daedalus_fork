@@ -268,8 +268,10 @@ int main(void) {
     *(int*)busy=163;
     runtime_memory_reserve();
     assert(early_base && early_lo<=GOW_PRT_REQUIRED_LO && early_hi>=GOW_PRT_REQUIRED_HI);
+    assert(!full_prt_window(0x2000004000ULL, GOW_PRT_REQUIRED_HI));
+    assert(!full_prt_window(GOW_PRT_REQUIRED_LO, GOW_PRT_REQUIRED_HI-16384));
     assert(!full_prt_window(0x21b0000000ULL, GOW_PRT_REQUIRED_HI));
-    assert(early_lo<=0x21a0000000ULL);
+    assert(early_lo<=0x2000000000ULL);
     uintptr_t expected=early_base;
     assert(!reserve_range(&base,GOW_PRT_SIZE,MAP_NO_OVERWRITE,PAGE));
     assert((uintptr_t)base==expected && !early_base);

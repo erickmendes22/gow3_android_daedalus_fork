@@ -49,19 +49,6 @@ internal fun ModsScreen() {
         Text(tr("Ajustes do jogo", "Game patches"), color = colors.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Text(tr("Reinicie o jogo após alterar. Resolução e limite de FPS ficam em Ajustes.",
             "Restart after changes. Resolution and frame rate are in Settings."), color = colors.textMuted)
-        Text(tr("Filtros de efeitos", "Effect filters"), color = colors.gold, fontWeight = FontWeight.Bold)
-        Toggle(tr("Filtrar efeitos translúcidos", "Filter translucent effects"), ini["gow2018_filter_alpha"] != "0") {
-            save(mapOf("gow2018_filter_alpha" to if (it) "1" else "0"))
-        }
-        Toggle(tr("Filtrar efeitos aditivos", "Filter additive effects"), ini["gow2018_filter_add"] != "0") {
-            save(mapOf("gow2018_filter_add" to if (it) "1" else "0"))
-        }
-        Toggle(tr("Filtrar faixas na cena", "Filter scene streaks"), ini["gow2018_filter_geometry"] != "0") {
-            save(mapOf("gow2018_filter_geometry" to if (it) "1" else "0"))
-        }
-        Text(tr("Os filtros podem ocultar partículas. Reinicie o jogo após alterar.",
-            "Filters may hide particles. Restart the game after changes."), color = colors.textMuted)
-
         Text(tr("Iluminação e GPU", "Lighting and GPU"), color = colors.gold, fontWeight = FontWeight.Bold)
         val balanced = ini["gow2018_readback_mode"] == "3"
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -77,8 +64,6 @@ internal fun ModsScreen() {
         Toggle(tr("VRS seletivo 2×2", "Selective 2×2 VRS"), ini["gow2018_selective_vrs55"] == "1") {
             save(mapOf("gow2018_selective_vrs55" to if (it) "1" else "0"))
         }
-        Text(tr("Usa os 14 pares seguros do R68; a expansão extra do R69 não é aplicada. Reinicie após alterar.",
-            "Uses R68’s 14 safe pairs; R69’s extra expansion is not applied. Restart after changing."), color = colors.textMuted)
         val res = ini["render_resolution"] ?: "720p"
         Text(tr("Qualidade dos modelos", "Model quality"), color = colors.gold, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -88,17 +73,8 @@ internal fun ModsScreen() {
                 }
             }
         }
-        Text(tr("Antecipa as trocas de malha em grupos compatíveis, um nível por vez. Em Mín., algumas transições ficam mais curtas e podem ficar visíveis. Reinicie o jogo.",
-            "Switches eligible groups to the next mesh earlier. Min shortens some transitions and may cause visible popping. Restart the game."), color = colors.textMuted)
-        Text(tr("Visibilidade", "Visibility"), color = colors.gold, fontWeight = FontWeight.Bold)
-        Toggle(tr("Descartar desenhos invisíveis", "Cull invisible draws"), visibility) {
-            save(mapOf("gow2018_visibility" to if (it) "1" else "0"))
-        }
-        if (visibility) Toggle(tr("Descartar modelos fora da câmera", "Cull models outside the camera"), ini["gow2018_bounds"] != "0") {
-            save(mapOf("gow2018_bounds" to if (it) "1" else "0"))
-        }
-        Text(tr("Se objetos sumirem, desligue primeiro o descarte de modelos. A predicação da GPU fica desativada.",
-            "If objects disappear, disable model culling first. GPU predication stays disabled."), color = colors.textMuted)
+        Text(tr("Qualidade menor pode tornar a troca de modelos visível.",
+            "Lower quality can make model transitions visible."), color = colors.textMuted)
         Text(tr("Reflexos e iluminação", "Reflections and lighting"), color = colors.gold, fontWeight = FontWeight.Bold)
         Toggle(tr("Desativar espelhos e SSR", "Disable mirrors and SSR"), noMirrors) {
             save(mapOf("gow2018_no_mirrors" to if (it) "1" else "0"))
@@ -134,6 +110,20 @@ internal fun ModsScreen() {
         }
         Toggle(tr("Desativar névoa volumétrica", "Disable volumetric fog"), fogOff) {
             save(mapOf("gow2018_fog_off" to if (it) "1" else "0"))
+        }
+        Text(tr("Filtros de efeitos", "Effect filters"), color = colors.gold, fontWeight = FontWeight.Bold)
+        Toggle(tr("Filtrar efeitos translúcidos", "Filter translucent effects"), ini["gow2018_filter_alpha"] != "0") {
+            save(mapOf("gow2018_filter_alpha" to if (it) "1" else "0"))
+        }
+        Toggle(tr("Filtrar efeitos aditivos", "Filter additive effects"), ini["gow2018_filter_add"] != "0") {
+            save(mapOf("gow2018_filter_add" to if (it) "1" else "0"))
+        }
+        Toggle(tr("Filtrar faixas na cena", "Filter scene streaks"), ini["gow2018_filter_geometry"] != "0") {
+            save(mapOf("gow2018_filter_geometry" to if (it) "1" else "0"))
+        }
+        Text(tr("Os filtros podem ocultar partículas.", "Filters may hide particles."), color = colors.textMuted)
+        Toggle(tr("Descartar desenhos invisíveis", "Cull invisible draws"), visibility) {
+            save(mapOf("gow2018_visibility" to if (it) "1" else "0"))
         }
         Text(tr("Patches adicionais", "Additional patches"), color = colors.gold, fontWeight = FontWeight.Bold)
         Toggle(stringResource(R.string.gow2018_low), low) { save(mapOf("gow2018_low" to if (it) "1" else "0")) }
