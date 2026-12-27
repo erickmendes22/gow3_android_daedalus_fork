@@ -9,9 +9,10 @@ class Renderer102(unittest.TestCase):
         folder = pathlib.Path(__file__).resolve().parents[1] / "gpu/shadps4/video_core/renderer_vulkan"
         source = (folder / "vk_rasterizer.cpp").read_text()
         state = source.split("void Rasterizer::EmitVertexBuffers() {", 1)[1]
-        state = state[state.index("    bool sendLayout="):state.index("    scheduler.ReserveRecordData(")]
+        state = state[state.index("    Gow109::Range changed"):state.index("    scheduler.ReserveRecordData(")]
         program = r"""
 #include "gow57_schedule.h"
+#include "gow109_draw.h"
 #include <cassert>
 #include <random>
 using namespace Gow57;

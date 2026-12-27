@@ -124,9 +124,9 @@
 +            std::memcpy(out, ring.data(), ring.size() * sizeof(RingBinding));
 +            out += ring.size() * sizeof(RingBinding);
 +        }
-         std::memcpy(out, stage->user_data.data(), stage->user_data.size_bytes());
-         std::memcpy(out + stage->user_data.size_bytes(), stage->flattened_ud_buf.data(),
-                     stage->flattened_ud_buf.size() * sizeof(u32));
+         header.flat_offset = Gow109::FlatOffset(stage->user_data.data(), header.ud_size,
+                                               stage->flattened_ud_buf.data(), header.flat_size);
+         if (header.flat_offset) std::memcpy(out, stage->user_data.data(), stage->user_data.size_bytes());
 @@ -1127,6 +1130,8 @@
                  (draw_pipe->drains - last_drains) / seconds,
                  100.0 * (draw_pipe->drain_cycles - last_drain_cycles) / cycles,

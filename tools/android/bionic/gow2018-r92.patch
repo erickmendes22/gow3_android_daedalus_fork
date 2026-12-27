@@ -277,7 +277,7 @@ index 2fe15a1..8de8015 100644
 +    const auto predicate_state = predication.CapturePredicate(false);
      const bool bind_compute = scheduler.NeedGowCompute(handle,
          (cs.pgm_hash == 0x3961879c || cs.pgm_hash == 0x4939957c ||
-          cs.pgm_hash == 0xe691125b) && bound_images.empty() && !probe17.trace && !FrameCapture::Active());
+          cs.pgm_hash == 0xe691125b || cs.pgm_hash == 0x4cce254e) && bound_images.empty() && !probe17.trace && !FrameCapture::Active());
 @@ -1860,7 +1899,7 @@ void Rasterizer::DispatchIndirectRecord(const ComputePipeline* pipeline, VAddr a
      const vk::Pipeline handle = pipeline->Handle();
      const vk::Buffer args = buffer->Handle();

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "gow109_draw.h"
 #include "gow88_output.h"
 #include "video_core/gow_graphics_log.h"
 #include <bit>
@@ -721,7 +722,7 @@ struct PacketStage {
     u32 ud_size;
     u32 flat_size;
     u32 num_ring;
-    u32 pad;
+    u32 flat_offset;
 };
 constexpr u32 AlignPacket(u32 size) {
     return (size + 7) & ~7u;
@@ -1000,11 +1001,12 @@ void Rasterizer::PostDraw(const Pipeline* pipeline, const PreparedDraw* used_pre
         out += sizeof(PacketStage);
         std::memcpy(out, ring.data(), ring.size() * sizeof(RingBinding));
         out += ring.size() * sizeof(RingBinding);
-        std::memcpy(out, stage->user_data.data(), stage->user_data.size_bytes());
-        std::memcpy(out + stage->user_data.size_bytes(), stage->flattened_ud_buf.data(),
-                    stage->flattened_ud_buf.size() * sizeof(u32));
-        out += AlignPacket(u32(stage->user_data.size() + stage->flattened_ud_buf.size()) *
-                           sizeof(u32));
+        header.flat_offset = Gow109::FlatOffset(stage->user_data.data(), header.ud_size,
+                                              stage->flattened_ud_buf.data(), header.flat_size);
+        if (header.flat_offset) std::memcpy(out, stage->user_data.data(), stage->user_data.size_bytes());
+        if (header.flat_size) std::memcpy(out + header.flat_offset * sizeof(u32),
+                                         stage->flattened_ud_buf.data(), header.flat_size * sizeof(u32));
+        out += AlignPacket((header.flat_offset + header.flat_size) * sizeof(u32));
     }
     if (cs) {
         std::memcpy(out, cs, sizeof(AmdGpu::ComputeProgram));
@@ -1077,9 +1079,9 @@ void Rasterizer::RunDrawPacket(void* context, const u8* data, u32 size) {
                                stage.num_ring};
         in += stage.num_ring * sizeof(RingBinding);
         const auto* words = reinterpret_cast<const u32*>(in);
-        Shader::Info::ud_snapshots[i] = {stage.info, words, stage.ud_size, words + stage.ud_size,
+        Shader::Info::ud_snapshots[i] = {stage.info, words, stage.ud_size, words + stage.flat_offset,
                                          stage.flat_size, stage.pgm_base};
-        in += AlignPacket((stage.ud_size + stage.flat_size) * sizeof(u32));
+        in += AlignPacket((stage.flat_offset + stage.flat_size) * sizeof(u32));
     }
     Shader::Info::num_ud_snapshots = packet.num_stages;
     self.num_ring_stages = packet.num_stages;
@@ -2192,6 +2194,7 @@ void Rasterizer::EmitVertexBuffers() {
     auto& v = vertex_binds;
     const bool dynamic_input = instance.IsVertexInputDynamicState();
     const u32 num_buffers = v.num_buffers;
+    Gow109::Range changed{0,num_buffers};
     bool sendLayout=dynamic_input;
     bool sendStreams=num_buffers!=0;
     if (dynamic_input) {
@@ -2200,19 +2203,12 @@ void Rasterizer::EmitVertexBuffers() {
         const bool valid=epoch==vertex_epoch102;
         auto& prev=last_vertex102;
         sendLayout=!valid || prev.bindings!=v.bindings || prev.attributes!=v.attributes;
-        sendStreams=num_buffers && (!valid || num_buffers!=prev.num_buffers ||
-            prev.host_buffers!=v.host_buffers || prev.host_offsets!=v.host_offsets ||
-            prev.host_sizes!=v.host_sizes);
+        changed=Gow109::UpdateStreams(prev,v,valid);
+        sendStreams=changed.count!=0;
         if (sendLayout) {
             prev.bindings=v.bindings;
             prev.attributes=v.attributes;
         }
-        if (sendStreams) {
-            prev.host_buffers=v.host_buffers;
-            prev.host_offsets=v.host_offsets;
-            prev.host_sizes=v.host_sizes;
-        }
-        prev.num_buffers=num_buffers;
         vertex_epoch102=epoch;
         skipped_layout102+=!sendLayout;
         skipped_streams102+=num_buffers && !sendStreams;
@@ -2224,8 +2220,8 @@ void Rasterizer::EmitVertexBuffers() {
         if (!sendLayout && !sendStreams) return;
     }
     scheduler.ReserveRecordData(
-        v.bindings.size() * sizeof(v.bindings[0]) + v.attributes.size() * sizeof(v.attributes[0]) +
-        num_buffers * (sizeof(vk::Buffer) + 3 * sizeof(vk::DeviceSize)) + 128);
+        (sendLayout ? v.bindings.size()*sizeof(v.bindings[0]) + v.attributes.size()*sizeof(v.attributes[0]) : 0) +
+        changed.count * (sizeof(vk::Buffer) + (dynamic_input ? 2 : 3) * sizeof(vk::DeviceSize)) + 128);
     if (sendLayout) {
         scheduler.Record([bindings = scheduler.RecordData(std::span<const vk::VertexInputBindingDescription2EXT>{v.bindings.data(), v.bindings.size()}),
                           attributes = scheduler.RecordData(std::span<const vk::VertexInputAttributeDescription2EXT>{
@@ -2237,14 +2233,14 @@ void Rasterizer::EmitVertexBuffers() {
     if (!sendStreams) {
         return;
     }
-    const auto buffers = scheduler.RecordData(std::span<const vk::Buffer>{v.host_buffers.data(), num_buffers});
-    const auto offsets = scheduler.RecordData(std::span<const vk::DeviceSize>{v.host_offsets.data(), num_buffers});
+    const auto buffers = scheduler.RecordData(std::span<const vk::Buffer>{v.host_buffers.data()+changed.first, changed.count});
+    const auto offsets = scheduler.RecordData(std::span<const vk::DeviceSize>{v.host_offsets.data()+changed.first, changed.count});
     // The Vulkan buffer is a shared arena. Limit each attribute fetch to
     // its guest stream, including when setVertexInputEXT supplies strides.
-    const auto sizes = scheduler.RecordData(std::span<const vk::DeviceSize>{v.host_sizes.data(), num_buffers});
+    const auto sizes = scheduler.RecordData(std::span<const vk::DeviceSize>{v.host_sizes.data()+changed.first, changed.count});
     if (dynamic_input) {
-        scheduler.Record([num_buffers, buffers, offsets, sizes](vk::CommandBuffer cmdbuf) {
-            cmdbuf.bindVertexBuffers2(0, num_buffers, buffers.data(), offsets.data(),
+        scheduler.Record([changed, buffers, offsets, sizes](vk::CommandBuffer cmdbuf) {
+            cmdbuf.bindVertexBuffers2(changed.first, changed.count, buffers.data(), offsets.data(),
                                       sizes.data(), nullptr);
         });
         return;

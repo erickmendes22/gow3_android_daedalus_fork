@@ -1681,9 +1681,13 @@ void TextureCache::GarbageCollectImages() {
     const auto configure = [&](bool allow_aggressive) {
         pressured = total_used_memory >= pressure_gc_memory;
         aggresive = allow_aggressive && total_used_memory >= critical_gc_memory;
-        ticks_to_destroy = aggresive ? 160 : pressured ? 80 : 16;
+        // Integrated heaps also contain large buffers. Avoid cycling recent
+        // textures at the soft threshold. Critical second pass may reclaim them.
+        static const bool mobile = std::getenv("GOW109_SURFACES") != nullptr;
+        ticks_to_destroy = mobile ? (aggresive ? 80 : pressured ? 160 : 240)
+                                  : (aggresive ? 160 : pressured ? 80 : 16);
         ticks_to_destroy = std::min(ticks_to_destroy, gc_tick);
-        num_deletions = aggresive ? 40 : pressured ? 20 : 10;
+        num_deletions = aggresive ? 40 : pressured ? 20 : mobile ? 4 : 10;
     };
     const auto clean_up = [&](ImageId image_id) {
         if (num_deletions == 0) {

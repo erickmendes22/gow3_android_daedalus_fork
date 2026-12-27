@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Included by vk_temporal_upscaler.cpp inside namespace Vulkan.
 // CUSA07408 01.35. No guest address is stable across flips or save loads.
+// Backend job markers are synchronous during RecordDispatch only.
+static thread_local GpuProfiler* gowJobs109{};
+extern "C" void Gow109FsrJob(const wchar_t* label) {
+    if (!gowJobs109 || !label || !*label) return;
+    std::string text{"FSR109 job "};
+    for (unsigned i=0;i<80 && label[i];++i)
+        text.push_back(label[i]>=32 && label[i]<=126 ? char(label[i]) : '?');
+    gowJobs109->Mark(0xF509000000000000ull ^ std::hash<std::string>{}(text),
+                     [&]{return text;});
+}
+
 void TemporalUpscaler::GowVelocity(std::span<const VideoCore::ImageId> images) {
     gow_uv = {};
     if (!gow_order.composite || !gow_scene.id || !gow_depth.id) return;
@@ -165,17 +176,32 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
                         vk::AccessFlagBits2::eShaderRead);
     runtime.FlushBarriers();
     auto cmd = scheduler.CommandBuffer();
-    const auto barrier = [&](vk::Image image, vk::ImageLayout from, vk::ImageLayout to,
+    const auto transition109 = [&](vk::Image image, vk::ImageLayout from, vk::ImageLayout to,
                              vk::AccessFlags2 dst_access) {
-        const vk::ImageMemoryBarrier2 b{
+        return vk::ImageMemoryBarrier2{
             .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
             .srcAccessMask = vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite,
             .dstStageMask = vk::PipelineStageFlagBits2::eAllCommands,
             .dstAccessMask = dst_access, .oldLayout = from, .newLayout = to, .image = image,
             .subresourceRange = {vk::ImageAspectFlagBits::eColor,0,1,0,1},
         };
+    };
+    const auto barrier = [&](vk::Image image, vk::ImageLayout from, vk::ImageLayout to,
+                             vk::AccessFlags2 access) {
+        auto b = transition109(image,from,to,access);
         cmd.pipelineBarrier2({.imageMemoryBarrierCount=1,.pImageMemoryBarriers=&b});
     };
+    auto* timing = GpuProfiler::Get();
+    if (timing && !timing->Records(&scheduler)) timing = nullptr;
+    if (timing && ![]<class P>(P* p) {
+        if constexpr (requires { p->Sampling(); }) return p->Sampling();
+        else return true;
+    }(timing)) timing = nullptr;
+    const u64 previous = timing ? timing->Current() : 0;
+    auto mark109 = [&](u64 id,const char* label) {
+        if (timing) timing->Mark(0xF509000000000000ull + id,[label]{return std::string(label);});
+    };
+    mark109(1,"FSR109 decode");
     const auto general = vk::ImageLayout::eGeneral;
     const auto undefined = vk::ImageLayout::eUndefined;
     const auto output = vk::Image(output_image);
@@ -194,16 +220,18 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute,*gow_decode);
     cmd.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute,*gow_decode_layout,0,writes);
     cmd.dispatch((w+7)/8,(h+7)/8,1);
+    auto rgbLayout = general;
     if (Capture106::decoded.load(std::memory_order_relaxed)) {
         const auto src = vk::ImageLayout::eTransferSrcOptimal;
         barrier(rgb,general,src,vk::AccessFlagBits2::eTransferRead);
         Capture106::Save(instance,scheduler,cmd,rgb,src,vk::Format::eR16G16B16A16Sfloat,
                          w,h,true,"input",frame_id+1,true);
-        barrier(rgb,src,general,vk::AccessFlagBits2::eShaderRead);
-    } else {
-        barrier(rgb,general,general,vk::AccessFlagBits2::eShaderRead);
+        rgbLayout = src;
     }
-    barrier(output,undefined,general,vk::AccessFlagBits2::eShaderWrite);
+    const std::array transitions109{
+        transition109(rgb,rgbLayout,general,vk::AccessFlagBits2::eShaderRead),
+        transition109(output,undefined,general,vk::AccessFlagBits2::eShaderWrite)};
+    cmd.pipelineBarrier2({.imageMemoryBarrierCount=2,.pImageMemoryBarriers=transitions109.data()});
     const auto read = [&](VideoCore::Image* im, vk::ImageAspectFlagBits aspect) {
         return Describe(im->GetImage(),im->info.pixel_format,w,h,im->usage_flags,aspect,
                         FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
@@ -252,18 +280,25 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
             if (issues) PrintIssues("GOW2018 FSR",issues);
             return !issues;
         }, [&] {
-            return ffxVkPortableUpscaleContextRecordDispatch(context,&info) == FFX_VK_PORTABLE_OK;
+            mark109(2,"FSR109 reconstruction");
+            gowJobs109 = timing;
+            const auto status = ffxVkPortableUpscaleContextRecordDispatch(context,&info);
+            gowJobs109 = nullptr;
+            return status == FFX_VK_PORTABLE_OK;
         })) {
+        if (timing) timing->Resume(previous);
         std::fprintf(stderr,"GOW2018 FSR dispatch failed, restoring guest presentation\n");
         failed = true;
         return;
     }
+    mark109(3,"FSR109 output transition and capture");
     // Format conversion only, never scale twice. Preserve 10-bit encoded
     // color for the guest HUD and the presenter's existing sRGB decode.
     const auto display = vk::Image(out.image);
     barrier(output,general,vk::ImageLayout::eTransferSrcOptimal,vk::AccessFlagBits2::eTransferRead);
     out.capture106 = Capture106::Save(instance,scheduler,cmd,output,vk::ImageLayout::eTransferSrcOptimal,
         vk::Format::eR16G16B16A16Sfloat,ow,oh,true,"fsr31",info.frameId+1) ? info.frameId+1 : 0;
+    mark109(4,"FSR109 FP16 to display");
     barrier(display,undefined,vk::ImageLayout::eTransferDstOptimal,vk::AccessFlagBits2::eTransferWrite);
     vk::ImageBlit region{};
     region.srcSubresource = region.dstSubresource = vk::ImageSubresourceLayers{vk::ImageAspectFlagBits::eColor,0,0,1};
@@ -273,6 +308,7 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
     barrier(display,vk::ImageLayout::eTransferDstOptimal,general,
             vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eColorAttachmentWrite |
             vk::AccessFlagBits2::eShaderRead);
+    if (timing) timing->Resume(previous);
     out.valid = true;
     gow_hud = address;
     gow_used_uv = uv;

@@ -1809,7 +1809,7 @@ diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_gpu_profiler.cpp b/gpu/sh
 +        else if (label.starts_with("(between submissions")) gaps += ms;
 +        else if (label.starts_with("pass ") && label.find("[] depth ") != std::string::npos) depth += ms;
 +        else if (label.find("[R8G8B8A8Unorm A2B10G10R10UnormPack32 R8G8B8A8Unorm R16G16B16A16Sfloat R16G16Sfloat ]") != std::string::npos) mrt += ms;
-+        if (i >= 20 && !focus && !label.starts_with("dispatch indirect ")) continue;
++        if (i >= 20 && !focus && !label.starts_with("FSR109 ") && !label.starts_with("dispatch indirect ")) continue;
 +        std::fprintf(stderr, "  %6.3f ms/frame %5.1f/frame  %s\n", total.ms / frames,
                      double(total.segments) / frames, described[key].c_str());
      }

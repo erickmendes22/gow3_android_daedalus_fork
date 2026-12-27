@@ -18,7 +18,7 @@ mkdir -p "$TMPDIR" "$HOME/.fex-emu" "$HOME/.cache/fex-emu" "$base/user" "$base/l
 [ -f "$GOW3_CONFIG" ] || cp "$base/gow3.default.ini" "$GOW3_CONFIG"
 setting() { sed -n "s/^$1=//p" "$GOW3_CONFIG" | tail -n 1; }
 chip=$("$runtime/bin/kgsl-chip-id" 2>/dev/null || true)
-export GOW3_ANDROID_PORT=1
+export GOW3_ANDROID_PORT=1 GOW109_SURFACES=1 GOW109_CACHE=1
 # One immutable selection for both cache warmup and game startup.
 resolution=$(setting render_resolution)
 unset GOW2018_FSR GOW3_RENDER_RES GOW3_OUTPUT_RES GOW2018_FSR_PRESET
@@ -104,6 +104,7 @@ if { [ "$action" = game ] || [ "$action" = precompile ]; } && [ "$turnip" = cust
            grep -Fq "Host fault (signal 11) in $custom+" "$previous" &&
            grep -Fq "Exit 139" "$previous" &&
            ! grep -Fq 'GOW2018 buffers:' "$previous"; then
+            unset GOW109_CACHE
             mkdir -p "$gpu_root"
             if grep -Fq "GOW2018 GPU recovery: level=1 driver=$driver_key" "$previous"; then
                 : > "$gpu_root/cold"
@@ -118,6 +119,7 @@ if { [ "$action" = game ] || [ "$action" = precompile ]; } && [ "$turnip" = cust
             mkdir -p "$GOW3_GPU_USER_DIR" "$MESA_SHADER_CACHE_DIR"
         fi
         if [ "$level" = 2 ]; then
+            unset GOW109_CACHE
             # Never warm caches that the selected recovery mode bypasses.
             if [ "$action" = precompile ]; then
                 echo "Offline preparation skipped: cold recovery active"

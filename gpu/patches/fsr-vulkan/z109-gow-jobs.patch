@@ -1,0 +1,21 @@
+--- a/upstream/ffx-1.1.4/sdk/src/backends/vk/ffx_vk.cpp
++++ b/upstream/ffx-1.1.4/sdk/src/backends/vk/ffx_vk.cpp
+@@ -1167,6 +1167,9 @@
+ }
+ #endif  // _WIN32
+-
++// Optional Android profiling callback, linked by the host renderer.
++#if defined(__ANDROID__)
++extern "C" void Gow109FsrJob(const wchar_t*) __attribute__((weak));
++#endif
+ void beginMarkerVK(BackendContext_VK* backendContext, VkCommandBuffer commandBuffer, const wchar_t* label)
+ {
+     if(backendContext->vkFunctionTable.vkCmdBeginDebugUtilsLabelEXT == nullptr)
+@@ -4292,4 +4295,7 @@
+         // If we have a label for the job, drop a marker for it
+         if (gpuJob->jobLabel[0]) {
++#if defined(__ANDROID__)
++            if (Gow109FsrJob) Gow109FsrJob(gpuJob->jobLabel);
++#endif
+             beginMarkerVK(backendContext, vkCommandBuffer, gpuJob->jobLabel);
+         }

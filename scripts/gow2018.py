@@ -70,11 +70,12 @@ def plan(fps, resolution, low, fog="0", shadows="all", reflections="auto", ssr="
         for at in (0xe6667,0xe667b):
             yield at,word(1080),word(h)
         yield 0xe66de,b'\xbf'+word(1920),b'\xbf'+word(w)
-        if resolution == '720p' or os.getenv('GOW2018_FSR') == '1':
+        if (resolution == '720p' or os.getenv('GOW2018_FSR') == '1' or
+                os.getenv('GOW109_SURFACES') == '1'):
             # CUSA07408 01.35 fixed-size mirror and opaque refraction pairs.
             # Change only width and height, preserving format, flags and names.
             rw,rh = (w,h) if reflections == 'auto' else (512,288) if reflections == '288p' else MODES[reflections]
-            if os.getenv("GOW2018_FSR") == "1" and rw > w:
+            if rw > w or rh > h:
                 rw,rh = w,h
             for at in (0x10097e0, 0x1009800, 0x1009820, 0x1009840):
                 yield at, struct.pack('<II',1920,1080), struct.pack('<II',rw,rh)
@@ -183,7 +184,12 @@ def build(game,out,fps,resolution,low,fog="0",shadows="all",reflections="auto", 
                 if f.read(len(old)) != old:
                     raise ValueError(f'Original bytes mismatch at RVA {at:#x}')
             data.extend(struct.pack('<QQ',at,len(new))+new)
-    print(f'GOW62 eboot reflections_requested={reflections} applied={reflections if resolution == "720p" or os.getenv("GOW2018_FSR") == "1" else "auto"} main={resolution} AO={ao} SSR={ssr if ao == "1" else "0"}')
+    surfaces = {at: struct.unpack('<II', new) for at, _, new in writes
+                if at in (0x10097e0, 0x1009800, 0x1009820, 0x1009840)}
+    rw, rh = surfaces.get(0x1009800, (1920,1080))
+    print(f'GOW109 refraction={rw}x{rh} patched={len(surfaces)}')
+    applied = f'{rh}p' if surfaces else 'auto'
+    print(f'GOW62 eboot reflections_requested={reflections} applied={applied} main={resolution} AO={ao} SSR={ssr if ao == "1" else "0"}')
     print(f'GOW93 reflection_pass=preserved mirrors_ssr_off={int(no_reflections)}')
     print(f'GOW86 model_lod={model}')
     print(f'GOW63 eboot DOF_camera={dof}')

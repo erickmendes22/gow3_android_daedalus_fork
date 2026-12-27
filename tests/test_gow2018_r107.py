@@ -51,4 +51,10 @@ int main(int argc, char** argv) {
         s = (VK/'gow2018_fsr.inc').read_text()
         self.assertLess(s.index('"input"'), s.index('ffxVkPortableUpscaleContextRecordDispatch'))
         self.assertLess(s.index('ffxVkPortableUpscaleContextRecordDispatch'), s.index('"fsr31"'))
-        self.assertIn('barrier(rgb,src,general',s)
+        seq = ['auto rgbLayout = general', 'barrier(rgb,general,src', '"input"',
+               'rgbLayout = src', 'transition109(rgb,rgbLayout,general,vk::AccessFlagBits2::eShaderRead)',
+               'transition109(output,undefined,general,vk::AccessFlagBits2::eShaderWrite)',
+               '.imageMemoryBarrierCount=2,.pImageMemoryBarriers=transitions109.data()',
+               'ffxVkPortableUpscaleContextRecordDispatch']
+        offsets = [s.index(item) for item in seq]
+        self.assertEqual(offsets, sorted(offsets))

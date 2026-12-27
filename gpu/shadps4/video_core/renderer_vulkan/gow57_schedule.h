@@ -553,11 +553,20 @@ inline unsigned varyings102(std::vector<W>& w, bool fragment=false) {
     return pairs;
 }
 
+// Exact pre/post fingerprints, using the same checks for cold and warm modules.
+inline constexpr Profile87 compute109[] = {
+    {0x36a43e99u,21259,202179,0xb2a09bedf9aadaefull,0xa805b0a1e0e4bcd9ull},
+    {0x4939957cu,4519,723855,0x711434c890601ff2ull,0xe99aebbeb512928ull},
+    {0x4939957cu,4519,723855,0x5d72e4f31bcd053aull,0x3056895c2995a1b8ull},
+    {0x4939957cu,4519,723855,0xcc7ebf1b49ab98daull,0x1f91ab52d1f2c6c8ull},
+    {0x4939957cu,4519,723855,0x27260b0a35ad9422ull,0x2bab7d5c94126c38ull},
+};
 inline bool candidate(uint64_t id) {
     if(enabled() && material102(id)) return true;
     if(useSky95(id)) return true;
     if (tiles58(id)) return true;
     if(!enabled())return false;
+    if (id==0x36a43e99 || id==0x4939957c) return true;
     if (targeted87(id) || targeted90(id) || targeted91(id)) return true;
     for(auto entry:entries)if(entry.shader==id)return true;
     return false;
@@ -595,12 +604,25 @@ inline void prepareOriginal(std::vector<W>& code,uint64_t id) {
 
 inline void prepare(std::vector<W>& code,uint64_t id) {
     prepareOriginal(code,id);
+    if (enabled() && (id==0x36a43e99 || id==0x4939957c)) {
+        for (auto& row : compute109) {
+            if (!try87(code,id,row)) continue;
+            std::fprintf(stderr,"GOW109 compute=%08x mode=%u\n",W(id),row.mode);
+            break;
+        }
+    }
     const bool fragment=fragment102(code);
     if (enabled() && (material102(id) || fragment)) {
         const unsigned pairs=varyings102(code,fragment);
         static std::atomic<unsigned> reports{};
         if (pairs && reports.fetch_add(1,std::memory_order_relaxed)<12)
             std::fprintf(stderr,"GOW102 material pairs=%u shader=%08x\n",pairs,W(id));
+    }
+    // The linked fragment was measured after material varying packing.
+    if (fragment && enabled() && id==0x29d05fd1) {
+        constexpr Profile87 mrt109{0x29d05fd1u,3860,68377,0xbc9a0d1822b44841ull,0x3051a5c2bd667f05ull};
+        if (try87(code,id,mrt109))
+            std::fprintf(stderr,"GOW109 MRT shader=%08x\n",W(id));
     }
 }
 }

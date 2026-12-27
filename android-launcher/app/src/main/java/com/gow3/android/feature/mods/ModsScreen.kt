@@ -68,17 +68,27 @@ internal fun ModsScreen() {
         }
         if (noMirrors) Text(tr("Sem espelhos, o SSR também fica desligado.",
             "Turning off mirrors also disables SSR."), color = colors.textMuted)
-        if (res == "720p") {
+        val internalHeight = when (res) {
+            "720p", "fsr1080q" -> 720
+            "540p", "fsr720q", "fsr1080p" -> 540
+            "480p", "fsr720b" -> 480
+            "360p", "fsr720p" -> 360
+            else -> 0
+        }
+        if (internalHeight > 0) {
             Text(tr(if (noMirrors) "Refração" else "Reflexos e refração", if (noMirrors) "Refraction" else "Reflections and refraction"), color = colors.gold)
+            val choices = listOf(540, 360, 288).filter { it < internalHeight }.map { "${it}p" }
+            val selected = reflections.takeIf { it in choices } ?: "auto"
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                for ((value, label) in listOf("auto" to "720p", "540p" to "540p", "360p" to "360p", "288p" to "288p")) {
-                    Choice(label, reflections == value, Modifier.weight(1f)) {
+                for (value in listOf("auto") + choices) {
+                    val label = if (value == "auto") "${internalHeight}p" else value
+                    Choice(label, selected == value, Modifier.weight(1f)) {
                         save(mapOf("gow2018_reflections" to value))
                     }
                 }
             }
-            if (!noMirrors) Text(tr("Reduz as quatro superfícies de reflexo/refração. Se aparecerem artefatos, volte a 720p e reinicie.",
-                "Reduces the four reflection/refraction surfaces. If artifacts appear, restore 720p and restart."), color = colors.textMuted)
+            Text(tr("A primeira opção acompanha a resolução interna do jogo.",
+                "The first option follows the internal resolution."), color = colors.textMuted)
         }
         Toggle(tr("Oclusão de ambiente (SSAO)", "Ambient occlusion (SSAO)"), ao) {
             save(mapOf("gow2018_ao" to if (it) "1" else "0"))

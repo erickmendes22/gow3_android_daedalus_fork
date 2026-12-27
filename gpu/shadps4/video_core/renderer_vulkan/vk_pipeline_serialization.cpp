@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "gow109_recipes.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -871,6 +872,14 @@ bool PipelineCache::CheckCacheProfile() {
         return false;
     }
 
+    auto& db109 = Storage::DataBase::Instance();
+    if (!db109.IsOpened() && !EmulatorSettings.IsPipelineCacheArchived() &&
+        std::getenv("GOW109_CACHE")) {
+        if (const auto* root = std::getenv("GOW3_GPU_USER_DIR")) {
+            auto count = Gow109::Seed(root,profile);
+            if (count) std::fprintf(stderr,"GOW109 compatible recipe seed=%zu\n",count);
+        }
+    }
     Storage::DataBase::Instance().Open();
 
     // Check if cache is compatible
