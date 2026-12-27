@@ -44,13 +44,15 @@ class Stability(unittest.TestCase):
         crash = f"Host fault (signal 11) in {self.driver}+0x1\nExit 139\n"
         previous = self.logs / "previous-game.log"
         previous.write_text(crash)
-        self.assertNotIn("GOW3_GPU_USER_DIR", self.policy("precompile"))
+        normal = self.policy("precompile")
+        self.assertEqual(Path(normal["GOW3_GPU_USER_DIR"]).parent.parent, self.root / "gpu-r106")
         self.assertFalse(self.cache.exists())
         game = self.policy("game")
         self.assertTrue((self.cache / "isolated").exists())
         offline = self.policy("precompile")
         for key in ("GOW3_GPU_USER_DIR", "MESA_SHADER_CACHE_DIR"):
             self.assertEqual(game[key], offline[key])
+            self.assertNotEqual(normal[key], game[key])
         self.assertEqual(offline["GOW3_DRIVER_CACHE_LOAD"], "0")
         self.assertEqual(offline["GOW3_GPU_COMPILER_WORKERS"], "1")
         previous.write_text(f"GOW2018 GPU recovery: level=1 driver={self.key}\n" + crash)
@@ -67,9 +69,15 @@ class Stability(unittest.TestCase):
             self.assertEqual((self.logs / name).read_text(), "sentinel")
 
     def test_late_crash_does_not_disable_cache(self):
+        normal = self.policy("game")
         (self.logs / "previous-game.log").write_text(
             f"GOW2018 buffers: id=1\nHost fault (signal 11) in {self.driver}+0x1\nExit 139\n")
-        self.assertNotIn("GOW3_GPU_USER_DIR", self.policy("game"))
+        after = self.policy("game")
+        self.assertFalse(self.cache.exists())
+        for key in ("GOW3_GPU_USER_DIR", "MESA_SHADER_CACHE_DIR"):
+            self.assertEqual(normal[key], after[key])
+        for key in ("GOW3_DRIVER_CACHE", "GOW3_PIPELINE_CACHE"):
+            self.assertNotEqual(after.get(key), "0")
 
     def test_bounds_and_queries(self):
         for visible, bounds in itertools.product(("0", "1", ""), repeat=2):
