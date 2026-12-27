@@ -1,0 +1,297 @@
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_predication.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_predication.cpp
+index 368fc1b..83d65c2 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_predication.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_predication.cpp
+@@ -94,6 +94,7 @@ u64 ReadQuerySamples(vk::Device device, vk::QueryPool query_pool, std::span<cons
+             if (query_result == vk::Result::eSuccess) {
+                 samples += result;
+             } else {
++                ++samples;
+                 LOG_WARNING(Render_Vulkan, "ZPASS query {} unavailable at writeback: {}", slot,
+                             vk::to_string(query_result));
+             }
+@@ -126,7 +127,8 @@ PredicationManager::PredicationManager(const Instance& instance_, Scheduler& sch
+                       vk::BufferUsageFlagBits::eStorageBuffer |
+                           vk::BufferUsageFlagBits::eTransferDst |
+                           vk::BufferUsageFlagBits::eTransferSrc} {
+-    enabled = EmulatorSettingsImpl::Flag("GOW3_PREDICATION", false);
++    strict92 = EmulatorSettingsImpl::Flag("GOW92_VISIBILITY", false);
++    enabled = EmulatorSettingsImpl::Flag("GOW3_PREDICATION", false) && (!strict92 || supported);
+     if (!enabled) {
+         return;
+     }
+@@ -210,6 +212,11 @@ void PredicationManager::ControlZpassCounting() {
+ }
+ 
+ void PredicationManager::ResetZpassCounting() {
++    if (strict92) {
++        Disable();
++        previous92 = 0;
++        ++serial92;
++    }
+     zpass_counter = 0;
+     if (!active_queries.empty()) {
+         ReleaseQuerySlotsWhenDone(std::move(active_queries));
+@@ -228,7 +235,11 @@ void PredicationManager::DumpZpassCounters(VAddr address) {
+         .num_counter_pairs = num_counter_pairs,
+         .queries = std::move(active_queries),
+         .poisoned = active_poisoned,
++        .frame92 = frame92,
++        .begin92 = previous92,
++        .serial92 = ++serial92,
+     });
++    previous92 = address;
+     active_queries.clear();
+     active_poisoned = false;
+     records[address] = record;
+@@ -259,6 +270,15 @@ void PredicationManager::EnableFromZpass(VAddr address, bool draw_visible, bool
+     // The predicate covers the window between the begin dump (at address) and the end dump
+     // (at address + 8); the end dump captured exactly the queries recorded in between.
+     const auto it = records.find(address + sizeof(u64));
++    // GOW2018: never infer visibility from last frame's guest memory. Only
++    // accept a complete, non-empty adjacent pair explicitly used by PM4.
++    if (strict92 && (combine || !draw_visible || it == records.end() ||
++        it->second->frame92 != frame92 || it->second->serial92 != serial92 ||
++        it->second->begin92 != address || it->second->poisoned ||
++        it->second->queries.empty() || it->second->queries.size() > NumScratchQwords)) {
++        Disable();
++        return;
++    }
+     if (it == records.end()) {
+         // No live measurement window. If a previous window already resolved, the guest block
+         // holds final counters and can be read without waiting; otherwise fail open.
+@@ -284,6 +304,11 @@ void PredicationManager::EnableFromBool(VAddr address, bool is_64bit, bool draw_
+     if (!enabled) {
+         return;
+     }
++    // A boolean can represent gameplay state, not a visibility measurement.
++    if (strict92) {
++        Disable();
++        return;
++    }
+     if (!supported || address == 0) {
+         SetStatic(std::nullopt, draw_visible, combine);
+         return;
+@@ -445,7 +470,8 @@ void PredicationManager::ReleaseQuerySlotsWhenDone(std::vector<u32>&& slots) {
+ void PredicationManager::ResolveRecord(const DumpRecord& record) {
+     const auto device = instance.GetDevice();
+     const u64 samples = ReadQuerySamples(device, *query_pool, record.queries);
+-    zpass_counter += samples;
++    // Never offer a failed or incomplete measurement as an occluded result.
++    zpass_counter += strict92 && (record.poisoned || record.queries.empty()) ? 1 : samples;
+     WriteGuestCounters(record.address, zpass_counter);
+ }
+ 
+@@ -508,7 +534,7 @@ void PredicationManager::BuildFromQueries(const std::vector<u32>& queries, bool
+                                           bool combine) {
+     scheduler.EndRendering();
+ 
+-    if (queries.size() == 1 && !combine) {
++    if (!strict92 && queries.size() == 1 && !combine) {
+         // Fast path for the canonical one-proxy-draw window: copy the low 32 bits of the query
+         // result straight into the predicate slot. A non-zero sample count means visible, so no
+         // reduction pass is needed; a count of exactly 2^32 is not reachable in practice.
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_predication.h b/gpu/shadps4/video_core/renderer_vulkan/vk_predication.h
+index 5dbb79b..ac46a0d 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_predication.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_predication.h
+@@ -64,6 +64,16 @@ public:
+ 
+     /// Handles PIXEL_PIPE_STAT_CONTROL: toggles perfect ZPASS sample counting.
+     void ControlZpassCounting();
++    void NewFrame92() {
++        if (!strict92) return;
++        Disable();
++        ++frame92;
++        previous92 = 0;
++        if (!active_queries.empty()) active_poisoned = true;
++    }
++    void Incomplete92() {
++        if (strict92 && counting_enabled) active_poisoned = true;
++    }
+ 
+     /// Handles PIXEL_PIPE_STAT_RESET: clears the accumulated ZPASS sample counter.
+     void ResetZpassCounting();
+@@ -93,7 +103,8 @@ public:
+     }
+ 
+     /// Snapshot of the current predicate for a draw about to be handed to the recording thread.
+-    PredicateState CapturePredicate() const {
++    PredicateState CapturePredicate(bool safe_draw = true) const {
++        if (strict92 && !safe_draw) return {};
+         return {.gpu_active = mode == Mode::Gpu, .slot = gpu_slot, .inverted = gpu_inverted};
+     }
+ 
+@@ -121,6 +132,9 @@ private:
+         u32 num_counter_pairs{};
+         std::vector<u32> queries;
+         bool poisoned{};
++        u64 frame92{};
++        VAddr begin92{};
++        u64 serial92{};
+     };
+ 
+     std::optional<u32> AcquireQuerySlot();
+@@ -148,6 +162,10 @@ private:
+     VideoCore::BufferCache& buffer_cache;
+     bool enabled{}; ///< GOW3_PREDICATION
+     bool supported{};
++    bool strict92{};
++    u64 frame92{1};
++    u64 serial92{};
++    VAddr previous92{};
+ 
+     // ZPASS sample counting.
+     static constexpr u32 QueryPoolSize = 4096;
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+index 2fe15a1..8de8015 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -1232,6 +1232,31 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset, const PreparedDraw* pre
+     DrawRecord(pipeline, used_prepared, is_indexed, index_offset, pred);
+ }
+ 
++// R92: use the final dynamic state, including guest windows and proxy scaling.
++// Re-evaluate every draw. No shader blacklist, feedback timer or previous-frame state.
++template <typename Scissors>
++static bool Empty92(const Scissors& scissors, u32 width, u32 height) {
++    if (scissors.empty() || !width || !height) return false;
++    for (const auto& rect : scissors) {
++        if (rect.offset.x < 0 || rect.offset.y < 0) return false;
++        if (rect.extent.width && rect.extent.height &&
++            u32(rect.offset.x) < width && u32(rect.offset.y) < height) return false;
++    }
++    return true;
++}
++
++static bool ReadOnly92(const GraphicsPipeline* pipeline) {
++    for (const auto* stage : pipeline->GetStages()) {
++        if (!stage) continue;
++        if (stage->translation_failed || stage->has_storage_images ||
++            (stage->sw_stage != Shader::SwStage::Vertex &&
++             stage->sw_stage != Shader::SwStage::Fragment)) return false;
++        for (const auto& b : stage->buffers) if (b.is_written) return false;
++        for (const auto& i : stage->images) if (i.is_written) return false;
++    }
++    return true;
++}
++
+ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw* used_prepared,
+                             bool is_indexed, u32 index_offset, const DrawPredication& pred) {
+     if (DrawPipe::OnStageB()) {
+@@ -1403,6 +1428,11 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
+         draw_jitter = upscaler->Jitter();
+     }
+     UpdateDynamicState(pipeline, is_indexed);
++    static const bool visible92 = EmulatorSettingsImpl::Flag("GOW92_VISIBILITY", false);
++    const bool empty92 = visible92 && Empty92(scheduler.GetDynamicState().scissors,
++                                              state.width, state.height);
++    const bool skip92 = empty92 && !FrameCapture::Active() && !probe17.trace &&
++                        ReadOnly92(pipeline);
+ #ifdef __ANDROID__
+     if (state.num_color_attachments == 0 && !state.depth_stencil_attachment.image_view &&
+         pipeline->GetStage(Shader::SwStage::Vertex).pgm_hash == 0x7beef78d &&
+@@ -1413,7 +1443,8 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
+     if (probe17.trace) ProbePass(pipeline, false, true);
+     MarkPass(pipeline, state);
+     const auto zpass_query = predication.PrepareDrawQuery();
+-    const auto predicate_state = predication.CapturePredicate();
++    const auto predicate_state = predication.CapturePredicate(
++        !pred.predicated || (!zpass_query && !FrameCapture::Active() && ReadOnly92(pipeline)));
+     scheduler.BeginRendering(state);
+     // R60: BeginRendering may invalidate R59F's descriptor/push cache.
+     // Bind after that transition so the first draw seeds the correct scope.
+@@ -1443,7 +1474,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
+     const vk::Pipeline handle=alt59 && candidate59 && (!sampled59 || timer59->Vertex59()) ?
+         alt59 : pipeline->Handle();
+     const bool need_bind = scheduler.NeedGowBind(handle, square);
+-    auto* detail49 = GpuProfiler::Detail();
++    auto* detail49 = skip92 ? nullptr : GpuProfiler::Detail();
+     if (detail49) {
+         const auto* frag49=pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
+         const auto& vert49=pipeline->GetStage(Shader::SwStage::Vertex);
+@@ -1457,6 +1488,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
+     }
+     scheduler.Record([=, this](vk::CommandBuffer cmdbuf) {
+         const auto draw = [&] {
++            if (skip92) return;
+             if (is_indexed) {
+                 cmdbuf.drawIndexed(num_indices, num_instances, 0, s32(first_vertex),
+                                    first_instance);
+@@ -1581,6 +1613,7 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
+     const bool filtered=(group==1 && filterAlpha) || (group==2 && filterAdd) ||
+                         (filterGeometry && badGeometry);
+     if (filtered) {
++        predication.Incomplete92();
+         auto& skipped=badGeometry ? GowGraphicsLog::skipGeometry :
+                       group==1 ? GowGraphicsLog::skipAlpha : GowGraphicsLog::skipAdd;
+         skipped.fetch_add(1,std::memory_order_relaxed);
+@@ -1641,6 +1674,11 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
+         draw_jitter = upscaler->Jitter();
+     }
+     UpdateDynamicState(pipeline, is_indexed);
++    static const bool visible92 = EmulatorSettingsImpl::Flag("GOW92_VISIBILITY", false);
++    const bool empty92 = visible92 && Empty92(scheduler.GetDynamicState().scissors,
++                                              state.width, state.height);
++    const bool skip92 = empty92 && !FrameCapture::Active() && !probe17.trace &&
++                        ReadOnly92(pipeline);
+     if (probe17.trace) {
+         ProbePass(pipeline, true, true);
+         if (group || vs.pgm_hash==0xe8a67d22ULL)
+@@ -1649,7 +1687,8 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
+     }
+     MarkPass(pipeline, state);
+     const auto zpass_query = predication.PrepareDrawQuery();
+-    const auto predicate_state = predication.CapturePredicate();
++    const auto predicate_state = predication.CapturePredicate(
++        !pred.predicated || (!zpass_query && !FrameCapture::Active() && ReadOnly92(pipeline)));
+     scheduler.BeginRendering(state);
+     // R60: BeginRendering may invalidate R59F's descriptor/push cache.
+     // Bind after that transition so the first draw seeds the correct scope.
+@@ -1663,9 +1702,9 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
+     const u64 args_offset = base;
+     const vk::Buffer counts = count_address != 0 ? count_buffer->Handle() : vk::Buffer{};
+     const u64 counts_offset = count_address != 0 ? count_offset : 0;
+-    const bool need_bind = !filtered && scheduler.NeedGowBind(handle, square);
++    const bool need_bind = !filtered && !skip92 && scheduler.NeedGowBind(handle, square);
+     auto* detail49 = GpuProfiler::Detail();
+-    if (filtered) detail49=nullptr;
++    if (filtered || skip92) detail49=nullptr;
+     if (detail49) {
+         const auto* frag49=pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
+         const auto& vert49=pipeline->GetStage(Shader::SwStage::Vertex);
+@@ -1674,7 +1713,7 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
+     scheduler.Record([=, this](vk::CommandBuffer cmdbuf) {
+         predication.BeginDraw(cmdbuf, zpass_query, pred.predicated, predicate_state);
+         for (const vk::Pipeline bound : {handle, square}) {
+-            if (filtered) break;
++            if (filtered || skip92) break;
+             if (!bound) {
+                 break;
+             }
+@@ -1782,7 +1821,7 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline, const DrawPredi
+     if (FrameCapture::Active()) {
+         FrameCapture::Dispatch(cs.pgm_hash, dim_x, dim_y, dim_z);
+     }
+-    const auto predicate_state = predication.CapturePredicate();
++    const auto predicate_state = predication.CapturePredicate(false);
+     const bool bind_compute = scheduler.NeedGowCompute(handle,
+         (cs.pgm_hash == 0x3961879c || cs.pgm_hash == 0x4939957c ||
+          cs.pgm_hash == 0xe691125b) && bound_images.empty() && !probe17.trace && !FrameCapture::Active());
+@@ -1860,7 +1899,7 @@ void Rasterizer::DispatchIndirectRecord(const ComputePipeline* pipeline, VAddr a
+     const vk::Pipeline handle = pipeline->Handle();
+     const vk::Buffer args = buffer->Handle();
+     const u64 args_offset = base;
+-    const auto predicate_state = predication.CapturePredicate();
++    const auto predicate_state = predication.CapturePredicate(false);
+     auto* detail49 = GpuProfiler::Detail();
+     if (detail49) detail49->Open({pipeline->GetStage(Shader::SwStage::Compute).pgm_hash,0,0,Gow49::ComputeIndirect,0,0,
+         u32(CsRegs().num_thread_x.full),u32(CsRegs().num_thread_y.full),u32(CsRegs().num_thread_z.full)});
+@@ -4268,6 +4307,7 @@ void Rasterizer::MarkPass(const GraphicsPipeline* pipeline, const RenderState& s
+ }
+ 
+ void Rasterizer::NoteFrameStart() {
++    predication.NewFrame92();
+     if (auto* profiler = GpuProfiler::Get()) {
+         profiler->BeginFrame();
+     }

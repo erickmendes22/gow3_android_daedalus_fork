@@ -5,6 +5,7 @@ https://github.com/JICA98/Bachata-S4/releases/tag/v0.2.8
 Source SHA-256: 4bd6dfb7a0ee58d8d2f26d63461de99bc0134d6aae20e769b71293c56bd835ee
 """
 import hashlib
+import os
 from pathlib import Path
 import struct
 import sys
@@ -143,11 +144,27 @@ def verify_link(boot,start):
     if op != b'\xff\x25' or len(targets)!=1 or names[targets[0]] != b'CBiu4mCE1DA#libSceVideoOut':
         raise ValueError('Expected sceVideoOutSetFlipRate')
 
+def reflections_off92():
+    # CUSA07408 01.35. Keep the native mirror-active byte at its reset
+    # value. Model selection, mirror stencil/geometry/env-map scheduling
+    # and the per-view constants all consult 0x253ac6c.
+    yield 0xfb0af, bytes.fromhex('c605b6fb430201'), bytes.fromhex('c605b6fb430200')
+    # Omit ReflectionPass (0x48) and its matching WaitForReflectionPass
+    # (0x49) together in the pass list. Both call 0x338210. Leave the
+    # commands between them, including other passes and their fences, intact.
+    for at, call in ((0x34d04f,'e8bcb1feff'), (0x34d17b,'e890b0feff')):
+        yield at, bytes.fromhex(call), bytes.fromhex('0f1f440000')
+
 def build(game,out,fps,resolution,low,fog="0",shadows="all",reflections="auto", ssr="1", ao="1", dof="1", model="0"):
     target = out/'patches.bin'
     target.unlink(missing_ok=True)
     verify(game/'eboot.bin')
+    no_reflections = os.getenv('GOW92_NO_MIRRORS') == '1'
+    if no_reflections:
+        ssr = '0'
     writes = list(plan(fps,resolution,low,fog,shadows,reflections,ssr,ao,dof,model))
+    if no_reflections:
+        writes.extend(reflections_off92())
     data = bytearray(struct.pack('<8sQQ',b'G3PATCH2',0,len(writes)))
     with (out/'boot-linked.bin').open('rb') as boot, (out/'eboot.elf').open('rb') as elf:
         magic,size,entry = struct.unpack('<8sQQ',boot.read(24))
@@ -168,6 +185,7 @@ def build(game,out,fps,resolution,low,fog="0",shadows="all",reflections="auto", 
                     raise ValueError(f'Original bytes mismatch at RVA {at:#x}')
             data.extend(struct.pack('<QQ',at,len(new))+new)
     print(f'GOW62 eboot reflections_requested={reflections} applied={reflections if resolution == "720p" else "auto"} main={resolution} AO={ao} SSR={ssr if ao == "1" else "0"}')
+    print(f'GOW92 reflections_off={int(no_reflections)}')
     print(f'GOW86 model_lod={model}')
     print(f'GOW63 eboot DOF_camera={dof}')
     print(f'Bachata S4 0.2.8 | 39-bit map=0x4f80000000 | fog_off={fog} shadows={shadows}')

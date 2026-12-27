@@ -38,6 +38,8 @@ internal fun ModsScreen() {
     val shadows = ini["gow2018_shadows"] ?: "sun"
     val fogOff = ini["gow2018_fog_off"] != "0"
     val low = ini["gow2018_low"] == "1"
+    val noMirrors = ini["gow2018_no_mirrors"] == "1"
+    val visibility = ini["gow2018_visibility"] != "0"
     val reflections = ini["gow2018_reflections"] ?: "auto"
     val ao = ini["gow2018_ao"] != "0"
     val dof = ini["gow2018_dof"] != "0"
@@ -102,8 +104,18 @@ internal fun ModsScreen() {
         }
         Text(tr("Afeta a carga de pixels dos passes MRT e de profundidade. O ganho real de GPU deve ser conferido com tempos do mesmo cenário no log.",
             "Changes pixel work in MRT and depth passes. Confirm actual GPU gains with same-scene timings in the log."), color = colors.textMuted, fontSize = 13.sp)
+        Toggle(tr("Descartar desenhos invisíveis", "Cull invisible draws"), visibility) {
+            save(mapOf("gow2018_visibility" to if (it) "1" else "0"))
+        }
+        Text(tr("Usa a área de desenho atual e consultas de visibilidade do jogo. Sem confirmação, mantém o desenho. Reinicie para aplicar.",
+            "Uses current scissors and game visibility queries. Uncertain draws are kept. Restart to apply."), color = colors.textMuted)
+        Toggle(tr("Desativar reflexos", "Disable reflections"), noMirrors) {
+            save(mapOf("gow2018_no_mirrors" to if (it) "1" else "0"))
+        }
+        if (noMirrors) Text(tr("Desativa SSR, espelhos e o passe de reflexão. Mantém a refração. Reinicie para aplicar.",
+            "Disables SSR, mirrors and the reflection pass. Keeps refraction. Restart to apply."), color = colors.textMuted)
         if (res == "720p") {
-            Text(tr("Reflexos e refração", "Reflections and refraction"), color = colors.gold)
+            Text(tr(if (noMirrors) "Refração" else "Reflexos e refração", if (noMirrors) "Refraction" else "Reflections and refraction"), color = colors.gold)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 for ((value, label) in listOf("auto" to "720p", "540p" to "540p", "360p" to "360p", "288p" to "288p")) {
                     Choice(label, reflections == value, Modifier.weight(1f)) {
@@ -111,13 +123,13 @@ internal fun ModsScreen() {
                     }
                 }
             }
-            Text(tr("Reduz as quatro superfícies de reflexo/refração. Se aparecerem artefatos, volte a 720p e reinicie.",
+            if (!noMirrors) Text(tr("Reduz as quatro superfícies de reflexo/refração. Se aparecerem artefatos, volte a 720p e reinicie.",
                 "Reduces the four reflection/refraction surfaces. If artifacts appear, restore 720p and restart."), color = colors.textMuted)
         }
         Toggle(tr("Oclusão de ambiente (SSAO)", "Ambient occlusion (SSAO)"), ao) {
             save(mapOf("gow2018_ao" to if (it) "1" else "0"))
         }
-        if (ao) Toggle(tr("Reflexos em espaço de tela (SSR)", "Screen-space reflections (SSR)"), ssr) {
+        if (ao && !noMirrors) Toggle(tr("Reflexos em espaço de tela (SSR)", "Screen-space reflections (SSR)"), ssr) {
             save(mapOf("gow2018_ssr" to if (it) "1" else "0"))
         }
         Toggle(tr("Profundidade de campo (DOF)", "Depth of field (DOF)"), dof) {
