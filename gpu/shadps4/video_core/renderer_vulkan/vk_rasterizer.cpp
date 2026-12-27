@@ -1794,6 +1794,14 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline, const DrawPredi
     const auto& cs = pipeline->GetStage(Shader::SwStage::Compute);
     // After the resource binding: its transfers (image uploads, downloads) mark themselves.
     const auto mark = [&] {
+        if (pipeline->Spatial111()) {
+            if (auto* profiler=GpuProfiler::Get())
+                profiler->Mark(0xF5110001ull, [&] {
+                    return fmt::format("GOW111 spatial resolve ({}x{}x{} groups)",
+                                       cs_program.dim_x,cs_program.dim_y,cs_program.dim_z);
+                });
+            return;
+        }
         if (auto* profiler = GpuProfiler::Get()) {
             profiler->Mark(cs.pgm_hash ^ 0xD15Aull, [&] {
                 return fmt::format("dispatch cs {:016x} ({}x{}x{} groups)", cs.pgm_hash,
@@ -1817,7 +1825,7 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline, const DrawPredi
     }
 
     scheduler.EndRendering();
-    mark();
+    if (cs.pgm_hash != 0x2b5ba6df) mark();
     if (probe17.trace) ProbePass(pipeline, false, true);
     pipeline->BindResources(set_writes, push_data);
     if (cs.pgm_hash == 0x2b5ba6df && upscaler->GowFsr() && !pred.predicated) {
@@ -1831,6 +1839,9 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline, const DrawPredi
             return;
         }
     }
+
+    // A fused dispatch already has its own GPU timestamp.
+    if (cs.pgm_hash == 0x2b5ba6df) mark();
 
     const vk::Pipeline handle = pipeline->Handle();
     const u32 dim_x = cs_program.dim_x, dim_y = cs_program.dim_y, dim_z = cs_program.dim_z;

@@ -58,6 +58,7 @@ int main(){
     };
     write('a',2,2000);
     assert(Gow109::Seed(folder('b'),1u)==0);
+    fs::create_directories(folder('b')/"cache/CUSA07408");
     write('c',1,1);
     auto donor=write('d',1,1426);
     assert(Gow109::Seed(folder('b'),1u)==1426);

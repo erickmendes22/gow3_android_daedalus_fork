@@ -66,6 +66,10 @@ int main(int argc, char** argv) {
             std::ofstream other(std::string(argv[argc-1])+"/fused"+std::to_string(p.w)+".spv",std::ios::binary);
             other.write(reinterpret_cast<const char*>(fused.data()),fused.size()*4);
             assert(other);
+            const auto native=Decode(p.w,p.h,false,true);
+            std::ofstream plain(std::string(argv[argc-1])+"/native"+std::to_string(p.w)+".spv",std::ios::binary);
+            plain.write(reinterpret_cast<const char*>(native.data()),native.size()*4);
+            assert(plain);
         }
         History hist;
         const auto s=p.scale();

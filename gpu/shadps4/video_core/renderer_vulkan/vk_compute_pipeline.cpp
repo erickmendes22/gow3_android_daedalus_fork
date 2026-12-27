@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <boost/container/small_vector.hpp>
+#include <cstdlib>
+#include <cstdio>
+#include "gow2018_decode.h"
 
 #include "shader_recompiler/info.h"
 #include "video_core/renderer_vulkan/vk_compute_pipeline.h"
@@ -102,6 +105,37 @@ ComputePipeline::ComputePipeline(const Instance& instance, Scheduler& scheduler,
     pipeline_layout = std::move(layout);
     SetObjectName(device, *pipeline_layout, "Compute PipelineLayout {}", debug_str);
 
+    // The EBOOT switch adjusts sharpening but still submits the temporal
+    // resolve. The final display pass needs a square-root encoded colour.
+    // Replace only this program and retain the guest bindings and barriers.
+    if (const char* size111=std::getenv("GOW111_NO_TAA"); info->pgm_hash==0x2b5ba6df && size111) {
+        unsigned w=0,h=0;
+        std::sscanf(size111,"%ux%u",&w,&h);
+        bool valid=w && h && info->buffers.size()==1 && info->images.size()==5 &&
+                   bindings.size()>=6 && instance.IsStorageImageWriteWithoutFormatEnabled();
+        for (u32 i=1;valid && i<=5;++i) {
+            const auto type=i==5 ? vk::DescriptorType::eStorageImage : vk::DescriptorType::eSampledImage;
+            valid=bindings[i].binding==i && bindings[i].descriptorCount==1 && bindings[i].descriptorType==type;
+        }
+        if (valid) {
+            const auto words=Gow2018::Decode(w,h,false,true);
+            auto shader=device.createShaderModuleUnique(vk::ShaderModuleCreateInfo{
+                .codeSize=words.size()*sizeof(u32),.pCode=words.data()});
+            if (shader.result==vk::Result::eSuccess) {
+                auto spatial=device.createComputePipelineUnique(pipeline_cache,vk::ComputePipelineCreateInfo{
+                    .stage={.stage=vk::ShaderStageFlagBits::eCompute,.module=*shader.value,.pName="main"},
+                    .layout=*pipeline_layout});
+                if (spatial.result==vk::Result::eSuccess) {
+                    pipeline=std::move(spatial.value);
+                    spatial111=true;
+                    std::fprintf(stderr,"GOW111 TAA=off spatial=1 history=0 preload=%d\n",int(preloading));
+                    return;
+                }
+            }
+        }
+        std::fprintf(stderr,"GOW111 TAA fallback layout=%d images=%zu buffers=%zu\n",
+                     int(valid),size_t(info->images.size()),size_t(info->buffers.size()));
+    }
     const vk::ComputePipelineCreateInfo compute_pipeline_ci = {
         .stage = shader_ci,
         .layout = *pipeline_layout,

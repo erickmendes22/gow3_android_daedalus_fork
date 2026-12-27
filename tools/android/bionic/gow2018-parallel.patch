@@ -1314,10 +1314,18 @@ diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shad
      if (probe17.trace) ProbePass(pipeline, true, false);
      DebugState.IncDrawCall();
  
-@@ -1668,7 +1695,20 @@
+@@ -1668,15 +1695,28 @@
      const auto& cs = pipeline->GetStage(Shader::SwStage::Compute);
      // After the resource binding: its transfers (image uploads, downloads) mark themselves.
      const auto mark = [&] {
+         if (pipeline->Spatial111()) {
+             if (auto* profiler=GpuProfiler::Get())
+                 profiler->Mark(0xF5110001ull, [&] {
+                     return fmt::format("GOW111 spatial resolve ({}x{}x{} groups)",
+                                        cs_program.dim_x,cs_program.dim_y,cs_program.dim_z);
+                 });
+             return;
+         }
 -        if (auto* profiler = GpuProfiler::Get()) {
 +        if (auto* profiler = GpuProfiler::Get(); profiler && profiler->Sampling()) {
 +            if (cs.pgm_hash == 0x3961879c) {
@@ -1342,7 +1350,7 @@ diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shad
  
 -    scheduler.EndRendering();
 +    if (scheduler.InRenderingScope()) scheduler.EndRendering();
-     mark();
+     if (cs.pgm_hash != 0x2b5ba6df) mark();
      if (probe17.trace) ProbePass(pipeline, false, true);
      pipeline->BindResources(set_writes, push_data);
 @@ -1701,12 +1741,23 @@
@@ -1809,7 +1817,7 @@ diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_gpu_profiler.cpp b/gpu/sh
 +        else if (label.starts_with("(between submissions")) gaps += ms;
 +        else if (label.starts_with("pass ") && label.find("[] depth ") != std::string::npos) depth += ms;
 +        else if (label.find("[R8G8B8A8Unorm A2B10G10R10UnormPack32 R8G8B8A8Unorm R16G16B16A16Sfloat R16G16Sfloat ]") != std::string::npos) mrt += ms;
-+        if (i >= 20 && !focus && !label.starts_with("FSR109 ") && !label.starts_with("dispatch indirect ")) continue;
++        if (i >= 20 && !focus && !label.starts_with("FSR109 ") && !label.starts_with("FSR110 ") && !label.starts_with("GOW111 spatial ") && !label.starts_with("dispatch indirect ")) continue;
 +        std::fprintf(stderr, "  %6.3f ms/frame %5.1f/frame  %s\n", total.ms / frames,
                      double(total.segments) / frames, described[key].c_str());
      }

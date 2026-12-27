@@ -521,9 +521,9 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
     ASSERT_MSG(cache_result == vk::Result::eSuccess, "Failed to create pipeline cache: {}",
                vk::to_string(cache_result));
     pipeline_cache = std::move(cache);
-    // gow3: the compiler threads always exist; the in-game menu switches async compilation live
-    // (Gow3Settings::async_shaders, GOW3_ASYNC_SHADERS at start).
-    {
+    // Mandatory synchronous draws cannot enter either async path. Avoid
+    // cloning the driver cache into idle workers on memory-limited devices.
+    if (!std::getenv("GOW2018_REQUIRE_PIPELINES") && !std::getenv("GOW3_PRECOMPILE_ONLY")) {
         // Android ARM64 (unlike the desktop benchmark rig) has heterogeneous
         // CPU cores. A full 4+2 compiler/capture pool plus the draw workers and
         // FEX can preempt the game's GPU command thread. Keep two compilation
@@ -594,11 +594,18 @@ struct PhaseTimer {
     ~PhaseTimer() { Stop(); }
 };
 struct CompileTimer {
+    const char* kind="unknown";
+    u64 key=0;
+    u64 vs=0, ps=0;
     std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
     ~CompileTimer() {
-        g_gow3_compile_ns += u64(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        const u64 elapsed111 = u64(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                    std::chrono::steady_clock::now() - start)
                                    .count());
+        g_gow3_compile_ns += elapsed111;
+        if (elapsed111 >= 2000000)
+            std::fprintf(stderr,"GOW111 slow %s key=%016llx vs=%08x ps=%08x us=%llu\n",
+                         kind,(unsigned long long)key,u32(vs),u32(ps),(unsigned long long)(elapsed111/1000));
         ++g_gow3_compiles;
     }
 };
@@ -925,7 +932,11 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
     if (is_new) {
         const auto pipeline_hash = std::hash<GraphicsPipelineKey>{}(sel.graphics_key);
         LOG_INFO(Render_Vulkan, "Compiling graphics pipeline {:#x}", pipeline_hash);
-        CompileTimer timer;
+        const auto stage111 = [&](SwStage st) -> u64 {
+            const auto* info=sel.infos[static_cast<u32>(st)];
+            return info ? info->pgm_hash : 0;
+        };
+        CompileTimer timer{"graphics",pipeline_hash,stage111(SwStage::Vertex),stage111(SwStage::Fragment)};
 
         GraphicsPipeline::SerializationSupport sdata{};
         it.value() = std::make_unique<GraphicsPipeline>(
@@ -959,7 +970,7 @@ const ComputePipeline* PipelineCache::GetComputePipeline() {
     if (is_new) {
         const auto pipeline_hash = std::hash<ComputePipelineKey>{}(compute_key);
         LOG_INFO(Render_Vulkan, "Compiling compute pipeline {:#x}", pipeline_hash);
-        CompileTimer timer;
+        CompileTimer timer{"compute",sel.infos[0]->pgm_hash};
 
         ComputePipeline::SerializationSupport sdata{};
         it.value() = std::make_unique<ComputePipeline>(instance, scheduler, desc_heap, profile,
@@ -1303,7 +1314,7 @@ vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::Runtim
     LOG_INFO(Render_Vulkan, "Compiling {} shader {:#x} {}", info.hw_stage, info.pgm_hash,
              perm_idx != 0 ? "(permutation)" : "");
     DumpShader(code, info.pgm_hash, info.hw_stage, perm_idx, "bin");
-    CompileTimer timer;
+    CompileTimer timer{"module",info.pgm_hash};
 
     const auto ir_program = Shader::TranslateProgram(code, pools, info, runtime_info, profile);
     auto spv = Shader::Backend::SPIRV::EmitSPIRV(profile, runtime_info, ir_program, binding);
@@ -1436,6 +1447,15 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
     info.pgm_base = params.Base(); // Needs to be actualized for inline cbuffer address fixup
     info.user_data = params.user_data;
     info.RefreshFlatBuf();
+    static const bool direct111 = std::getenv("GOW2018_REQUIRE_PIPELINES") != nullptr;
+    if (direct111 && program->last_used < program->modules.size()) {
+        const auto& last=program->modules[program->last_used];
+        if (last.module && last.spec.Matches111(info,runtime_info,binding)) {
+            info.AddBindings(binding);
+            return std::make_tuple(&info,last.module,last.spec.fetch_shader_data,
+                                   HashCombine(params.hash,program->last_used));
+        }
+    }
     auto spec = Shader::StageSpecialization(info, runtime_info, profile, binding);
 
     size_t perm_idx = program->modules.size();

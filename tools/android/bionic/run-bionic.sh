@@ -153,7 +153,7 @@ fi
 export GOW3_PRESENT_SOCKET="$base/present.sock"
 export GOW3_BACKGROUND_WARMUP=0
 # The companion Turnip compiler checks presence, not the value. Keep
-# exhaustive candidate selection available to the offline compiler only.
+# the same compiler policy for cache preparation and live shader misses.
 unset GOW60_DISABLE_PORTABLE GOW61_DISABLE_SEARCH GOW62_DISABLE_WORK
 # A first-use draw must be submitted even when the profile is cold. Preserve
 # cached pipelines and parallel pre-launch warmup. Never replay a lost draw.
@@ -165,7 +165,10 @@ if [ "$action" = game ]; then
     echo "GOW108 graphics: sync=1 turnipTrialSearch=off cache key=$key"
 fi
 if [ "$action" = precompile ]; then
-    echo "GOW108 offline: turnipTrialSearch=driver-default"
+    # A serial rebuild already visits each key. Avoid another search over
+    # multiple speculative IR3 variants for every single stage.
+    export GOW60_DISABLE_PORTABLE=1 GOW61_DISABLE_SEARCH=1 GOW62_DISABLE_WORK=1
+    echo "GOW111 offline: turnipTrialSearch=off serial=1 preset=$selection"
     # Offline warm-up uses Turnip serially. The last saved-cache run crashed in
     # V41 while six warm-up workers and the old driver cache were active.
     export GOW3_PARALLEL_WARMUP=0 GOW3_PIPELINE_BINARIES=0
@@ -295,6 +298,17 @@ echo 'GOW 2018 | Linking game modules'
 echo 'GOW 2018 | Checking eboot and patch locations'
 fps=$(setting fps_limit)
 low=$(setting gow2018_low)
+unset GOW111_NO_TAA
+if [ "$low" = 1 ]; then
+    case "${resolution:-720p}" in
+        720p) export GOW111_NO_TAA=1280x720 ;;
+        540p) export GOW111_NO_TAA=960x540 ;;
+        480p) export GOW111_NO_TAA=854x480 ;;
+        360p) export GOW111_NO_TAA=640x360 ;;
+        native) export GOW111_NO_TAA=1920x1080 ;;
+    esac
+fi
+echo "GOW111 TAA patch=$low spatial=${GOW111_NO_TAA:-off}"
 fog=$(setting gow2018_fog_off)
 shadows=$(setting gow2018_shadows)
 reflections=$(setting gow2018_reflections)

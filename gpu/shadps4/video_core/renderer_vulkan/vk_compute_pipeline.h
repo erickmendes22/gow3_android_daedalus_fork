@@ -49,8 +49,10 @@ public:
                     ComputePipelineKey compute_key, const Shader::Info& info,
                     vk::ShaderModule module, SerializationSupport& sdata, bool preloading);
     ~ComputePipeline();
+    bool Spatial111() const { return spatial111; }
 
 private:
+    bool spatial111{};
     ComputePipelineKey compute_key;
 };
 

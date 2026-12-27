@@ -629,7 +629,23 @@ inline bool depth110(std::vector<W>& code,uint64_t id) {
     code.swap(w);
     return true;
 }
+// Post-R110 signatures. Reject a changed module or a different permutation.
+// Preserve all accesses, arithmetic, target count and workgroup geometry.
+inline constexpr Profile87 schedules111[]={
+    {0xf6282446u,7207,590089,0xea050aca99863008ull,0xeab2541f9d5f781aull},
+    {0xe691125bu,6068,202143,0xd0f7621ce940a530ull,0x5fb5be24a11c80faull},
+    {0x08da5de0u,1479,131894,0xa3005b93a0866aefull,0x7503b3083231a277ull},
+    {0x40883607u,3831,661790,0x18ae68adbf7a2dcfull,0x15a1dc2de89f12e1ull},
+    {0x9288f24cu,3795,725499,0xf7efa88e87bd00c0ull,0xcf66cafcef344daeull},
+    {0xf6531655u,4345,594409,0x2c71b75f339fa8a3ull,0x29917d36aef8406full},
+    {0xf03d9e45u,15520,525932,0xe6731f4f1e6ef725ull,0x56e5eabc7f2d2937ull},
+    {0x1507ef50u,3868,589925,0xe915ce5c2e6a0ef9ull,0xc47dfa0b8e37a27full},
+    {0x43451fcau,19572,661790,0x33675f1f31975177ull,0x6b15356fc76371f3ull},
+    {0xc8c22d99u,15624,596637,0xc5dfa4f528ffdb8bull,0x5946f4d497a382a1ull},
+    {0xa9edd531u,8318,595733,0x433e046bb7fe941full,0xefc3e9d9a7f662d3ull},
+};
 inline bool candidate(uint64_t id) {
+    if (enabled()) for (const auto& row:schedules111) if (row.shader==id) return true;
     if(enabled() && (fixed110(id) || material102(id))) return true;
     if(useSky95(id)) return true;
     if (tiles58(id)) return true;
@@ -671,6 +687,7 @@ inline void prepareOriginal(std::vector<W>& code,uint64_t id) {
 }
 
 inline void prepare(std::vector<W>& code,uint64_t id) {
+    if (id==0x2b5ba6df && std::getenv("GOW111_NO_TAA")) return;
     prepareOriginal(code,id);
     if (enabled() && work110(code,id))
         std::fprintf(stderr,"GOW110 fixed compute=%08x words=%zu\n",W(id),code.size());
@@ -693,6 +710,11 @@ inline void prepare(std::vector<W>& code,uint64_t id) {
         constexpr Profile87 mrt109{0x29d05fd1u,3860,68377,0xbc9a0d1822b44841ull,0x3051a5c2bd667f05ull};
         if (try87(code,id,mrt109))
             std::fprintf(stderr,"GOW109 MRT shader=%08x\n",W(id));
+    }
+    if (enabled()) for (const auto& row:schedules111) {
+        if (!try87(code,id,row)) continue;
+        std::fprintf(stderr,"GOW111 schedule=%08x mode=%u\n",W(id),row.mode);
+        break;
     }
 }
 }

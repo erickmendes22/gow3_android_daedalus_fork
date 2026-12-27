@@ -175,8 +175,8 @@
          cs.pgm_hash == 0x3961879c && bound_images.empty() && !probe17.trace && !FrameCapture::Active());
      auto* detail49 = GpuProfiler::Detail();
 -    if (detail49) detail49->Open({cs.pgm_hash,0,0,Gow49::Compute});
-+    if (detail49) detail49->Open({cs.pgm_hash,0,0,Gow49::Compute,0,0,
-+        u32(cs_program.num_thread_x.full),u32(cs_program.num_thread_y.full),u32(cs_program.num_thread_z.full),
++    if (detail49) detail49->Open({pipeline->Spatial111()?0xF5110001ull:cs.pgm_hash,0,0,Gow49::Compute,0,0,
++        pipeline->Spatial111()?8u:u32(cs_program.num_thread_x.full),pipeline->Spatial111()?8u:u32(cs_program.num_thread_y.full),u32(cs_program.num_thread_z.full),
 +        dim_x,dim_y,dim_z});
      scheduler.Record([=, this](vk::CommandBuffer cmdbuf) {
          if (bind_compute) cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, handle);

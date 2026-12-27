@@ -237,6 +237,15 @@ private:
     bool worker_caches_seeded = false;
     /// gow3: GOW3_PARALLEL_WARMUP: WarmUp builds the cached pipelines on these threads.
     struct WarmupPool;
+    // The synchronous loader owns this index only while reading one database.
+    // The handles belong to program_cache. Never persist them across warm-ups.
+    struct WarmStage111 {
+        const Shader::Info* info;
+        vk::ShaderModule module;
+        std::optional<Shader::Gcn::FetchShaderData> fetch;
+    };
+    std::array<std::unordered_map<u64,WarmStage111>,MaxShaderStages> warm_stages111;
+    size_t reused_stages111{};
     WarmupPool* warmup_pool = nullptr;
     std::mutex warmup_results_mutex;
     std::vector<std::pair<GraphicsPipelineKey, std::unique_ptr<GraphicsPipeline>>> warmup_graphics;

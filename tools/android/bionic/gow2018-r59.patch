@@ -305,7 +305,7 @@
  
  namespace Vulkan {
  
-@@ -523,6 +525,24 @@
+@@ -523,6 +525,36 @@
      ASSERT_MSG(pipeline_result == vk::Result::eSuccess, "Failed to create graphics pipeline: {}",
                 vk::to_string(pipeline_result));
      pipeline = std::move(pipe);
@@ -320,7 +320,19 @@
 +            if (module59.result == vk::Result::eSuccess) {
 +                const auto original = shader_stages.front().module;
 +                shader_stages.front().module = *module59.value;
-+                auto alt59 = device.createGraphicsPipelineUnique(pipeline_cache, pipeline_info);
++                // The ordinary pipeline is already valid. Keep the depth variants
++                // and precompile all variants during load. During gameplay only
++                // probe for optional colour variants if no extra compile is needed.
++                auto optional111 = pipeline_info;
++                if (!preloading && key.num_color_attachments && instance.CanSkipOptionalCompile111())
++                    optional111.flags |= vk::PipelineCreateFlagBits::eFailOnPipelineCompileRequired;
++                auto alt59 = device.createGraphicsPipelineUnique(pipeline_cache, optional111);
++                if (alt59.result == vk::Result::ePipelineCompileRequired) {
++                    static std::atomic<unsigned> deferred111{};
++                    const auto n=1+deferred111.fetch_add(1,std::memory_order_relaxed);
++                    if (n<=3 || n%64==0)
++                        std::fprintf(stderr,"GOW111 optional deferred=%u vs=%08x ps=%08x\n",n,u32(vs_hash),u32(ps_hash));
++                }
 +                shader_stages.front().module = original;
 +                if (alt59.result == vk::Result::eSuccess)
 +                    single59 = std::move(alt59.value);

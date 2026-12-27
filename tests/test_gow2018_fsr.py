@@ -69,7 +69,7 @@ class Fsr2018(unittest.TestCase):
             subprocess.run([exe,tmp],check=True)
             if 'GOW2018_SPV_TEST' in os.environ:
                 subprocess.run([exe,os.environ['GOW2018_SPV_TEST'],tmp],check=True)
-                self.assertEqual(len(list(Path(tmp).glob('*.spv'))),20)
+                self.assertEqual(len(list(Path(tmp).glob('*.spv'))),24)
 
     def test_partial_tiles(self):
         from test_gow2018_r58 import coords
@@ -100,7 +100,7 @@ class Fsr2018(unittest.TestCase):
             palette=[(0,0,0),(1,0,0),(0,1,0),(0,0,1),(1,1,1)]
             palette.extend(tuple(rng.random() for _ in range(3)) for _ in range(1000))
             for _,w,h,_,_ in MODES.values():
-                for kind in ('decode','fused'):
+                for kind in ('decode','fused','native'):
                     import shutil
                     if shutil.which('spirv-val'):
                         subprocess.run(['spirv-val','--target-env','vulkan1.1',Path(tmp)/f'{kind}{w}.spv'],check=True)
@@ -113,6 +113,12 @@ class Fsr2018(unittest.TestCase):
                         self.assertTrue(n and i+n<=len(words))
                         ops.append((op,words[i+1:i+n]))
                         i+=n
+                    if kind=='native':
+                        self.assertEqual({a[2] for op,a in ops if op==71 and a[1]==33},{1,5})
+                        self.assertEqual(sum(op==95 for op,a in ops),1)
+                        self.assertEqual(sum(op==99 for op,a in ops),1)
+                        self.assertFalse(any(op in (224,225) for op,a in ops))
+                        self.assertEqual([a[2] for op,a in ops if op==43 and a[1] in (20,21)],[w,h])
                     def evaluate(pixel):
                         v={}
                         stores=[]
@@ -135,6 +141,8 @@ class Fsr2018(unittest.TestCase):
                         if kind=='fused':
                             for linear,encoded in zip(stores[0],reversed(stores[-1])):
                                 self.assertAlmostEqual(srgb(linear**2),encoded,places=5)
+                        if kind=='native':
+                            return tuple(srgb(v*v) for v in reversed(stores[0]))
                         return stores[-1]
                     def srgb(x):
                         return 12.92*x if x<.0031308 else 1.055*x**(1/2.4)-.055
@@ -151,4 +159,7 @@ class Fsr2018(unittest.TestCase):
                         error+=sum(abs(x-y) for x,y in zip(actual,expected))
                     self.assertLess(error/(3*len(palette)),.002)
                     if kind=='decode': reference=outputs
+                    elif kind=='native':
+                        for actual,expected in zip(outputs,reference):
+                            for x,y in zip(actual,expected): self.assertAlmostEqual(x,y,places=5)
                     else: self.assertEqual(outputs,reference)

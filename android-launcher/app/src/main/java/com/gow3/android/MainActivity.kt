@@ -45,6 +45,14 @@ class MainActivity : ComponentActivity() {
     @Volatile private var precompileProcess: Process? = null
     private val precompileRunning = mutableStateOf(false)
     @Volatile private var closing = false
+    private var offlineCancel: File? = null
+    private fun cancelOffline() {
+        val signal=offlineCancel ?: return
+        if (runCatching { signal.createNewFile() || signal.exists() }.getOrDefault(false)) {
+            precompileMessage.value = if (resources.configuration.locales[0].language=="pt")
+                "Cancelando preparação…" else "Cancelling preparation…"
+        }
+    }
     private var offlineOwner: SurfaceHolder? = null
 
     override fun attachBaseContext(newBase: Context) {
@@ -98,6 +106,7 @@ class MainActivity : ComponentActivity() {
                     logs = logManager,
                     precompileMessage = precompileMessage.value,
                     preparing = precompileRunning.value,
+                    onCancelOffline = { cancelOffline() },
                     onPrecompileSurface = { precompileHolder = it },
                     onChangeLanguage = { value ->
                         LanguageManager.set(this, value)
@@ -168,6 +177,9 @@ class MainActivity : ComponentActivity() {
             precompileMessage.value = getString(R.string.pipeline_precompile_surface_unavailable)
             return
         }
+        val signal=File(cacheDir,"gow111-stop-"+java.util.UUID.randomUUID())
+        offlineCancel=signal
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         precompileRunning.value = true
         precompileMessage.value = getString(R.string.pipeline_precompile_starting)
         precompileExecutor.execute {
@@ -225,6 +237,7 @@ class MainActivity : ComponentActivity() {
                 env["XDG_RUNTIME_DIR"] = File(base, "tmp").absolutePath
                 env["FXD_FILES"] = filesDir.absolutePath
                 env["FXD_ROOT"] = root.absolutePath
+                env["GOW111_CANCEL"] = signal.absolutePath
                 env["GOW3_ANDROID_INPUT"] = "1"
                 env["GOW3_LANGUAGE"] = if (prefs.getString("language", "en") == "pt")
                     com.gow3.android.data.GameSfo.portugueseLanguage(gameDir, updateDir) else "1"
@@ -244,7 +257,23 @@ class MainActivity : ComponentActivity() {
                 check(!closing)
                 logFile.bufferedWriter(Charsets.UTF_8).use { output ->
                     process.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
-                        lines.forEach { line -> output.write(line); output.newLine(); output.flush() }
+                        val portuguese=resources.configuration.locales[0].language=="pt"
+                        lines.forEach { line ->
+                            output.write(line)
+                            output.newLine()
+                            if (line.startsWith("GOW111 offline ")) {
+                                output.flush()
+                                val count=line.substringAfterLast(' ')
+                                val text=when {
+                                    line.contains(" progress ") -> if (portuguese) "Preparando pipelines · $count" else "Preparing pipelines · $count"
+                                    line.contains(" finishing ") -> if (portuguese) "Finalizando cache · $count" else "Finishing cache · $count"
+                                    else -> if (portuguese) "Lendo cache salvo…" else "Reading saved cache…"
+                                }
+                                runOnUiThread {
+                                    if (!closing && offlineCancel===signal && !signal.exists()) precompileMessage.value=text
+                                }
+                            }
+                        }
                     }
                 }
                 val exit = process.waitFor()
@@ -255,6 +284,9 @@ class MainActivity : ComponentActivity() {
                         if (pt) "Sem relatório válido. Verifique o log de cache."
                         else "Missing or invalid cache report. Check the cache log."
                     }
+                    79 -> if (pt) "Preparação interrompida após 90 s sem progresso. Consulte o log offline."
+                        else "Stopped after 90 seconds without progress. Check the offline log."
+                    80 -> if (pt) "Preparação cancelada." else "Preparation cancelled."
                     78 -> if (pt) "O modo sem cache está ativo. Desative a recuperação sem cache e inicie o jogo antes de preparar."
                         else "Cache bypass is active. Disable cache bypass and run the game before preparing."
                     else -> getString(R.string.pipeline_precompile_failed_count, exit)
@@ -272,6 +304,9 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread {
                     offlineOwner?.let { ro.cobrabm.fexdroid.Gow3Present.stopIfAttached(it) }
                     offlineOwner = null
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    if (!closing) signal.delete()
+                    offlineCancel=null
                     precompileRunning.value = false
                 }
             }
@@ -333,6 +368,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         closing = true
+        cancelOffline()
         precompileProcess?.destroyForcibly()
         precompileExecutor.shutdownNow()
         offlineOwner?.let { ro.cobrabm.fexdroid.Gow3Present.stopIfAttached(it) }

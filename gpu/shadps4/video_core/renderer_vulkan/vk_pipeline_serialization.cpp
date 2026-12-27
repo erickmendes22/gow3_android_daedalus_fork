@@ -773,6 +773,14 @@ bool PipelineCache::LoadGraphicsPipeline(Serialization::Archive& ar) {
             continue;
         }
 
+        auto& known = warm_stages111[stage_idx];
+        if (const auto hit=known.find(hash); hit!=known.end()) {
+            sel.infos[stage_idx]=hit->second.info;
+            sel.modules[stage_idx]=hit->second.module;
+            sel.fetch_shader=hit->second.fetch;
+            ++reused_stages111;
+            continue;
+        }
         std::vector<u8> meta_blob;
         Storage::DataBase::Instance().Load(Storage::BlobType::ShaderMeta,
                                            fmt::format("{:#018x}", hash), meta_blob);
@@ -783,8 +791,13 @@ bool PipelineCache::LoadGraphicsPipeline(Serialization::Archive& ar) {
         Serialization::Archive meta_ar{std::move(meta_blob)};
 
         if (!LoadPipelineStage(meta_ar, stage_idx)) {
+            sel.infos.fill(nullptr);
+            sel.modules.fill(nullptr);
+            sel.fetch_shader.reset();
             return false;
         }
+        if (sel.infos[stage_idx] && sel.modules[stage_idx])
+            known.emplace(hash,WarmStage111{sel.infos[stage_idx],sel.modules[stage_idx],sel.fetch_shader});
     }
 
     const auto [it, is_new] = graphics_pipelines.try_emplace(sel.graphics_key);
@@ -931,6 +944,7 @@ PipelineCache::WarmUpResult PipelineCache::WarmUp(
         return {};
     }
 
+    reused_stages111=0;
     u32 num_pipelines{};
     u32 num_total_pipelines{};
     const u32 expected =
@@ -979,6 +993,11 @@ PipelineCache::WarmUpResult PipelineCache::WarmUp(
             }
         });
 
+    for (auto& index : warm_stages111) {
+        index.clear();
+        index.rehash(0);
+    }
+    std::fprintf(stderr,"GOW111 warm metadata hits=%zu\n",reused_stages111);
     if (pool) {
         pool->Wait(report);
         warmup_pool = nullptr;

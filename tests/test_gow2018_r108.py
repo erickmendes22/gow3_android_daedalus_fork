@@ -36,5 +36,5 @@ class R108(unittest.TestCase):
                         self.assertEqual(vals['GOW3_DRIVER_CACHE_LOAD'],'0')
                         self.assertEqual(vals['GOW3_PARALLEL_WARMUP'],'0')
                         for flag in FLAGS:
-                            self.assertNotIn(flag,vals)
+                            self.assertEqual(vals[flag],'1')
                 self.assertEqual(len(set(paths)),1)

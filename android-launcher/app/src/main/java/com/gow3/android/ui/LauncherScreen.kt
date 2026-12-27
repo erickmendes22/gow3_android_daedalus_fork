@@ -64,6 +64,7 @@ internal fun LauncherScreen(
     logs: LogManager,
     precompileMessage: String?,
     preparing: Boolean,
+    onCancelOffline: () -> Unit = {},
     onPrecompileSurface: (SurfaceHolder?) -> Unit,
     onChangeLanguage: (String) -> Unit,
     onPrecompilePipelines: () -> Unit,
@@ -102,8 +103,13 @@ internal fun LauncherScreen(
                 modifier = Modifier.size(1.dp).alpha(0f),
             )
             if (preparing) {
-                Text(precompileMessage.orEmpty(), color = LauncherColors.gold,
-                    modifier = Modifier.align(Alignment.Center).padding(24.dp))
+                Column(Modifier.align(Alignment.Center).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(precompileMessage.orEmpty(), color = LauncherColors.gold)
+                    androidx.compose.material3.TextButton(onClick = onCancelOffline) {
+                        Text(stringResource(android.R.string.cancel), color = LauncherColors.gold)
+                    }
+                }
             } else when (tab) {
                 LauncherTab.HOME -> HomeScreen(onStartGame, onChooseGameFolder, onChooseUpdateFolder, onInstallBasePkg, onInstallUpdatePkg, pkgInstallBusy, pkgInstallMessage, pkgGeneration, logs)
                 LauncherTab.MODS -> ModsScreen()

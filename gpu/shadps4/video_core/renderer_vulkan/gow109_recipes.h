@@ -24,7 +24,11 @@ inline size_t Seed(const fs::path& runtime, const Profile& active) {
     if (runtime.filename() != "runtime" || root.filename() != "gpu-r106" ||
         !Bucket(bucket)) return 0;
     const auto target = runtime / "cache/CUSA07408";
-    if (fs::exists(target,ec) || ec) return 0;
+    // Offline attempts can leave an empty database directory. On Android
+    // rename can atomically replace it, but never a populated directory.
+    if (fs::exists(target,ec) && (fs::is_symlink(target,ec) ||
+        !fs::is_directory(target,ec) || !fs::is_empty(target,ec))) return 0;
+    if (ec) return 0;
     fs::path donor;
     size_t most = 0;
     for (fs::directory_iterator it(root,ec), end; !ec && it != end; it.increment(ec)) {
@@ -45,7 +49,10 @@ inline size_t Seed(const fs::path& runtime, const Profile& active) {
         }
         if (!err && keys > most && meta && spv) { donor = dir; most = keys; }
     }
-    if (!most || ec) return 0;
+    if (!most || ec) {
+        std::fprintf(stderr,"GOW111 seed no compatible donor error=%d\n",ec.value());
+        return 0;
+    }
     fs::create_directories(target.parent_path(),ec);
     if (ec) return 0;
     auto stage = target.parent_path() / ".gow109-seed";
@@ -59,10 +66,14 @@ inline size_t Seed(const fs::path& runtime, const Profile& active) {
             break;
         }
         fs::create_hard_link(path,stage / path.filename(),ec);
+        if (ec == std::errc::operation_not_permitted || ec == std::errc::permission_denied ||
+            ec == std::errc::operation_not_supported || ec == std::errc::cross_device_link)
+            fs::copy_file(path,stage / path.filename(),fs::copy_options::none,ec);
         if (ec) break;
     }
     if (!ec) fs::rename(stage,target,ec);
     if (ec) {
+        std::fprintf(stderr,"GOW111 seed publish failed error=%d\n",ec.value());
         fs::remove_all(stage,ec);
         return 0;
     }

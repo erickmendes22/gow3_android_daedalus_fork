@@ -51,7 +51,7 @@ index b8fdb1c..15e6232 100644
 +    const char* load_setting = std::getenv("GOW3_DRIVER_CACHE_LOAD");
 +    if (!load_setting || load_setting[0] != '0') {
 +        // Restore the preceding session's worker snapshots before starting checkpointing.
-+        for (size_t index = 1; index <= 6; ++index) {
++        for (size_t index = 1; compiler && index <= 6; ++index) {
 +            const auto bytes = DriverCacheFile::Load(state.File(index), state.identity);
 +            if (bytes.empty()) continue;
 +            const auto info = vk::PipelineCacheCreateInfo{.initialDataSize = bytes.size(), .pInitialData = bytes.data()};

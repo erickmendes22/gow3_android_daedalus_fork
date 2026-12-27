@@ -9,7 +9,7 @@ namespace Gow2018 {
 // Emit the input conversion once per context, specializing edge bounds to
 // the guest viewport. Binding 0 is the non-filtered packed composite.
 // Binding 1 is rgba16f in the guest display's encoded channel order.
-inline std::vector<uint32_t> Decode(unsigned width, unsigned height, bool spatial=false) {
+inline std::vector<uint32_t> Decode(unsigned width, unsigned height, bool spatial=false, bool guestOnly=false) {
     using W=uint32_t;
     std::vector<W> code{0x07230203,0x00010000,0,0,0};
     auto op=[&](W opcode,std::initializer_list<W> args) {
@@ -17,14 +17,14 @@ inline std::vector<uint32_t> Decode(unsigned width, unsigned height, bool spatia
         code.insert(code.end(),args.begin(),args.end());
     };
     op(17,{1}); // Shader
-    if (spatial) op(17,{56}); // StorageImageWriteWithoutFormat
+    if (spatial || guestOnly) op(17,{56}); // StorageImageWriteWithoutFormat
     op(11,{1,0x4c534c47,0x6474732e,0x3035342e,0}); // GLSL.std.450
     op(14,{0,1});
     op(15,{5,2,0x6e69616d,0,3,22});
     op(16,{2,17,8,8,1});
     op(71,{3,11,26}); op(71,{22,11,27}); // WorkgroupId, LocalInvocationId
-    op(71,{4,34,0}); op(71,{4,33,0});
-    op(71,{5,34,0}); op(71,{5,33,1}); op(71,{5,25}); // NonReadable
+    op(71,{4,34,0}); op(71,{4,33,guestOnly?1u:0u});
+    op(71,{5,34,0}); op(71,{5,33,guestOnly?5u:1u}); op(71,{5,25}); // NonReadable
     if (spatial) {
         op(71,{25,34,0}); op(71,{25,33,2}); op(71,{25,25});
     }
@@ -32,7 +32,7 @@ inline std::vector<uint32_t> Decode(unsigned width, unsigned height, bool spatia
     op(21,{9,32,0}); op(22,{10,32});
     op(23,{11,9,3}); op(23,{12,9,2}); op(23,{13,10,4});
     op(25,{14,10,1,0,0,0,1,0}); // texture2D
-    op(25,{15,10,1,0,0,0,2,2}); // rgba16f image2D
+    op(25,{15,10,1,0,0,0,2,guestOnly?0u:2u}); // guest UNORM or FSR rgba16f
     op(32,{16,1,11}); op(32,{17,0,14}); op(32,{18,0,15});
     op(59,{16,3,1}); op(59,{17,4,0}); op(59,{18,5,0});
     op(43,{9,19,0}); op(43,{9,20,width}); op(43,{9,21,height});
@@ -82,8 +82,9 @@ inline std::vector<uint32_t> Decode(unsigned width, unsigned height, bool spatia
         return emit(169,10,{small,lo,hi});
     };
     W lr=sub(add(luma,co),cg), lg=add(luma,cg), lb=sub(sub(luma,co),cg);
-    W r=srgb(lr),g=srgb(lg),b=srgb(lb);
-    if (spatial) {
+    W r=0,g=0,b=0;
+    if (!guestOnly) { r=srgb(lr); g=srgb(lg); b=srgb(lb); }
+    if (spatial || guestOnly) {
         // The guest's final pass squares RGB. Keep that contract for the
         // fallback picture without running a second temporal filter.
         auto encode=[&](W x) {
@@ -91,11 +92,15 @@ inline std::vector<uint32_t> Decode(unsigned width, unsigned height, bool spatia
             return emit(12,10,{1,31,limited});
         };
         W guest=emit(80,13,{encode(lr),encode(lg),encode(lb),one});
-        W history=emit(61,24,{25});
+        W history=guestOnly ? emit(61,15,{5}) : emit(61,24,{25});
         op(99,{history,coord,guest});
     }
-    W result=emit(80,13,{b,g,r,one}),dest=emit(61,15,{5});
-    op(99,{dest,coord,result}); op(249,{end}); op(248,{end}); op(253,{}); op(56,{});
+    if (!guestOnly) {
+        W result=emit(80,13,{b,g,r,one});
+        W dest=emit(61,15,{5});
+        op(99,{dest,coord,result});
+    }
+    op(249,{end}); op(248,{end}); op(253,{}); op(56,{});
     code[3]=next;
     return code;
 }

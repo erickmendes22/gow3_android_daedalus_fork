@@ -43,6 +43,7 @@
 #include <span>
 #include <sstream>
 #include <system_error>
+#include <thread>
 #include <vector>
 #include <vk_mem_alloc.h>
 #include "gow106_capture.h"
@@ -186,24 +187,54 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
         rasterizer->GetPipelineCache().StartBackgroundWarmUp()) {
         return;
     }
-    Gow3Overlay::SetLoading(true, 0, 0);
-    PresentLoadingFrame();
+    const bool offline111=std::getenv("GOW3_PRECOMPILE_ONLY")!=nullptr;
+    static std::atomic<unsigned> progress111{};
+    if (offline111) {
+        std::fprintf(stderr,"GOW111 offline loading\n");
+        // This is a dedicated precompile process. It exits below, before guest
+        // execution. A wedged driver must not leave the launcher waiting forever.
+        const char* cancel=std::getenv("GOW111_CANCEL");
+        std::thread([cancel=std::string(cancel ? cancel : "")] {
+            unsigned before=0, idle=0;
+            for (;;) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+                const auto done=progress111.load(std::memory_order_relaxed);
+                idle=before==done ? idle+1 : 0;
+                before=done;
+                std::error_code ec;
+                if (!cancel.empty() && std::filesystem::exists(cancel,ec) && !ec) std::_Exit(80);
+                if (idle>=180) std::_Exit(79);
+            }
+        }).detach();
+    } else {
+        Gow3Overlay::SetLoading(true, 0, 0);
+        PresentLoadingFrame();
+    }
     auto last = std::chrono::steady_clock::now();
     const auto warmup_result = rasterizer->GetPipelineCache().WarmUp([&](u32 done, u32 total) {
         const auto now = std::chrono::steady_clock::now();
-        if (now - last < std::chrono::milliseconds(250)) {
+        if (offline111) {
+            // Serial WarmUp reports before processing each key.
+            const auto processed=done ? done-1 : 0;
+            progress111.store(processed,std::memory_order_relaxed);
+            if (processed && now-last<std::chrono::milliseconds(250)) return;
+            last=now;
+            std::fprintf(stderr,"GOW111 offline progress %u/%u\n",processed,total);
             return;
         }
-        last = now;
+        if (now - last < std::chrono::milliseconds(250)) return;
+        last=now;
         Gow3Overlay::SetLoading(true, done, total);
         PresentLoadingFrame();
     });
-    Gow3Overlay::SetLoading(false, 0, 0);
+    if (!offline111) Gow3Overlay::SetLoading(false, 0, 0);
 
     // Offline cache preparation starts the Vulkan renderer and rebuilds only persisted pipeline
     // keys. The runner exits from here, before the probe enters the guest eboot. Sync is required
     // so the driver's compiled pipeline cache is persisted before the short-lived process ends.
-    if (std::getenv("GOW3_PRECOMPILE_ONLY")) {
+    if (offline111) {
+        progress111.store(~0u,std::memory_order_relaxed);
+        std::fprintf(stderr,"GOW111 offline finishing %u/%u\n",warmup_result.loaded,warmup_result.total);
         auto& cache = rasterizer->GetPipelineCache();
         const bool ready = warmup_result.profile_compatible && warmup_result.total > 0 &&
                            warmup_result.loaded == warmup_result.total;

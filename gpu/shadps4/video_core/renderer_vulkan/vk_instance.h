@@ -43,6 +43,10 @@ public:
 
     /// Returns the current physical device
     /// gow3: device features the temporal upscaler reports as enabled.
+    bool CanSkipOptionalCompile111() const {
+        return vk13_features.pipelineCreationCacheControl;
+    }
+
     bool IsStorageImageWriteWithoutFormatEnabled() const {
         return features.shaderStorageImageWriteWithoutFormat;
     }
