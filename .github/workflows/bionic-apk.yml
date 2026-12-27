@@ -97,14 +97,16 @@ jobs:
           else
             echo "Native sources changed or R92 unavailable. Building full runtime."
           fi
-          key=$(git ls-tree -r HEAD -- gpu src ci .gitmodules third_party tools/android/bionic/build_gpu.sh tools/android/bionic/build_deps.sh 'tools/android/bionic/*.patch' tools/android/bionic/audit_link.py | sha256sum | cut -d' ' -f1)
+          git ls-tree -r HEAD -- gpu src ci .gitmodules third_party tools/android/bionic > "$RUNNER_TEMP/native-tree"
+          grep -E 'tools/android/bionic/gow2018-r93[.]patch$' "$RUNNER_TEMP/native-tree"
+          key=$(grep -E '(gpu/|src/|ci/|[.]gitmodules$|third_party/|tools/android/bionic/(build_gpu[.]sh|build_deps[.]sh|audit_link[.]py|.*[.]patch)$)' "$RUNNER_TEMP/native-tree" | sha256sum | cut -d' ' -f1)
           echo "key=$key" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         id: renderer
         if: steps.reuse.outputs.ready == 'yes'
         with:
           path: out/bionic/parallel/libgow3gpu.so
-          key: gow2018-gpu-ndk29-v1-${{ steps.reuse.outputs.key }}
+          key: gow2018-gpu-ndk29-v2-${{ steps.reuse.outputs.key }}
       - name: Fetch native dependencies for renderer builds
         if: steps.renderer.outputs.cache-hit != 'true'
         run: git submodule update --init --recursive --jobs 4
@@ -135,8 +137,10 @@ jobs:
         if: steps.renderer.outputs.cache-hit != 'true'
         with:
           path: ~/.cache/gow2018-ccache
-          key: gow2018-objects-ndk29-v1-${{ steps.reuse.outputs.key }}
-          restore-keys: gow2018-objects-ndk29-v1-
+          key: gow2018-objects-ndk29-v2-${{ steps.reuse.outputs.key }}
+          restore-keys: |
+            gow2018-objects-ndk29-v2-
+            gow2018-objects-ndk29-v1-
       - name: Build changed renderer or full runtime
         if: steps.renderer.outputs.cache-hit != 'true'
         shell: bash -el {0}
