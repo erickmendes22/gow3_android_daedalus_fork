@@ -95,12 +95,14 @@ struct GowCheckpoint {
         gpu.gfx_reg_checksum=f.checksum;
         for(u32 i=0;i<f.queues;i++) gpu.mapped_queues[i].cs_state=f.programs[i];
         gpu.pending_fences.clear(); r.pipe_synced=false;
-        for(auto& [key,state]:c.alias_states) {
+        for(auto live=c.alias_states.begin();live!=c.alias_states.end();++live) {
+            auto& state=live.value(); const auto key=live->first;
             auto it=f.aliases.find(key);
             if(it==f.aliases.end()) state.ResetAuthority();
             else {auto count=state.members; state=it->second; state.members=count;}
         }
-        for(auto& [key,meta]:c.surface_metas) {
+        for(auto live=c.surface_metas.begin();live!=c.surface_metas.end();++live) {
+            auto& meta=live.value(); const auto key=live->first;
             auto it=f.metas.find(key);
             if(it!=f.metas.end() && it->second.owner_uid==meta.owner_uid) meta=it->second;
         }
