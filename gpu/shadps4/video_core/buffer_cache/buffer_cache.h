@@ -171,7 +171,7 @@ private:
 
     StreamBuffer stream_buffer;
     Buffer gds_buffer;
-    RangeSet gpu_modified_ranges;
+    GpuWriteRanges gpu_modified_ranges;
     struct Early;
     std::unique_ptr<Early> early;
 

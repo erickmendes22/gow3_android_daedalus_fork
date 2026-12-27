@@ -152,7 +152,7 @@ export GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-1024}"
 [ -r "$runtime/parallel/libgow3gpu.so" ] || { echo 'Missing graphics runtime' >&2; exit 2; }
 export LD_LIBRARY_PATH="$runtime/parallel:$LD_LIBRARY_PATH"
 echo "GOW2018 readback: mode=$GOW3_READBACKS linearImages=$GOW3_READBACK_LINEAR asyncFault=$GOW2018_ASYNC_FAULT prefetch=$GOW2018_PREFETCH balanced=$GOW2018_BALANCED lightMask=$GOW2018_LIGHT_MASK hdrPipeline=$GOW2018_HDR_PIPELINE"
-echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R98-isolated"
+echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R99-isolated"
 echo "GOW2018 CPU memory fault window: ${GOW3_FAULT_WINDOW} KiB (scene-calibrated; override for A/B)"
 echo "GOW61 CPU counters: trace=$GOW61_TRACE (set GOW61_TRACE=1 to collect per-draw push/descriptor counts)"
 export GOW2018_FILTER_GEOMETRY=1 GOW3_DEFERRED_READBACK=1 GOW2018_WAIT_SITES=1
@@ -276,7 +276,14 @@ echo "Bionic: driver=$turnip chip=$chip; starting God of War (2018)"
 attempt=1
 while :; do
     status=0
-    "$probe" "$out/boot-linked.bin" --content-profile "$out/content.bin" --patches "$out/patches.bin" \
+    # Direct PIE execution can put the executable inside the PRT span.
+    # After an incompatible layout let Bionic map it as a shared object.
+    # Only exit 86 (before CPU init) is retryable.
+    set -- "$probe"
+    if [ "$attempt" -gt 1 ] && [ -x /system/bin/linker64 ]; then
+        set -- /system/bin/linker64 "$probe"
+    fi
+    "$@" "$out/boot-linked.bin" --content-profile "$out/content.bin" --patches "$out/patches.bin" \
  --app0 "$game" --user "$base/user" --timeout "${GOW3_TIMEOUT:-0}" || status=$?
     if [ "$status" -ne 86 ]; then exit "$status"; fi
     if [ "$attempt" -ge 96 ]; then

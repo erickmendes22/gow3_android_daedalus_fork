@@ -242,7 +242,7 @@
 +        early->hdr55.touch(addr,size);
          GowGraphicsLog::map54.fetch_add(1, std::memory_order_relaxed);
      }
-     memory_tracker->MarkRegionAsCpuModified(addr, size);
+     memory_tracker->Remap(addr, size, gpu_modified_ranges);
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
 @@ -414,16 +414,30 @@

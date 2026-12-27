@@ -696,7 +696,7 @@ void BufferCache::ProcessFaultBuffer() {
 
 void BufferCache::MapMemory(VAddr addr, u64 size) {
     if (early) early->epoch.fetch_add(1, std::memory_order_release);
-    memory_tracker->MarkRegionAsCpuModified(addr, size);
+    memory_tracker->Remap(addr, size, gpu_modified_ranges);
 }
 
 void BufferCache::SynchronizeDmaBuffers() {

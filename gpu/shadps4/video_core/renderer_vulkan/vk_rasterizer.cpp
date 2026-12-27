@@ -3691,7 +3691,7 @@ bool Rasterizer::IsMapped(VAddr addr, u64 size) {
 
 void Rasterizer::MapMemory(VAddr addr, u64 size) {
     buffer_cache.MapMemory(addr, size);
-    texture_cache.InvalidateMemory(addr, size);
+    texture_cache.InvalidateMemory(addr, size, true);
     {
         std::scoped_lock lock{mapped_ranges_mutex};
         mapped_ranges += decltype(mapped_ranges)::interval_type::right_open(addr, addr + size);

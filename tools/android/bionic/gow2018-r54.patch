@@ -323,7 +323,7 @@
 +        early->epoch.fetch_add(1, std::memory_order_release);
 +        GowGraphicsLog::map54.fetch_add(1, std::memory_order_relaxed);
 +    }
-     memory_tracker->MarkRegionAsCpuModified(addr, size);
+     memory_tracker->Remap(addr, size, gpu_modified_ranges);
  }
  
 --- a/gpu/shadps4/video_core/buffer_cache/region_manager.h

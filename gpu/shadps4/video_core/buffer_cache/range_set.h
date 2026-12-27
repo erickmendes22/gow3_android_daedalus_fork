@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <mutex>
+
 #include <boost/icl/discrete_interval.hpp>
 #include <boost/icl/interval_map.hpp>
 #include <boost/icl/split_interval_map.hpp>
@@ -112,6 +114,28 @@ struct RangeSet {
 
     IntervalSet m_ranges_set;
 };
+
+// Mapping notifications can run on a guest thread while the recorder
+// updates byte ranges. Only the shared GPU write set needs this lock.
+struct GpuWriteRanges {
+    void Add(VAddr addr, size_t size) {
+        std::scoped_lock guard{lock};
+        ranges.Add(addr, size);
+    }
+    void Subtract(VAddr addr, size_t size) {
+        std::scoped_lock guard{lock};
+        ranges.Subtract(addr, size);
+    }
+    template <typename Func>
+    void ForEachInRange(VAddr addr, size_t size, Func&& fn) const {
+        std::scoped_lock guard{lock};
+        ranges.ForEachInRange(addr, size, fn);
+    }
+private:
+    mutable std::mutex lock;
+    RangeSet ranges;
+};
+
 
 template <typename T>
 class RangeMap {

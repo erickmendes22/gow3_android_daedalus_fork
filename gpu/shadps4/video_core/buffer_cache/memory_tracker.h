@@ -44,6 +44,18 @@ public:
             });
     }
 
+    // A new physical mapping replaces the producer, even at the same VA.
+    // Clear the old byte ranges and page bits under the same region lock.
+    void Remap(VAddr addr, u64 size, auto& writes) {
+        IteratePages<false>(addr, size, [&](RegionManager* manager, u64 offset, size_t bytes) {
+            std::scoped_lock lk{manager->lock};
+            const auto start = manager->GetCpuAddr() + offset;
+            writes.Subtract(start, bytes);
+            manager->template ChangeRegionState<Type::GPU, false>(start, bytes);
+            manager->template ChangeRegionState<Type::CPU, true>(start, bytes);
+        });
+    }
+
     /// Mark region as CPU modified, notifying the device_tracker about this change
     void MarkRegionAsCpuModified(VAddr dirty_cpu_addr, u64 query_size) {
         IteratePages<false>(dirty_cpu_addr, query_size,

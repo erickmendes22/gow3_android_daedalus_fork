@@ -267,6 +267,15 @@ int main(void) {
                 MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0)==busy);
     *(int*)busy=163;
     runtime_memory_reserve();
+    // No layout can own the complete interval while this page is live.
+    assert(!runtime_memory_prt_ready() && *(int*)busy==163);
+    assert(!munmap(busy,180224));
+    // A sparse host page outside the active span must still survive.
+    busy=(void*)0x4e18000000ULL;
+    assert(mmap(busy,180224,PROT_READ|PROT_WRITE,
+                MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0)==busy);
+    *(int*)busy=163;
+    runtime_memory_reserve();
     assert(early_base && early_lo<=GOW_PRT_REQUIRED_LO && early_hi>=GOW_PRT_REQUIRED_HI);
     assert(!full_prt_window(0x2000004000ULL, GOW_PRT_REQUIRED_HI));
     assert(!full_prt_window(GOW_PRT_REQUIRED_LO, GOW_PRT_REQUIRED_HI-16384));
@@ -292,11 +301,23 @@ int main(void) {
         assert(!direct_unmap(p,262144));
         assert(vmas[vma_index((uintptr_t)p)].phys==GOW_GUARD);
     }
-    if(early_split) {
+    {
         void *collision=busy;
         assert(vmas[vma_index((uintptr_t)busy)].phys==GOW_SPARSE);
         assert(direct_map(&collision,PAGE,3,MAP_FIXED_FLAG,phys,PAGE));
         assert(*(int*)busy==163);
+    }
+    // R98: write and remap the faulting tile and both old gap boundaries.
+    const uintptr_t former_gap[]={0x1d00000000ULL,0x1dfe000000ULL,
+                                   0x1f85840000ULL,0x1ffffc0000ULL};
+    for (unsigned k=0;k<sizeof former_gap/sizeof *former_gap;k++) {
+        void *tile=(char*)base+former_gap[k];
+        for (int pass=0;pass<2;pass++) {
+            assert(vmas[vma_index((uintptr_t)tile)].phys==GOW_GUARD);
+            assert(!direct_map(&tile,180224,3,MAP_FIXED_FLAG,phys,PAGE));
+            memset(tile,0x75,180224);
+            assert(!direct_unmap(tile,180224));
+        }
     }
     // Exercise the first two streaming sizes below the former lower bound.
     const size_t low_sizes[]={180224,98304};

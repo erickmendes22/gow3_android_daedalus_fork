@@ -560,7 +560,8 @@ void TextureCache::MarkAsMaybeDirty(ImageId image_id, Image& image) {
     UntrackImage(image_id);
 }
 
-void TextureCache::InvalidateMemory(VAddr addr, size_t size) {
+void TextureCache::InvalidateMemory(VAddr addr, size_t size, bool remap) {
+    if (remap) CancelReadbacks(addr, size);
     std::scoped_lock lock{mutex};
     const auto pages_start = PageManager::GetPageAddr(addr);
     const auto pages_end = PageManager::GetNextPageAddr(addr + size - 1);
@@ -571,6 +572,13 @@ void TextureCache::InvalidateMemory(VAddr addr, size_t size) {
             // Modified region overlaps image, so the image was definitely accessed by this fault.
             // Untrack the image, so that the range is unprotected and the guest can write freely.
             InvalidateAlias(image);
+            // Do not let equal CPU hashes keep the old physical image alive.
+            // Partial updates still need untouched GPU-authored mip levels.
+            if (remap && addr <= image_begin && addr + size >= image_end) {
+                image.flags &= ~ImageFlagBits::GpuModified;
+                image.flags &= ~ImageFlagBits::GpuDirty;
+                image.flags &= ~ImageFlagBits::MaybeCpuDirty;
+            }
             image.flags |= ImageFlagBits::CpuDirty;
             UntrackImage(image_id);
         } else if (pages_end < image_end) {

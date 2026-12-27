@@ -118,7 +118,7 @@ public:
     }
 
     /// Invalidates any image in the logical page range.
-    void InvalidateMemory(VAddr addr, size_t size);
+    void InvalidateMemory(VAddr addr, size_t size, bool remap = false);
 
     /// gow3 (#138): guest memory written through the backing view (readbacks, buffer
     /// downloads), which bypasses page tracking. Any lock may be held: images over the range
