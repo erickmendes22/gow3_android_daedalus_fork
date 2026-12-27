@@ -1494,6 +1494,16 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
     const VAddr count_address = indirect.count;
     const u32 stride = indirect.stride;
     const u32 max_count = indirect.max_count;
+    if (!max_count) return;
+    const u32 command_bytes = is_indexed ? sizeof(vk::DrawIndexedIndirectCommand)
+                                         : sizeof(vk::DrawIndirectCommand);
+    const u64 argument_span = u64(max_count-1) * stride + command_bytes;
+    if (argument_span > UINT32_MAX || (max_count > 1 && (stride < command_bytes || stride % 4)) ||
+        (indirect.args & 3) || (count_address & 3) || indirect.args > UINT64_MAX - argument_span) {
+        std::fprintf(stderr, "GOW98 invalid indirect range stride=%u count=%u\n",stride,max_count);
+        return;
+    }
+    const u32 argument_bytes = static_cast<u32>(argument_span);
 
     // Indirect arguments may be GPU-written: leave these draws on camera fallback.
     motion_draw = false;
@@ -1565,14 +1575,14 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
     }
 
     const auto [buffer, base] =
-        buffer_cache.ObtainBuffer(indirect.args, stride * max_count, false);
-    needs_barrier |= runtime.IsBufferAccessed(buffer, base, stride * max_count);
+        buffer_cache.ObtainBuffer(indirect.args, argument_bytes, false);
+    CheckInputRead(buffer, base, argument_bytes, vk::AccessFlagBits2::eIndirectCommandRead);
 
     const VideoCore::Buffer* count_buffer;
     u64 count_offset;
     if (count_address != 0) {
         std::tie(count_buffer, count_offset) = buffer_cache.ObtainBuffer(count_address, 4, false);
-        needs_barrier |= runtime.IsBufferAccessed(count_buffer, count_offset, 4);
+        CheckInputRead(count_buffer, count_offset, 4, vk::AccessFlagBits2::eIndirectCommandRead);
     }
 
     if (needs_barrier) {
@@ -1746,7 +1756,7 @@ void Rasterizer::DispatchIndirectRecord(const ComputePipeline* pipeline, VAddr a
     }
 
     const auto [buffer, base] = buffer_cache.ObtainBuffer(address + offset, size, false);
-    needs_barrier |= runtime.IsBufferAccessed(buffer, base, size);
+    CheckInputRead(buffer, base, size, vk::AccessFlagBits2::eIndirectCommandRead);
 
     if (needs_barrier) {
         runtime.FlushBarriers();
@@ -2197,7 +2207,7 @@ void Rasterizer::ResolveVertexBuffers(const GraphicsPipeline* pipeline,
         const u64 size = memory->ClampRangeSize(range.base_address, range.GetSize());
         std::tie(range.buffer, range.offset) =
             buffer_cache.ObtainBuffer(range.base_address, size, false);
-        needs_barrier |= runtime.IsBufferAccessed(range.buffer, range.offset, size);
+        CheckInputRead(range.buffer, range.offset, size, vk::AccessFlagBits2::eVertexAttributeRead);
     }
 
     // Bind vertex buffers
@@ -2255,11 +2265,27 @@ void Rasterizer::ResolveIndexBuffer(u32 index_offset) {
     const u32 index_buffer_size = regs.num_indices * index_size;
     const auto [buffer, offset] =
         buffer_cache.ObtainBuffer(index_address, index_buffer_size, false);
-    needs_barrier |= runtime.IsBufferAccessed(buffer, offset, index_buffer_size);
+    CheckInputRead(buffer, offset, index_buffer_size, vk::AccessFlagBits2::eIndexRead);
     index_bind = {buffer->Handle(), offset, index_type};
 }
 
+// An argument or vertex read must survive the pre-draw barrier that
+// consumes earlier writes. Publish it after recording the actual command.
+void Rasterizer::CheckInputRead(const VideoCore::Buffer* buffer, u64 offset, u64 size,
+                                vk::AccessFlagBits2 access) {
+    if (!size) return;
+    needs_barrier = needs_barrier || runtime.IsBufferAccessed(buffer, offset, size);
+    input_reads.push_back(PendingInputRead{buffer, offset, size, access});
+}
+
 void Rasterizer::ResetBindings(bool is_compute) {
+    for (const auto& input : input_reads) {
+        const auto stage = input.access == vk::AccessFlagBits2::eIndirectCommandRead
+                               ? vk::PipelineStageFlagBits2::eDrawIndirect
+                               : vk::PipelineStageFlagBits2::eVertexInput;
+        runtime.AccessBuffer(input.buffer, input.offset, input.size, stage, input.access);
+    }
+    input_reads.clear();
     for (auto& image_id : bound_images) {
         texture_cache.GetImage(image_id).binding = {};
     }

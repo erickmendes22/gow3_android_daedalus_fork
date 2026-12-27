@@ -410,12 +410,31 @@ static void drop_range(uintptr_t start, uintptr_t end) {
 #define GOW_GUARD (UINT64_MAX-1)
 static uintptr_t guard_start, guard_end;
 static uintptr_t early_base, early_lo, early_hi;
+static int early_split;
+// Streaming now reaches +0x1891280000. Reserve the complete range first.
+// If Android occupies the gap, keep both observed bands owned and leave
+// only the intervening pages on the existing NOREPLACE sparse path.
+#define PRT_LOW_END UINT64_C(0x1d00000000)
+#define PRT_HIGH_START UINT64_C(0x2000000000)
+static int prt_claim(uintptr_t start, uintptr_t end) {
+    void *want=(void*)start;
+    void *got=mmap(want,end-start,PROT_NONE,MAP_PRIVATE|MAP_ANONYMOUS|
+                   MAP_NORESERVE|MAP_FIXED_NOREPLACE,-1,0);
+    if (got==want) return 1;
+    if (got!=MAP_FAILED) munmap(got,end-start);
+    return 0;
+}
+static void prt_release(uintptr_t at,uintptr_t start,uintptr_t end,int split) {
+    if(!split) {munmap((void*)start,end-start);return;}
+    munmap((void*)start,at+PRT_LOW_END-start);
+    munmap((void*)(at+PRT_HIGH_START),end-at-PRT_HIGH_START);
+}
 // R63: both crashes stream below the old +0x2600000000 guard. The latest
 // trace maps a 256 KiB tile starting exactly at +0x4210000000, so the
 // exclusive guard end must extend past that tile (not stop at its start).
 // Keep the lower streaming band inside every accepted Android layout.
 // The guard must already own it when FEX and the Vulkan driver start.
-#define GOW_PRT_REQUIRED_LO UINT64_C(0x2000000000)
+#define GOW_PRT_REQUIRED_LO UINT64_C(0x1800000000)
 #define GOW_PRT_REQUIRED_HI UINT64_C(0x4220000000)
 static int full_prt_window(uintptr_t lo, uintptr_t hi) {
     return lo<=GOW_PRT_REQUIRED_LO && hi>=GOW_PRT_REQUIRED_HI;
@@ -428,25 +447,24 @@ void runtime_memory_reserve(void) {
     // Reserve the entire active span before FEX or Vulkan can occupy it.
     // Try a margin first, then the exact verified minimum; no incomplete
     // fallback is accepted on Android. All pages are PROT_NONE/NORESERVE.
-    const uintptr_t ranges[][2]={{0x1e00000000ULL,0x4400000000ULL},
-                                 {0x2000000000ULL,0x4300000000ULL},
-                                 {GOW_PRT_REQUIRED_LO, GOW_PRT_REQUIRED_HI}};
-    for (unsigned w=0;w<sizeof(ranges)/sizeof(ranges[0]);w++) {
-        const uintptr_t lo=ranges[w][0], hi=ranges[w][1];
-        if (!full_prt_window(lo,hi)) continue;
-        // Include every aligned start above the independent 64 KiB mapping.
+    const uintptr_t ranges[][3]={{GOW_PRT_REQUIRED_LO,0x4300000000ULL,0},
+                                  {GOW_PRT_REQUIRED_LO,GOW_PRT_REQUIRED_HI,0},
+                                  {GOW_PRT_REQUIRED_LO,GOW_PRT_REQUIRED_HI,1}};
+    for(unsigned w=0;w<sizeof(ranges)/sizeof(ranges[0]);++w) {
+        const uintptr_t lo=ranges[w][0],hi=ranges[w][1];
+        const int split=(int)ranges[w][2];
         const uintptr_t first=align_up(0x4f80010000ULL-lo,0x10000000ULL);
-        for (uintptr_t base=first;base+hi<=0x8000000000ULL;base+=0x10000000ULL) {
-            void *want=(void*)(base+lo);
-            void *got=mmap(want,hi-lo,PROT_NONE,MAP_PRIVATE|MAP_ANONYMOUS|
-                           MAP_NORESERVE|MAP_FIXED_NOREPLACE,-1,0);
-            if (got==want) {
-                early_base=base; early_lo=lo; early_hi=hi;
-                printf("GOW2018: PRT guard early base=%p start=%p end=%p\n",
-                       (void*)base,want,(void*)(base+hi));
-                return;
+        for(uintptr_t base=first;base+hi<=0x8000000000ULL;base+=0x10000000ULL) {
+            uintptr_t start=base+lo, end=base+hi;
+            if(!prt_claim(start,split?base+PRT_LOW_END:end)) continue;
+            if(split && !prt_claim(base+PRT_HIGH_START,end)) {
+                munmap((void*)start,base+PRT_LOW_END-start);
+                continue;
             }
-            if (got!=MAP_FAILED) munmap(got,hi-lo);
+            early_base=base; early_lo=lo; early_hi=hi; early_split=split;
+            printf("GOW2018: PRT guard early base=%p start=%p end=%p split=%d\n",
+                   (void*)base,(void*)start,(void*)end,split);
+            return;
         }
     }
 }
@@ -490,7 +508,7 @@ static uintptr_t reserve_prt(uint64_t size, uint64_t alignment) {
             continue;
 #endif
         if (!w && (align_up(early_base,alignment)!=early_base || overlaps(early_base,early_base+size,0))) {
-            munmap((void*)(early_base+early_lo),early_hi-early_lo);
+            prt_release(early_base,early_base+early_lo,early_base+early_hi,early_split);
             early_base=0;
             continue;
         }
@@ -509,13 +527,17 @@ static uintptr_t reserve_prt(uint64_t size, uint64_t alignment) {
                 ++conflicts;
                 continue;
             }
+            const int split=!w && early_split;
             if (!w) early_base=0;
             size_t idx=vma_index(at), before=vma_count;
+            uintptr_t lower_end=split ? at+PRT_LOW_END : end;
             if (vma_insert(idx,(Vma){at,start,KIND_RESERVED,0,0,GOW_SPARSE,{0}}) ||
-                vma_insert(idx+1,(Vma){start,end,KIND_RESERVED,0,0,GOW_GUARD,{0}}) ||
-                vma_insert(idx+2,(Vma){end,at+size,KIND_RESERVED,0,0,GOW_SPARSE,{0}})) {
+                vma_insert(idx+1,(Vma){start,lower_end,KIND_RESERVED,0,0,GOW_GUARD,{0}}) ||
+                (split && (vma_insert(idx+2,(Vma){lower_end,at+PRT_HIGH_START,KIND_RESERVED,0,0,GOW_SPARSE,{0}}) ||
+                           vma_insert(idx+3,(Vma){at+PRT_HIGH_START,end,KIND_RESERVED,0,0,GOW_GUARD,{0}}))) ||
+                vma_insert(idx+(split?4:2),(Vma){end,at+size,KIND_RESERVED,0,0,GOW_SPARSE,{0}})) {
                 if (vma_count>before) vma_erase(idx,vma_count-before);
-                munmap(got,span);
+                prt_release(at,start,end,split);
                 return 0;
             }
             guard_start=start; guard_end=end;

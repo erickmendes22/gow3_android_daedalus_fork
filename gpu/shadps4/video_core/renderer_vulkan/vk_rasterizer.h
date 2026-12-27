@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
+#include <boost/container/small_vector.hpp>
 struct GowCheckpoint;
 
 #include "common/recursive_lock.h"
@@ -327,6 +328,14 @@ private:
     void EmitIndexBuffer();
 
     void ResetBindings(bool is_compute);
+    struct PendingInputRead {
+        const VideoCore::Buffer* buffer;
+        u64 offset, size;
+        vk::AccessFlagBits2 access;
+    };
+    boost::container::small_vector<PendingInputRead, 16> input_reads;
+    void CheckInputRead(const VideoCore::Buffer* buffer, u64 offset, u64 size,
+                        vk::AccessFlagBits2 access);
 
     bool IsComputeMetaClear(const Pipeline* pipeline);
     bool IsComputeImageCopy(const Pipeline* pipeline);

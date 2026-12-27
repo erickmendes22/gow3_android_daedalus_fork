@@ -271,7 +271,7 @@ int main(void) {
     assert(!full_prt_window(0x2000004000ULL, GOW_PRT_REQUIRED_HI));
     assert(!full_prt_window(GOW_PRT_REQUIRED_LO, GOW_PRT_REQUIRED_HI-16384));
     assert(!full_prt_window(0x21b0000000ULL, GOW_PRT_REQUIRED_HI));
-    assert(early_lo<=0x2000000000ULL);
+    assert(early_lo<=0x1800000000ULL);
     uintptr_t expected=early_base;
     assert(!reserve_range(&base,GOW_PRT_SIZE,MAP_NO_OVERWRITE,PAGE));
     assert((uintptr_t)base==expected && !early_base);
@@ -282,6 +282,22 @@ int main(void) {
     assert(!direct_map(&fixed,65536,3,MAP_FIXED_FLAG,phys,PAGE));
     *(int*)fixed=42;
     phys+=65536;
+    // Exercise a low, a high and a tail tile in the lower stream band.
+    const uintptr_t low_band[]={0x1800000000ULL,0x1c80000000ULL,0x1cfffc0000ULL};
+    for (unsigned k=0;k<3;k++) {
+        void *p=(char*)base+low_band[k];
+        assert(vmas[vma_index((uintptr_t)p)].phys==GOW_GUARD);
+        assert(!direct_map(&p,262144,3,MAP_FIXED_FLAG,phys,PAGE));
+        memset(p,0x71,262144);
+        assert(!direct_unmap(p,262144));
+        assert(vmas[vma_index((uintptr_t)p)].phys==GOW_GUARD);
+    }
+    if(early_split) {
+        void *collision=busy;
+        assert(vmas[vma_index((uintptr_t)busy)].phys==GOW_SPARSE);
+        assert(direct_map(&collision,PAGE,3,MAP_FIXED_FLAG,phys,PAGE));
+        assert(*(int*)busy==163);
+    }
     // Exercise the first two streaming sizes below the former lower bound.
     const size_t low_sizes[]={180224,98304};
     for (int k=0;k<2;k++) {

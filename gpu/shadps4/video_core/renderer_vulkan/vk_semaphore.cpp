@@ -35,7 +35,8 @@ void Semaphore::Refresh() {
         this_tick = gpu_tick.load(std::memory_order_acquire);
         auto [counter_result, cntr] = instance.GetDevice().getSemaphoreCounterValue(*semaphore);
         ASSERT_MSG(counter_result == vk::Result::eSuccess,
-                   "Failed to get master semaphore value: {}", vk::to_string(counter_result));
+                   "Failed to get master semaphore value: {} completed={} next={}",
+                   vk::to_string(counter_result), this_tick, CurrentTick());
         counter = cntr;
         if (counter < this_tick) {
             return;
@@ -62,7 +63,14 @@ void Semaphore::Wait(u64 tick) {
         .pValues = &tick,
     };
 
-    while (instance.GetDevice().waitSemaphores(&wait_info, WAIT_TIMEOUT) != vk::Result::eSuccess) {
+    for (;;) {
+        const auto result = instance.GetDevice().waitSemaphores(&wait_info, WAIT_TIMEOUT);
+        if (result == vk::Result::eSuccess) break;
+        if (result == vk::Result::eTimeout) continue;
+        // Device loss is terminal. Never spin or report unfinished work as retired.
+        ASSERT_MSG(false, "Timeline wait failed: {} target={} completed={} next={}",
+                   vk::to_string(result), tick, gpu_tick.load(), CurrentTick());
+        return;
     }
     Refresh();
 }

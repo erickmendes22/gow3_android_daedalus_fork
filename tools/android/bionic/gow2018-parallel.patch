@@ -1274,22 +1274,6 @@ diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shad
      if (FrameCapture::Active()) {
          const auto* ps = pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
          FrameCapture::Draw(vs_info.pgm_hash, ps ? ps->pgm_hash : 0, num_indices, num_instances);
-@@ -1564,13 +1582,13 @@
- 
-     const auto [buffer, base] =
-         buffer_cache.ObtainBuffer(indirect.args, stride * max_count, false);
--    needs_barrier |= runtime.IsBufferAccessed(buffer, base, stride * max_count);
-+    needs_barrier = needs_barrier || runtime.IsBufferAccessed(buffer, base, stride * max_count);
- 
-     const VideoCore::Buffer* count_buffer;
-     u64 count_offset;
-     if (count_address != 0) {
-         std::tie(count_buffer, count_offset) = buffer_cache.ObtainBuffer(count_address, 4, false);
--        needs_barrier |= runtime.IsBufferAccessed(count_buffer, count_offset, 4);
-+        needs_barrier = needs_barrier || runtime.IsBufferAccessed(count_buffer, count_offset, 4);
-     }
- 
-     if (needs_barrier) {
 @@ -1607,6 +1625,14 @@
      const u64 args_offset = base;
      const vk::Buffer counts = count_address != 0 ? count_buffer->Handle() : vk::Buffer{};
@@ -1378,15 +1362,6 @@ diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shad
      if (probe17.trace) ProbePass(pipeline, false, false);
      DebugState.IncDispatch();
  
-@@ -1744,7 +1795,7 @@
-     }
- 
-     const auto [buffer, base] = buffer_cache.ObtainBuffer(address + offset, size, false);
--    needs_barrier |= runtime.IsBufferAccessed(buffer, base, size);
-+    needs_barrier = needs_barrier || runtime.IsBufferAccessed(buffer, base, size);
- 
-     if (needs_barrier) {
-         runtime.FlushBarriers();
 @@ -1752,18 +1803,30 @@
  
      scheduler.EndRendering();
@@ -1426,15 +1401,6 @@ diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shad
      runtime.TickFrame();
  }
  
-@@ -2195,7 +2259,7 @@
-         const u64 size = memory->ClampRangeSize(range.base_address, range.GetSize());
-         std::tie(range.buffer, range.offset) =
-             buffer_cache.ObtainBuffer(range.base_address, size, false);
--        needs_barrier |= runtime.IsBufferAccessed(range.buffer, range.offset, size);
-+        needs_barrier = needs_barrier || runtime.IsBufferAccessed(range.buffer, range.offset, size);
-     }
- 
-     // Bind vertex buffers
 @@ -2233,6 +2297,7 @@
  }
  
@@ -1443,15 +1409,6 @@ diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shad
      scheduler.Record([handle = index_bind.handle, offset = index_bind.offset,
                        type = index_bind.type](vk::CommandBuffer cmdbuf) {
          cmdbuf.bindIndexBuffer(handle, offset, type);
-@@ -2253,7 +2318,7 @@
-     const u32 index_buffer_size = regs.num_indices * index_size;
-     const auto [buffer, offset] =
-         buffer_cache.ObtainBuffer(index_address, index_buffer_size, false);
--    needs_barrier |= runtime.IsBufferAccessed(buffer, offset, index_buffer_size);
-+    needs_barrier = needs_barrier || runtime.IsBufferAccessed(buffer, offset, index_buffer_size);
-     index_bind = {buffer->Handle(), offset, index_type};
- }
- 
 @@ -2457,7 +2522,7 @@
              if (desc.buffer_type == Shader::BufferType::GdsBuffer) {
                  const auto* gds_buf = buffer_cache.GetGdsBuffer();
