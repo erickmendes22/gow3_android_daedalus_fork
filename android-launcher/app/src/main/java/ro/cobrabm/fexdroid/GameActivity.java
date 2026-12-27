@@ -271,7 +271,7 @@ public final class GameActivity extends Activity {
                 loadAfterAttach=null;
                 if (expected==game) issueSlot('L');
             }
-            pollFrames();
+            if (!framePolling) pollFrames();
             if (!imePolling) { imePolling=true; pollIme(); }
         } catch (Exception | LinkageError ex) { error(android.util.Log.getStackTraceString(ex)); }
     }
@@ -311,7 +311,7 @@ public final class GameActivity extends Activity {
                 } else startRuntime(h);
             }
             @Override public void surfaceChanged(SurfaceHolder h,int format,int w,int height) {}
-            @Override public void surfaceDestroyed(SurfaceHolder h) { if (!bionicRuntime()) DisplayBridge.stop(); }
+            @Override public void surfaceDestroyed(SurfaceHolder h) { Diagnostics.record(GameActivity.this,"Surface destroyed. runtimeAlive="+runtimeAlive()); if (!bionicRuntime()) DisplayBridge.stop(); }
         });
         surface.setOnTouchListener((v,e) -> {
             if (shmid<0 || drawerOpen) return true;
@@ -630,13 +630,18 @@ public final class GameActivity extends Activity {
     private boolean controllerEnabled() {
         return getSharedPreferences("gow3",MODE_PRIVATE).getBoolean("controller_overlay",false);
     }
+    private boolean runtimeAlive() {
+        Process owner=game;
+        return owner!=null && owner.isAlive();
+    }
     @Override protected void onPause() {
+        Diagnostics.record(this,"Activity pause runtimeAlive="+runtimeAlive());
         if (controllerOverlay!=null) controllerOverlay.release();
         if (pad!=null) pad.reset();
         if (audio!=null) audio.pause();
         super.onPause();
     }
-    @Override protected void onResume() { super.onResume(); if (audio!=null) audio.resume(); }
+    @Override protected void onResume() { super.onResume(); Diagnostics.record(this,"Activity resume runtimeAlive="+runtimeAlive()); if (audio!=null) audio.resume(); }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         // Deterministic UI checks over ADB, using the same handlers as the actual controls.
@@ -864,7 +869,9 @@ public final class GameActivity extends Activity {
         startRuntime(h);
     }
 
+    private boolean framePolling;
     private void pollFrames() {
+        framePolling=true;
         if (destroyed) return;
         if (!hadError && (bionicRuntime() ? Gow3Present.framesIfLoaded() : DisplayBridge.directFrames())>0) status.setVisibility(View.GONE);
         main.postDelayed(this::pollFrames,1000);
@@ -962,6 +969,7 @@ public final class GameActivity extends Activity {
                     }
                     int code=launched.waitFor();
                     out.println("Exit "+code);
+                    out.flush();
                     Diagnostics.record(this,"Runtime exit="+code);
                     if (game==launched) {
                         game=null;
@@ -1047,7 +1055,7 @@ public final class GameActivity extends Activity {
     private void stopGame() {
         main.post(this::updateSlotRows);
         Process p=game; game=null;
-        if (p!=null) { p.destroyForcibly(); try { p.waitFor(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } }
+        if (p!=null) { Diagnostics.record(this,"Runtime stop requested alive="+p.isAlive()); p.destroyForcibly(); try { p.waitFor(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } }
     }
     @Override protected void onDestroy() {
         destroyed=true;

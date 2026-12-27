@@ -354,8 +354,10 @@ Frame* Presenter::PrepareLastFrame() {
         if (result == vk::Result::eTimeout) {
             continue;
         }
-        ASSERT_MSG(result != vk::Result::eErrorDeviceLost,
-                   "Device lost during waiting for a frame");
+        ASSERT_MSG(result == vk::Result::eTimeout,
+                   "Frame wait failed: {} producer={} present={} extent={}x{}",
+                   vk::to_string(result), frame->ready_tick, present_scheduler.CurrentTick(),
+                   frame->width, frame->height);
     }
 
     auto& scheduler = flip_scheduler;
@@ -775,10 +777,26 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
         }
     };
 
+    // A skipped blit has no present submission to protect the producer's
+    // image. Chain the same timeline into the frame fence before recycling.
+    const auto skip_frame = [&](const char* reason) {
+        const auto reset = instance.GetDevice().resetFences(frame->present_done);
+        ASSERT_MSG(reset == vk::Result::eSuccess, "Reset skipped frame: {}", vk::to_string(reset));
+        SubmitInfo completion{};
+        completion.AddWait(frame->ready_semaphore, frame->ready_tick);
+        completion.AddSignal(frame->present_done);
+        present_scheduler.Flush(completion);
+        static thread_local unsigned skipped = 0;
+        if ((++skipped & 255u) == 1)
+            std::fprintf(stderr,"GOW114 skipped=%u reason=%s producer=%llu\n",skipped,reason,
+                         static_cast<unsigned long long>(frame->ready_tick));
+        free_frame();
+    };
+
     // gow3: a minimized window has no pixels on Windows (0x0); keep the swapchain and skip
     // presenting until the window is restored.
     if (window.GetWidth() == 0 || window.GetHeight() == 0) {
-        free_frame();
+        skip_frame("zero-extent");
         return;
     }
 
@@ -793,14 +811,12 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
         if (!swapchain.AcquireNextImage()) {
             // User resizes the window too fast and GPU can't keep up. Skip this frame.
             LOG_WARNING(Render_Vulkan, "Skipping frame!");
-            free_frame();
+            skip_frame("acquire");
             return;
         }
     }
 
-    // Reset fence for queue submission. Do it here instead of GetRenderFrame() because we may
-    // skip frame because of slow swapchain recreation. If a frame skip occurs, we skip signal
-    // the frame's present fence and future GetRenderFrame() call will hang waiting for this frame.
+    // Only reset with a matching signal submission, including the skip path above.
     const auto reset_result = instance.GetDevice().resetFences(frame->present_done);
     ASSERT_MSG(reset_result == vk::Result::eSuccess,
                "Unexpected error resetting present done fence: {}", vk::to_string(reset_result));
@@ -992,8 +1008,10 @@ Frame* Presenter::GetRenderFrame() {
 
     // Wait for the presentation to be finished so all frame resources are free
     while (wait() != vk::Result::eSuccess) {
-        ASSERT_MSG(result != vk::Result::eErrorDeviceLost,
-                   "Device lost during waiting for a frame");
+        ASSERT_MSG(result == vk::Result::eTimeout,
+                   "Frame wait failed: {} producer={} present={} extent={}x{}",
+                   vk::to_string(result), frame->ready_tick, present_scheduler.CurrentTick(),
+                   frame->width, frame->height);
         // Retry if the waiting times out
         if (result == vk::Result::eTimeout) {
             continue;

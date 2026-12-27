@@ -120,6 +120,7 @@ internal class LogManager(private val activity: Activity) {
         return try {
             val marker = File(logs, "gpu-capture/capture.pending")
             if (token != null) check(marker.readText() == token)
+            ro.cobrabm.fexdroid.Diagnostics.exportState(activity)
             LogArchive.pack(logs, temporary, token != null)
             if (token != null) check(marker.readText() == token)
             val output = activity.contentResolver.openOutputStream(uri)

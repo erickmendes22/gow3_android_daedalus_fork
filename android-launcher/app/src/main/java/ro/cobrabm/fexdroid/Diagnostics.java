@@ -53,6 +53,20 @@ public final class Diagnostics {
             }
         } catch (Exception ex) { record(c,ex.toString()); }
     }
+    public static void exportState(Context c) {
+        if (Build.VERSION.SDK_INT<30) return;
+        try {
+            android.app.ActivityManager am=c.getSystemService(android.app.ActivityManager.class);
+            android.app.ActivityManager.MemoryInfo memory=new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(memory);
+            record(c,"Export pid="+android.os.Process.myPid()+" lowMemory="+memory.lowMemory+
+                    " availableMiB="+(memory.availMem>>20)+" thresholdMiB="+(memory.threshold>>20));
+            for (android.app.ApplicationExitInfo info:am.getHistoricalProcessExitReasons(c.getPackageName(),0,5))
+                record(c,"Historical exit timestamp="+info.getTimestamp()+" pid="+info.getPid()+
+                       " reason="+info.getReason()+" status="+info.getStatus()+
+                       " rssKiB="+info.getRss()+" pssKiB="+info.getPss());
+        } catch (Exception ex) { record(c,"Exit history unavailable: "+ex); }
+    }
     public static File offlineLog(Context context) {
         return new File(directory(context),"pipeline-precompile.log");
     }
