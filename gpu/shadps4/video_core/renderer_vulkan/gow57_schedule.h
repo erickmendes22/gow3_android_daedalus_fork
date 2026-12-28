@@ -644,8 +644,12 @@ inline constexpr Profile87 schedules111[]={
     {0xc8c22d99u,15624,596637,0xc5dfa4f528ffdb8bull,0x5946f4d497a382a1ull},
     {0xa9edd531u,8318,595733,0x433e046bb7fe941full,0xefc3e9d9a7f662d3ull},
 };
+inline bool experimental115() {
+    static const bool allow = std::getenv("GOW115_SCHEDULE111") != nullptr;
+    return allow;
+}
 inline bool candidate(uint64_t id) {
-    if (enabled()) for (const auto& row:schedules111) if (row.shader==id) return true;
+    if (enabled() && experimental115()) for (const auto& row:schedules111) if (row.shader==id) return true;
     if(enabled() && (fixed110(id) || material102(id))) return true;
     if(useSky95(id)) return true;
     if (tiles58(id)) return true;
@@ -711,7 +715,7 @@ inline void prepare(std::vector<W>& code,uint64_t id) {
         if (try87(code,id,mrt109))
             std::fprintf(stderr,"GOW109 MRT shader=%08x\n",W(id));
     }
-    if (enabled()) for (const auto& row:schedules111) {
+    if (enabled() && experimental115()) for (const auto& row:schedules111) {
         if (!try87(code,id,row)) continue;
         std::fprintf(stderr,"GOW111 schedule=%08x mode=%u\n",W(id),row.mode);
         break;

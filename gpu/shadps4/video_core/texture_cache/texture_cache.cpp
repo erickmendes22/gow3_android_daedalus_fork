@@ -1037,7 +1037,8 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
     // An exact match stays valid while that image is registered with the same description;
     // resolved overlaps (views into other images) only until any image registration changes.
     const auto still_exact = [&] {
-        if (cached.view_mip >= 0 || cached.view_slice >= 0 || !cached.image_id) {
+        if (cached.view_mip >= 0 || cached.view_slice >= 0 ||
+            !IsLiveImage(cached.image_id, cached.cached_uid)) {
             return false;
         }
         const Image& image = slot_images[cached.image_id];
@@ -1193,6 +1194,7 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
         .levels = info.resources.levels,
         .layers = info.resources.layers,
         .generation = registry_generation.load(std::memory_order_relaxed),
+        .cached_uid = image.image_uid,
         .image_id = image_id,
         .view_mip = view_mip,
         .view_slice = view_slice,
@@ -1687,10 +1689,7 @@ void TextureCache::GarbageCollectImages() {
         ticks_to_destroy = mobile ? (aggresive ? 80 : pressured ? 160 : 240)
                                   : (aggresive ? 160 : pressured ? 80 : 16);
         ticks_to_destroy = std::min(ticks_to_destroy, gc_tick);
-        // Raise the scan budget slightly at 80% of the integrated heap.
-        // Keep the long age cutoff and skip dirty downloads until 85%.
-        const bool near_pressure = mobile && total_used_memory >= pressure_gc_memory / 17 * 16;
-        num_deletions = aggresive ? 40 : pressured ? 20 : near_pressure ? 8 : mobile ? 4 : 10;
+        num_deletions = aggresive ? 40 : pressured ? 20 : mobile ? 4 : 10;
     };
     const auto clean_up = [&](ImageId image_id) {
         if (num_deletions == 0) {
@@ -1700,6 +1699,25 @@ void TextureCache::GarbageCollectImages() {
         auto& image = slot_images[image_id];
         ResolveReadbacks(image.info.guest_address, image.info.guest_size, true,
                          ReadbackSource::CacheCleanup);
+        // Evicting either half of a pending partial write clears both alias
+        // authorities in DeleteImage. Keep the pair until normal alias sync
+        // merges it. Never write an older backing over the newer region.
+        if (True(image.flags & ImageFlagBits::Aliased)) {
+            const auto it = alias_states.find(image.info.guest_address);
+            if (it != alias_states.end()) {
+                const auto& state = it.value();
+                if (state.writer && state.writer != state.backing &&
+                    (state.writer == image_id || state.backing == image_id) &&
+                    IsLiveImage(state.writer, state.writer_uid) &&
+                    IsLiveImage(state.backing, state.backing_uid) &&
+                    slot_images[state.writer].alias_generation > slot_images[state.backing].alias_generation) {
+                    static thread_local unsigned protected_pairs = 0;
+                    if ((++protected_pairs & 4095u) == 1)
+                        std::fprintf(stderr, "GOW115 GC pending alias protected=%u\n", protected_pairs);
+                    return false;
+                }
+            }
+        }
         const bool download = image.SafeToDownload();
         const bool tiled = image.info.IsTiled();
         if (tiled && download) {

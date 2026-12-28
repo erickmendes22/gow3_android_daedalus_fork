@@ -11,9 +11,9 @@ class Gow2018R72Tests(unittest.TestCase):
         gradle = (ROOT / "android-launcher/app/build.gradle.kts").read_text()
         launcher = (ROOT / "tools/android/bionic/run-bionic.sh").read_text()
         driver = json.loads((ROOT / "tools/android/bionic/driver.json").read_text())
-        self.assertIn("versionCode = 2016170", gradle)
-        self.assertIn('versionName = "0.1.0-r114-fsr-bionic"', gradle)
-        self.assertIn("renderer=R114-fsr", launcher)
+        self.assertIn("versionCode = 2016171", gradle)
+        self.assertIn('versionName = "0.1.0-r115-textures-bionic"', gradle)
+        self.assertIn("renderer=R115-textures", launcher)
         self.assertIn('GOW3_PIPE_SPIN_US="${GOW3_PIPE_SPIN_US:-5}"', launcher)
         self.assertEqual(driver["id"], "turnip-v41-gow2018-r62")
         self.assertEqual(driver["archive_sha256"],

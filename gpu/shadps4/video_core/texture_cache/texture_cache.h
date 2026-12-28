@@ -577,6 +577,7 @@ private:
         u32 levels = 0;
         u32 layers = 0;
         u64 generation = ~0ULL;
+        u64 cached_uid = 0;
         ImageId image_id{};
         int view_mip = -1;
         int view_slice = -1;
