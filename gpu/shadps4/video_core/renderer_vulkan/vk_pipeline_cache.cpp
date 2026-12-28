@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "gow123_feedback.h"
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -361,6 +362,9 @@ struct PipelineCache::DriverCacheState {
                 continue;
             }
             if (DriverCacheFile::Save(File(index), bytes, identity)) {
+                if (index == 0 && Gow123::Root() &&
+                    (DriverCacheFile::Load(File(0), identity) != bytes || !Gow123::Mark("saved")))
+                    return false;
                 saved_hashes[index] = hash;
                 if (index == 0) primary_saved = true;
                 std::printf("Driver pipeline cache: saved %zu bytes (slot %zu)\n", size, index);
@@ -409,6 +413,9 @@ void PipelineCache::StartDriverCache() {
         }
     }
     state.caches.push_back(*pipeline_cache);
+    // Keep the optimized primary immutable. New game recipes are saved
+    // separately by the database and rebuilt on the next offline pass.
+    if (Gow123::Restore()) return;
     // Serial offline warm-up only populates the primary cache. Commit once
     // after validation, without checkpointing empty worker slots over gameplay.
     if (std::getenv("GOW3_PRECOMPILE_ONLY")) {
@@ -441,6 +448,7 @@ void PipelineCache::StopDriverCache() {
 }
 
 bool PipelineCache::SaveDriverCache() {
+    if (Gow123::Restore()) return false;
     if (!driver_cache) return false;
     try { return driver_cache->Save(instance.GetDevice()); }
     catch (...) {
@@ -526,6 +534,10 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
     if (created_cache.result != vk::Result::eSuccess && !driver_data.empty())
         created_cache = instance.GetDevice().createPipelineCacheUnique({});
     auto [cache_result, cache] = std::move(created_cache);
+    if (Gow123::Restore()) {
+        Gow123::restored = restored;
+        if (!restored) Gow123::Mark("failed");
+    }
     if (restored)
         std::printf("Driver pipeline cache: loaded %zu bytes\n", driver_data.size());
     ASSERT_MSG(cache_result == vk::Result::eSuccess, "Failed to create pipeline cache: {}",

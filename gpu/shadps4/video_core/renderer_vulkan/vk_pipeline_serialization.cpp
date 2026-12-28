@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "gow123_feedback.h"
 #include "gow109_recipes.h"
 #include <algorithm>
 #include <atomic>
@@ -267,7 +268,9 @@ vk::ResultValue<vk::UniquePipeline> CreateCachedGraphicsPipeline(
     const bool enabled = global_key.keySize && EmulatorSettings.IsPipelineCacheEnabled();
     const auto create = [&](vk::PipelineCache used_cache, const auto& used_info, bool restored) {
         const auto started = std::chrono::steady_clock::now();
-        auto result = device.createGraphicsPipelineUnique(used_cache, used_info);
+        auto result = Gow123::CreatePipeline(used_info, "graphics", [&](const auto& ci) {
+            return device.createGraphicsPipelineUnique(used_cache, ci);
+        });
         const auto ns = u64(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                 std::chrono::steady_clock::now() - started)
                                 .count());
@@ -1041,6 +1044,7 @@ PipelineCache::WarmUpResult PipelineCache::WarmUp(
     }
 
     Storage::DataBase::Instance().FinishPreload();
+    Gow123::Warm(num_pipelines, num_total_pipelines);
     return {num_pipelines, num_total_pipelines, true};
 }
 

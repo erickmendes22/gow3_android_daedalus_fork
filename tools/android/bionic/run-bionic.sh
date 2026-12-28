@@ -154,7 +154,7 @@ fi
 export GOW3_PRESENT_SOCKET="$base/present.sock"
 export GOW3_BACKGROUND_WARMUP=0
 # The companion Turnip compiler checks presence, not the value. Keep
-# the same compiler policy for cache preparation and live shader misses.
+# a conservative default through the Vulkan probe. Select R73 only for the real process.
 unset GOW60_DISABLE_PORTABLE GOW61_DISABLE_SEARCH GOW62_DISABLE_WORK
 # A first-use draw must be submitted even when the profile is cold. Preserve
 # cached pipelines and parallel pre-launch warmup. Never replay a lost draw.
@@ -169,7 +169,7 @@ if [ "$action" = precompile ]; then
     # A serial rebuild already visits each key. Avoid another search over
     # multiple speculative IR3 variants for every single stage.
     export GOW60_DISABLE_PORTABLE=1 GOW61_DISABLE_SEARCH=1 GOW62_DISABLE_WORK=1
-    echo "GOW111 offline: turnipTrialSearch=off serial=1 preset=$selection"
+    echo "GOW111 offline: serial=1 preset=$selection policy=pending"
     # Offline warm-up uses Turnip serially. The last saved-cache run crashed in
     # V41 while six warm-up workers and the old driver cache were active.
     export GOW3_PARALLEL_WARMUP=0 GOW3_PIPELINE_BINARIES=0
@@ -186,7 +186,7 @@ else
     else
         export GOW3_PARALLEL_WARMUP=1
     fi
-    echo "GOW2018 pipeline warm-up: parallel=$GOW3_PARALLEL_WARMUP"
+    echo "GOW2018 default warm-up: parallel=$GOW3_PARALLEL_WARMUP"
 fi
 export GOW2018_FILTER_ALPHA=1 GOW2018_FILTER_ADD=1
 export GOW2018_BATCH_BUFFERS=1
@@ -211,7 +211,7 @@ export GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-1024}"
 [ -r "$runtime/parallel/libgow3gpu.so" ] || { echo 'Missing graphics runtime' >&2; exit 2; }
 export LD_LIBRARY_PATH="$runtime/parallel:$LD_LIBRARY_PATH"
 echo "GOW2018 readback: mode=$GOW3_READBACKS linearImages=$GOW3_READBACK_LINEAR asyncFault=$GOW2018_ASYNC_FAULT prefetch=$GOW2018_PREFETCH balanced=$GOW2018_BALANCED lightMask=$GOW2018_LIGHT_MASK hdrPipeline=$GOW2018_HDR_PIPELINE"
-echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R118-eu"
+echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R123-r73"
 echo "GOW2018 CPU memory fault window: ${GOW3_FAULT_WINDOW} KiB (scene-calibrated; override for A/B)"
 echo "GOW61 CPU counters: trace=$GOW61_TRACE (set GOW61_TRACE=1 to collect per-draw push/descriptor counts)"
 export GOW2018_FILTER_GEOMETRY=1 GOW3_DEFERRED_READBACK=1 GOW2018_WAIT_SITES=1
@@ -341,6 +341,38 @@ export GOW3_DMEM_MB=5056 GOW3_VBLANK_HZ=60 GOW3_ENGINE_FPS=60 GOW3_FPS_LIMIT="${
 export GOW2018_IMPORT_LOG=1 GOW3_PRESENT_THREAD=1 GOW3_STALE_READBACK=0 GOW3_FRAME_STATS=1
 export GOW3_THREAD_TRACE="${GOW3_THREAD_TRACE:-1}"
 echo "GOW2018 CPU thread trace: ${GOW3_THREAD_TRACE} (250 ms /proc sampling; profiler cost logged)"
+# R123: the probe above must not select or publish an optimized generation.
+unset GOW123_ROOT GOW123_RESTORE
+generation=
+if [ "$turnip" = custom ] && [ "${level:-0}" = 0 ] &&
+   [ "${selection:-720p}" = 720p ] && [ "$profile59" = 1 ] &&
+   [ "${driver_key:-}" = 0ca356ef3430fd368e886b039832e97c68aebbd5b52cabbebb714fa4eaaaa412 ] &&
+   [ "${identity#custom-$driver_key-}" != "$identity" ]; then
+    library123=${identity#custom-$driver_key-}
+    if [ "${library123%% *}" = 766422e40800bc53ba0e63b451fa63387fa63b04ed60d37329c1e4504a864885 ]; then
+        exec 9>>"$root106/r73.lock"
+        generation=$("$python" "$base/scripts/gow_r73.py" "$action" "$game" "$root106" <&9) || exit 5
+    fi
+fi
+if [ -n "$generation" ]; then
+    export GOW123_ROOT="$generation" GOW3_GPU_USER_DIR="$generation/runtime"
+    export MESA_SHADER_CACHE_DIR="$generation/mesa"
+    export GOW3_PARALLEL_WARMUP=0 GOW3_GPU_COMPILER_WORKERS=1
+    export GOW3_PIPELINE_BINARIES=0 GOW3_PIPELINE_BINARY_GLOBAL_KEY=0
+    export GOW3_PIPELINE_CACHE=1 GOW3_DRIVER_CACHE=1 GOW3_ASYNC_SHADERS=0
+    unset GOW109_CACHE MESA_SHADER_CACHE_DISABLE GOW73_DISABLE GOW74_DISABLE
+    unset GOW75_DISABLE GOW76_DISABLE GOW77_DISABLE GOW78_DISABLE
+    if [ "$action" = precompile ]; then
+        unset GOW60_DISABLE_PORTABLE GOW61_DISABLE_SEARCH GOW62_DISABLE_WORK
+        export GOW3_DRIVER_CACHE_LOAD=0
+        echo "GOW123 R73 offline search=enabled serial=1 generation=${generation##*/}"
+    else
+        export GOW123_RESTORE=1 GOW3_DRIVER_CACHE_LOAD=1
+        echo "GOW123 R73 restore search=off serial=1 generation=${generation##*/}"
+    fi
+elif [ "$action" = precompile ]; then
+    echo "GOW123 standard offline search=off"
+fi
 cd "$base"
 echo "Bionic: driver=$turnip chip=$chip; starting God of War (2018)"
 # Only retry an incompatible virtual address layout before starting guest code.
@@ -356,6 +388,14 @@ while :; do
     fi
     "$@" "$out/boot-linked.bin" --content-profile "$out/content.bin" --patches "$out/patches.bin" \
  --app0 "$game" --user "$base/user" --timeout "${GOW3_TIMEOUT:-0}" || status=$?
+    if [ "$status" = 0 ] && [ "$action" = precompile ] && [ -n "$generation" ]; then
+        "$python" "$base/scripts/gow_r73.py" publish "$generation" || {
+            code=$?
+            rm -f "$GOW3_PRECOMPILE_RESULT"
+            if [ "$code" = 80 ]; then exit 80; fi
+            exit 5
+        }
+    fi
     if [ "$status" -ne 86 ]; then exit "$status"; fi
     if [ "$attempt" -ge 96 ]; then
         echo 'GOW2018: PRT guard unavailable after 96 layouts' >&2

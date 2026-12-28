@@ -33,7 +33,7 @@ def validate_payload(payload, expected_hash):
                     'gow3port/arm64/lib/libgow3present.so','gow3port/arm64/lib/libc++_shared.so',
                     'gow3port/arm64/python/bin/python3.13',
                     'gow3port/arm64/python/lib/libpython3.13.so',
-                    'gow3port/scripts/gow2018.py','gow3port/scripts/game_update.py',
+                    'gow3port/scripts/gow2018.py','gow3port/scripts/gow_r73.py','gow3port/scripts/game_update.py',
                     'gow3port/scripts/launch_env.py','gow3port/gow3.default.ini']
         for name in required:
             if name not in members or not members[name].isfile():
@@ -61,7 +61,7 @@ def main():
     a=p.parse_args()
     badging=subprocess.check_output([a.aapt,'dump','badging',str(a.apk)],text=True)
     for expected in ["name='com.daedalus.gow2018'","sdkVersion:'30'","targetSdkVersion:'28'",
-                     "native-code: 'arm64-v8a'","versionName='0.1.0-r118-eu-bionic'"]:
+                     "native-code: 'arm64-v8a'","versionName='0.1.0-r123-r73-bionic'"]:
         if expected not in badging:raise ValueError('APK identity mismatch: '+expected)
     with zipfile.ZipFile(a.apk) as apk:
         apk.getinfo('lib/arm64-v8a/libgow3present.so')

@@ -28,6 +28,7 @@ files={'gow3port/arm64/parallel/libgow3gpu.so':gpu,
        'gow3port/gow3.default.ini':'tools/android/config/gow3-default.ini'}
 output=assets/'runtime.payload'
 with tarfile.open(fileobj=io.BytesIO(native),mode='r:gz') as src,tarfile.open(output,'w:gz',compresslevel=5) as dst:
+    dst.add('scripts/gow_r73.py',arcname='gow3port/scripts/gow_r73.py')
     for entry in src:
         data=src.extractfile(entry) if entry.isfile() else None
         if entry.name in files or entry.name=='runtime-manifest.json':
@@ -35,7 +36,7 @@ with tarfile.open(fileobj=io.BytesIO(native),mode='r:gz') as src,tarfile.open(ou
                 raw=Path(files.pop(entry.name)).read_bytes()
             else:
                 info=json.load(data)
-                info.update(version='0.1.0-r118-eu-bionic',runtime_name='daedalus-gow2018-bionic-0.1.0-r118-eu')
+                info.update(version='0.1.0-r123-r73-bionic',runtime_name='daedalus-gow2018-bionic-0.1.0-r123-r73')
                 raw=(json.dumps(info,indent=2)+'\n').encode()
             entry.size=len(raw)
             data=io.BytesIO(raw)

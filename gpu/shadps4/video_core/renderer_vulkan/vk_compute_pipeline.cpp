@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "gow123_feedback.h"
 #include <boost/container/small_vector.hpp>
 #include <cstdlib>
 #include <cstdio>
@@ -122,9 +123,11 @@ ComputePipeline::ComputePipeline(const Instance& instance, Scheduler& scheduler,
             auto shader=device.createShaderModuleUnique(vk::ShaderModuleCreateInfo{
                 .codeSize=words.size()*sizeof(u32),.pCode=words.data()});
             if (shader.result==vk::Result::eSuccess) {
-                auto spatial=device.createComputePipelineUnique(pipeline_cache,vk::ComputePipelineCreateInfo{
+                auto spatial=Gow123::CreatePipeline(vk::ComputePipelineCreateInfo{
                     .stage={.stage=vk::ShaderStageFlagBits::eCompute,.module=*shader.value,.pName="main"},
-                    .layout=*pipeline_layout});
+                    .layout=*pipeline_layout}, "spatial", [&](const auto& ci) {
+                    return device.createComputePipelineUnique(pipeline_cache,ci);
+                });
                 if (spatial.result==vk::Result::eSuccess) {
                     pipeline=std::move(spatial.value);
                     spatial111=true;
@@ -141,7 +144,9 @@ ComputePipeline::ComputePipeline(const Instance& instance, Scheduler& scheduler,
         .layout = *pipeline_layout,
     };
     auto [pipeline_result, pipe] =
-        instance.GetDevice().createComputePipelineUnique(pipeline_cache, compute_pipeline_ci);
+        Gow123::CreatePipeline(compute_pipeline_ci, "compute", [&](const auto& ci) {
+            return instance.GetDevice().createComputePipelineUnique(pipeline_cache, ci);
+        });
     ASSERT_MSG(pipeline_result == vk::Result::eSuccess, "Failed to create compute pipeline: {}",
                vk::to_string(pipeline_result));
     pipeline = std::move(pipe);
