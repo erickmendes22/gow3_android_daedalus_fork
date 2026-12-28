@@ -292,6 +292,8 @@ if [ -n "${GOW3_PATCH_DIR:-}" ]; then
 fi
 
 
+# Diagnose the effective (possibly overlaid) version before native preparation.
+"$python" "$base/scripts/gow2018.py" --check-version "$game" "$out"
 echo 'GOW 2018 | Checking Vulkan'
 "$probe" --vulkan-only || { echo 'Bionic Vulkan driver initialization failed' >&2; exit 4; }
 echo 'GOW 2018 | Linking game modules'

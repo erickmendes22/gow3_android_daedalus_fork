@@ -56,7 +56,7 @@
     <string name="param_option_performance">Performance</string>
     <string name="param_option_ultra_performance">Ultra Performance</string>
     <string name="param_shadows">Disable dynamic shadows</string>
-    <string name="param_desc_shadows">ON disables dynamic shadows by applying the verified CUSA07408 v1.35 patch after restart. OFF keeps original shadows.</string>
+    <string name="param_desc_shadows">ON disables dynamic shadows by applying the verified v1.35 patch after restart. OFF keeps original shadows.</string>
     <string name="param_fps_limit">FPS limit</string>
     <string name="param_engine_fps">Engine FPS</string>
     <string name="param_vsync">VSync</string>
@@ -182,7 +182,7 @@
     <string name="folder_title_game">Choose your game folder</string>
     <string name="folder_title_update">Choose the game update folder</string>
     <string name="folder_message_update">Optional: the update (patch) folder of the game, e.g. CUSA07408-patch. Its eboot.bin and sce_sys are laid over the game at start; the game files are never changed. Leave it empty to use the game folder as-is.</string>
-    <string name="folder_message_game">Select the extracted God of War (2018) folder, such as CUSA07408, or its parent folder. The selected location must contain eboot.bin.</string>
+    <string name="folder_message_game">Select the extracted God of War (2018) folder, such as CUSA07408, CUSA07410, CUSA07411 or CUSA07412, or its parent folder. The selected location must contain eboot.bin.</string>
     <string name="folder_current_selection_fmt">\n\nCurrent selection:\n%1$s</string>
     <string name="folder_choose_update">CHOOSE UPDATE FOLDER</string>
     <string name="folder_choose_game">CHOOSE GAME FOLDER</string>

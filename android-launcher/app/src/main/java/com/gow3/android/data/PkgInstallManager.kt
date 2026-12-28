@@ -44,7 +44,7 @@ internal class PkgInstallManager(
         const val REQUEST_UPDATE_DIRECTORY = 1011
         const val REQUEST_ALL_FILES_ACCESS = 1012
         const val REQUEST_STORAGE = 1014
-        private val TITLE_PATTERN = Regex("^CUSA07408$", RegexOption.IGNORE_CASE)
+        private val SUPPORTED_TITLES = setOf("CUSA07408", "CUSA07410", "CUSA07411", "CUSA07412")
     }
 
     private data class Selection(val pkg: Uri, val update: Boolean)
@@ -290,7 +290,9 @@ internal class PkgInstallManager(
         val title = Regex("(?im)^\\s*Title ID:\\s*(CUSA[0-9]{5})\\s*$")
             .find(metadata)?.groupValues?.get(1)?.uppercase()
             ?: throw IOException(localized("TITLE_ID missing from the PKG header", "TITLE_ID ausente no cabeçalho PKG"))
-        if (!TITLE_PATTERN.matches(title)) throw IOException(localized("Expected CUSA07408", "Selecione um PKG CUSA07408"))
+        if (title !in SUPPORTED_TITLES)
+            throw IOException(localized("Unsupported game $title. Supported IDs: $SUPPORTED_TITLES",
+                "Jogo $title incompatível. IDs aceitos: $SUPPORTED_TITLES"))
         if (!update && base != null && File(base, "eboot.bin").isFile &&
             ParamSfoTitle.readTitleId(File(base, "sce_sys/param.sfo")) == title)
             throw IOException(localized("Game ${title} is already installed in ${base.path}; ", "O jogo ${title} já está instalado em ${base.path}; ") +
@@ -324,14 +326,26 @@ internal class PkgInstallManager(
             throw failure
         }
         val edit = preferences.edit().putString("game_dir", dest.canonicalPath)
-        // The game now contains the update. Do not overlay an older separate
+        // A new base can also change region. Do not overlay an older separate
         // update on top of it on the next launch; keep those files untouched.
-        if (update) edit.remove("update_dir")
+        edit.remove("update_dir")
         if (!edit.commit())
             throw IOException(localized("Content extracted, but the folder could not be selected", "Conteúdo extraído, mas não foi possível selecionar a pasta"))
-        return if (update)
+        val version = ParamSfoTitle.readVersion(File(dest, "sce_sys/param.sfo"))
+        val note = when (version) {
+            "01.00", "1.00" -> localized(
+                "Base 1.00 installed. Install update 1.35 for $title before playing.",
+                "Base 1.00 instalada. Instale a atualização 1.35 de $title antes de jogar.")
+            "01.35", "1.35" -> localized(
+                "1.35 installed. Patches will be checked at launch.",
+                "1.35 instalada. Os patches serão verificados ao iniciar.")
+            else -> localized("Check the version. Playback requires 1.35.",
+                "Confira a versão. Para jogar é necessário o update 1.35.")
+        }
+        val installed = if (update)
             localized("Update ${title} installed directly into ${dest.path}.", "Update ${title} instalado diretamente em ${dest.path}.")
         else localized("Game ${title} installed directly into ${dest.path}.", "Jogo ${title} instalado diretamente em ${dest.path}.")
+        return "$installed $note"
     }
 
     private fun isNested(dir: File, ancestor: File): Boolean {
@@ -429,7 +443,12 @@ internal class PkgInstallManager(
 
 /** Reads the TITLE_ID directly from the PS4 PARAM.SFO key and data tables. */
 internal object ParamSfoTitle {
-    fun readTitleId(file: File): String? = runCatching {
+    fun readTitleId(file: File): String? =
+        readText(file, "TITLE_ID")?.uppercase()?.takeIf { Regex("CUSA[0-9]{5}").matches(it) }
+
+    fun readVersion(file: File): String? = readText(file, "APP_VER")
+
+    private fun readText(file: File, key: String): String? = runCatching {
         if (!file.isFile || file.length() < 20 || file.length() > 8L * 1024 * 1024)
             return null
         val bytes = file.readBytes()
@@ -450,9 +469,8 @@ internal object ParamSfoTitle {
             if (name !in keys until data || len < 0 || offset < data ||
                 offset.toLong() + len > bytes.size.toLong()) continue
             val nameEnd = (name until data).firstOrNull { bytes[it] == 0.toByte() } ?: continue
-            if (String(bytes, name, nameEnd - name, Charsets.UTF_8) == "TITLE_ID") {
-                val id = String(bytes, offset, len, Charsets.UTF_8).trimEnd('\u0000')
-                if (Regex("CUSA[0-9]{5}").matches(id)) return id.uppercase()
+            if (String(bytes, name, nameEnd - name, Charsets.UTF_8) == key) {
+                return String(bytes, offset, len, Charsets.UTF_8).trimEnd('\u0000')
             }
         }
         null

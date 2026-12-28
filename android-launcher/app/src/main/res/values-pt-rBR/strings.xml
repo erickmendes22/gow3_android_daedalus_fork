@@ -41,7 +41,7 @@
     <string name="param_option_performance">Desempenho</string>
     <string name="param_option_ultra_performance">Desempenho máximo</string>
     <string name="param_shadows">Desativar sombras dinâmicas</string>
-    <string name="param_desc_shadows">Ativado desliga as sombras dinâmicas usando o patch validado para CUSA07408 v1.35 após reiniciar. Desativado mantém as sombras originais.</string>
+    <string name="param_desc_shadows">Ativado desliga as sombras dinâmicas usando o patch validado para a versão 1.35 após reiniciar. Desativado mantém as sombras originais.</string>
     <string name="param_fps_limit">Limite de FPS</string>
     <string name="param_engine_fps">FPS do motor do jogo</string>
     <string name="param_vsync">VSync</string>
@@ -145,7 +145,7 @@
     <string name="folder_title_game">Escolha a pasta do jogo</string>
     <string name="folder_title_update">Escolha a pasta da atualização</string>
     <string name="folder_message_update">Opcional: pasta da atualização, como CUSA07408-patch. Seus arquivos são sobrepostos ao jogo ao iniciar, sem modificar o jogo base.</string>
-    <string name="folder_message_game">Selecione a pasta extraída de God of War (2018), como CUSA07408, ou a pasta que a contém. A pasta do jogo deve conter eboot.bin.</string>
+    <string name="folder_message_game">Selecione a pasta extraída de God of War (2018), como CUSA07408, CUSA07410, CUSA07411 ou CUSA07412, ou a pasta que a contém. A pasta do jogo deve conter eboot.bin.</string>
     <string name="folder_current_selection_fmt">\n\nSeleção atual:\n%1$s</string>
     <string name="folder_choose_update">ESCOLHER PASTA DA ATUALIZAÇÃO</string>
     <string name="folder_choose_game">ESCOLHER PASTA DO JOGO</string>

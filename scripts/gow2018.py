@@ -1,5 +1,5 @@
-"""God of War CUSA07408. Patterns by illusion and TL431 (PS-Game-Patch,
-GodOfWar-Orbis.xml). Offsets below are guest RVAs for the verified SELF only.
+"""God of War 01.35 US and EU. Patterns by illusion and TL431 (PS-Game-Patch,
+GodOfWar-Orbis.xml). Offsets below are guest RVAs checked against the linked image and ELF.
 Mapping, resolution, fog and shadows from Bachata S4 v0.2.8, GodOfWar2018.xml.
 https://github.com/JICA98/Bachata-S4/releases/tag/v0.2.8
 Source SHA-256: 4bd6dfb7a0ee58d8d2f26d63461de99bc0134d6aae20e769b71293c56bd835ee
@@ -35,10 +35,37 @@ def model_lod(level):
     yield 0x2fd43d,bytes.fromhex("4889cf8d51ff488d44b0f448ffc7c5f82e08731f48ffcfffca4883c0f44883ff017febe94c01000066662e0f1f84000000000085d20f8839010000"),first
     yield 0x2ffef8,bytes.fromhex("4889cf8d51ff488d44b0f448ffc7c5f82e08731448ffcfffca4883c0f44883ff017febe97101000085d20f8869010000"),second
 
-def verify(path):
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    if digest != SHA:
-        raise ValueError(f'Unsupported eboot SHA-256 {digest}. Expected CUSA07408 01.35')
+EU_TITLES = frozenset(('CUSA07410', 'CUSA07411', 'CUSA07412'))
+TITLES = EU_TITLES | {'CUSA07408'}
+
+
+def check_version(game, out):
+    # Never reuse a previous game's patch list after a rejected launch.
+    (out / 'patches.bin').unlink(missing_ok=True)
+    if __package__:
+        from .prepare import read_sfo
+    else:
+        from prepare import read_sfo
+    sfo = read_sfo(game / 'sce_sys/param.sfo') or {}
+    title, version = sfo.get('TITLE_ID'), sfo.get('APP_VER')
+    if title not in TITLES:
+        raise ValueError('Unsupported or missing TITLE_ID in param.sfo')
+    print(f'GOW2018 profile title={title} APP_VER={version!r}', flush=True)
+    if version not in ('01.35', '1.35'):
+        raise ValueError(f'{title} {version!r} installed only. Install matching update 01.35')
+    return title
+
+
+def verify(path, title='CUSA07408'):
+    sha = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b''):
+            sha.update(chunk)
+    digest = sha.hexdigest()
+    if title not in TITLES or (digest != SHA and title not in EU_TITLES):
+        raise ValueError(f'Unsupported eboot SHA-256 {digest} for {title}')
+    print(f'GOW2018 eboot sha256={digest} reference={int(digest == SHA)}', flush=True)
+    return digest == SHA
 
 SURFACES = {**MODES, '288p': (512,288), '240p': (427,240), '180p': (320,180)}
 
@@ -157,10 +184,68 @@ def reflections_off92():
     # Keep ReflectionPass (0x48) and WaitForReflectionPass (0x49).
     # Their shared lighting work is required even with SSR and mirrors off.
 
+def patch_catalog():
+    """Derive the complete 1.35 signature set from the actual patch generators."""
+    base = ('60', '720p', '1', '1')
+    sites = {}
+    for mode in ('sun', 'off'):
+        for at, original, _ in plan(*base, mode, 'auto', '0', '0', '0', '3'):
+            if sites.setdefault(at, original) != original:
+                raise ValueError(f'Conflicting original bytes at {at:#x}')
+    for at, original, _ in reflections_off92():
+        sites[at] = original
+    for at, scale in LOD_SCALES.values():
+        sites[at] = struct.pack('<f', scale)
+    return sites
+
+
+def patch_name(at):
+    if at in (address for address, _ in LOD_SCALES.values()):
+        return 'model-scale'
+    if at in (0x2fd43d, 0x2ffef8, 0x2fc9bc):
+        return 'model-lod'
+    if at in (0x34cf43, 0x34d08f, 0x34d1d0):
+        return 'fog'
+    if at in (0x10097e0, 0x1009800, 0x1009820, 0x1009840):
+        return 'refraction'
+    return {
+        0xcd70d: 'memory-map', SITE: 'fps', 0x31aac2: 'sun-shadows',
+        0x31a150: 'shadows-off', 0x315d68: 'ao', 0x34749c: 'ssr',
+        0x345b7d: 'dof', 0x3111bc: 'taa', 0x420e5d: 'sharpness',
+        0xfb0af: 'mirrors',
+    }.get(at, 'resolution')
+
+
+def diagnose(boot, start, elf, writes, model, reference):
+    active = {at: old for at, old, _ in writes}
+    if model != '0':
+        at, scale = LOD_SCALES[model]
+        active[at] = struct.pack('<f', scale)
+    sites = patch_catalog()
+    if any(sites.get(at) != original for at, original in active.items()):
+        raise ValueError('Patch signature absent from 1.35 catalog')
+    failed = []
+    for at, original in sites.items():
+        mismatch = []
+        for image, offset, name in ((boot, start, 'linked'), (elf, 0x4000, 'elf')):
+            image.seek(offset + at)
+            if image.read(len(original)) != original:
+                mismatch.append(name)
+        if mismatch:
+            print(f'GOW2018 patch mismatch name={patch_name(at)} RVA={at:#x} image={",".join(mismatch)} '
+                  f'selected={int(at in active)}')
+            if not reference or at in active:
+                failed.append(at)
+    print(f'GOW2018 patch audit sites={len(sites)} selected={len(active)} '
+          f'blocking={len(failed)}', flush=True)
+    if failed:
+        raise ValueError('Incompatible 1.35 patch locations. No patches applied')
+
+
 def build(game,out,fps,resolution,low,fog="0",shadows="all",reflections="auto", ssr="1", ao="1", dof="1", model="0"):
     target = out/'patches.bin'
-    target.unlink(missing_ok=True)
-    verify(game/'eboot.bin')
+    title = check_version(game, out)
+    reference = verify(game/'eboot.bin', title)
     no_reflections = os.getenv('GOW92_NO_MIRRORS') == '1'
     if no_reflections:
         ssr = '0'
@@ -173,18 +258,9 @@ def build(game,out,fps,resolution,low,fog="0",shadows="all",reflections="auto", 
         start = boot.seek(0,2)-size
         if magic != b'G3PROBE5' or entry != 0x19c0 or start <= 0:
             raise ValueError('Wrong linked image')
+        diagnose(boot, start, elf, writes, model, reference)
         verify_link(boot,start)
-        if model != "0":
-            address,scale=LOD_SCALES[model]
-            for f,offset in ((boot,start),(elf,0x4000)):
-                f.seek(offset+address)
-                if f.read(4)!=struct.pack('<f',scale):
-                    raise ValueError('Wrong model LOD constant')
         for at,old,new in writes:
-            for f,offset in ((boot,start),(elf,0x4000)):
-                f.seek(offset+at)
-                if f.read(len(old)) != old:
-                    raise ValueError(f'Original bytes mismatch at RVA {at:#x}')
             data.extend(struct.pack('<QQ',at,len(new))+new)
     surfaces = {at: struct.unpack('<II', new) for at, _, new in writes
                 if at in (0x10097e0, 0x1009800, 0x1009820, 0x1009840)}
@@ -201,7 +277,13 @@ def build(game,out,fps,resolution,low,fog="0",shadows="all",reflections="auto", 
     tmp = target.with_suffix('.tmp')
     tmp.write_bytes(data)
     tmp.replace(target)
-    print(f'GOW2018 CUSA07408 01.35 verified | FPS={fps} resolution={resolution} disable_TAA_sharpness={low} writes={len(writes)}')
+    print(f'GOW2018 {title} 01.35 verified | FPS={fps} resolution={resolution} disable_TAA_sharpness={low} writes={len(writes)}')
 
 if __name__ == '__main__':
-    build(Path(sys.argv[1]),Path(sys.argv[2]),*sys.argv[3:])
+    try:
+        if sys.argv[1] == '--check-version':
+            check_version(Path(sys.argv[2]), Path(sys.argv[3]))
+        else:
+            build(Path(sys.argv[1]), Path(sys.argv[2]), *sys.argv[3:])
+    except (ValueError, OSError, struct.error, IndexError) as error:
+        sys.exit(f'GOW2018 patch check failed: {error}')
