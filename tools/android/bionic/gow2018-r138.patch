@@ -1,0 +1,437 @@
+diff --git a/gpu/shadps4/video_core/amdgpu/gow127_ready.h b/gpu/shadps4/video_core/amdgpu/gow127_ready.h
+index 7e4ab4e..640cef9 100644
+--- a/gpu/shadps4/video_core/amdgpu/gow127_ready.h
++++ b/gpu/shadps4/video_core/amdgpu/gow127_ready.h
+@@ -16,6 +16,7 @@ public:
+     void Retire(unsigned id) {
+         bits.fetch_and(~(std::uint64_t{1} << id), std::memory_order_release);
+     }
++    std::uint64_t Mask() const { return bits.load(std::memory_order_acquire); }
+     bool Only(unsigned id) const {
+         return bits.load(std::memory_order_acquire) == (std::uint64_t{1} << id);
+     }
+diff --git a/gpu/shadps4/video_core/amdgpu/gow138_wait.h b/gpu/shadps4/video_core/amdgpu/gow138_wait.h
+new file mode 100644
+index 0000000..66d8e5f
+--- /dev/null
++++ b/gpu/shadps4/video_core/amdgpu/gow138_wait.h
+@@ -0,0 +1,41 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#pragma once
++#include <chrono>
++#include <cstdint>
++#include <mutex>
++
++namespace AmdGpu {
++// One owner (GpuComm). Only a second failed test of the same PM4 command
++// counts as a retry. A coroutine that progressed cancels the entire streak.
++struct Poll138 {
++    bool retry{};
++    std::uint64_t observed{}, mask{}, parks{}, retries{};
++    unsigned streak{};
++    void Reset() { observed=0; streak=0; }
++    template<class Mutex, class CV, class Changed>
++    void After(unsigned q, std::uint64_t ready, Mutex& mutex, CV& cv, Changed changed) {
++        if (!retry || !ready || mask!=ready) { Reset(); mask=ready; return; }
++        ++retries;
++        observed |= std::uint64_t{1} << q;
++        if (++streak < 512 || (observed & ready)!=ready) return;
++        Reset();
++        std::unique_lock lock{mutex};
++        if (!changed()) {
++            ++parks;
++            // Guest memory writes need not signal this CV. Always re-test on timeout.
++            cv.wait_for(lock, std::chrono::microseconds(20), changed);
++        }
++    }
++};
++// Keep labels in FIFO order and limit producer lead. Never merge signals,
++// cross queues or extend a batch past an overlapping or non-release write.
++template<class Fences>
++bool Batch138(const Fences& pending, unsigned queue, std::uint64_t addr, unsigned bytes) {
++    if (pending.size() >= 4) return false;
++    for (const auto& f:pending) {
++        if (!f.release || f.source_queue != queue ||
++            (addr < f.address + f.num_bytes && f.address < addr + bytes)) return false;
++    }
++    return true;
++}
++} // namespace AmdGpu
+diff --git a/gpu/shadps4/video_core/amdgpu/liverpool.cpp b/gpu/shadps4/video_core/amdgpu/liverpool.cpp
+index dde7f67..a57c04b 100644
+--- a/gpu/shadps4/video_core/amdgpu/liverpool.cpp
++++ b/gpu/shadps4/video_core/amdgpu/liverpool.cpp
+@@ -178,6 +178,7 @@ void Liverpool::Process(std::stop_token stoken) {
+     gpu_tid = gettid();
+ #endif
+ 
++    const bool backoff138 = !std::getenv("GOW138_NO_BACKOFF");
+     std::array<Task::Handle, NumTotalQueues> active{};
+     u64 resumes127{}, fronts127{}, queues127{};
+     u32 submits127{};
+@@ -217,7 +218,18 @@ void Liverpool::Process(std::stop_token stoken) {
+                 std::scoped_lock lock{queue.m_access};
+                 task = queue.submits.front();
+             }
++            poll138.retry = false;
+             task.resume();
++            if (poll138.retry && backoff138 && !task.done()) {
++                const auto ready = ready_queues.Mask();
++                const auto submitted = num_submits.load();
++                poll138.After(curr_qid, ready, submit_mutex, submit_cv, [&] {
++                    return num_commands.load() || num_submits.load()!=submitted ||
++                           ready_queues.Mask()!=ready || stoken.stop_requested();
++                });
++            } else {
++                poll138.Reset();
++            }
+ 
+             if (task.done()) {
+                 task.destroy();
+@@ -238,6 +250,10 @@ void Liverpool::Process(std::stop_token stoken) {
+                              static_cast<unsigned long long>(fronts127),
+                              static_cast<unsigned long long>(resumes127 - fronts127),
+                              static_cast<unsigned long long>(queues127));
++                std::fprintf(stderr,"GOW138 poll retries=%llu parks=%llu\n",
++                    static_cast<unsigned long long>(poll138.retries),
++                    static_cast<unsigned long long>(poll138.parks));
++                poll138.retries = poll138.parks = 0;
+                 submits127 = 0;
+                 resumes127 = fronts127 = queues127 = 0;
+             }
+@@ -1442,7 +1458,10 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+                 if (mem_semaphore->IsSignaling()) {
+                     mem_semaphore->Signal();
+                 } else {
++                    bool retry138 = false;
+                     while (!mem_semaphore->Signaled()) {
++                        poll138.retry = retry138;
++                        retry138 = true;
+                         YIELD_GFX();
+                     }
+                     mem_semaphore->Decrement();
+@@ -1458,7 +1477,10 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+                     break;
+                 }
+                 const PM4CmdRewind* rewind = reinterpret_cast<const PM4CmdRewind*>(header);
++                bool retry138 = false;
+                 while (!rewind->Valid()) {
++                    poll138.retry = retry138;
++                    retry138 = true;
+                     YIELD_GFX();
+                 }
+                 break;
+@@ -1490,11 +1512,14 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+                 }
+                 // Else the value may come from a fence that thread has yet to write: let it
+                 // catch up before yielding to other queues.
++                bool retry138 = false;
+                 while (!wait_reg_mem->Test(regs.reg_array)) {
+                     if (rasterizer && !rasterizer->DrawPipeIdle()) {
+                         rasterizer->DrainDrawPipe(static_cast<u32>(opcode));
+                         continue;
+                     }
++                    poll138.retry = retry138;
++                    retry138 = true;
+                     YIELD_GFX();
+                 }
+                 break;
+@@ -1721,8 +1746,11 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+                        rasterizer->DrawPipeReached(pending_fences.front().position)) {
+                     pending_fences.pop_front();
+                 }
+-                queued_label = pending_fences.empty() &&
+-                    CanQueueLabel(*reinterpret_cast<const PM4CmdReleaseMem*>(header));
++                static const bool batch138 = !std::getenv("GOW138_NO_BATCH");
++                const auto& release = *reinterpret_cast<const PM4CmdReleaseMem*>(header);
++                queued_label = (batch138 || pending_fences.empty()) && CanQueueLabel(release) &&
++                    Batch138(pending_fences, vqid, release.Address<VAddr>(),
++                             release.data_sel.Value() == DataSelect::Data64 ? 8u : 4u);
+             }
+         }
+         if (busy && !queued_label) {
+@@ -1841,7 +1869,10 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+                 break;
+             }
+             const PM4CmdRewind* rewind = reinterpret_cast<const PM4CmdRewind*>(header);
++            bool retry138 = false;
+             while (!rewind->Valid()) {
++                poll138.retry = retry138;
++                retry138 = true;
+                 YIELD_ASC(vqid);
+             }
+             break;
+@@ -1944,7 +1975,10 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+             if (mem_semaphore->IsSignaling()) {
+                 mem_semaphore->Signal();
+             } else {
++                bool retry138 = false;
+                 while (!mem_semaphore->Signaled()) {
++                    poll138.retry = retry138;
++                    retry138 = true;
+                     YIELD_ASC(vqid);
+                 }
+                 mem_semaphore->Decrement();
+@@ -1958,7 +1992,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+             // label targeting the same address is waiting on the recorder.
+             if (rasterizer && !rasterizer->DrawPipeIdle() &&
+                 wait_reg_mem->mem_space.Value() == PM4CmdWaitRegMem::MemSpace::Memory) {
+-                if (labels && pending_fences.size() == 1 &&
++                if (labels && !pending_fences.empty() &&
+                     !Gow3Toggle::Disabled(Gow3Toggle::PendingFenceWaits) &&
+                     ForwardRelease86(*wait_reg_mem, pending_fences.back(), static_cast<u32>(vqid),
+                                      rasterizer->DrawPipeHead()) &&
+@@ -1974,11 +2008,14 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+                     rasterizer->DrainDrawPipe(static_cast<u32>(opcode));
+                 }
+             }
++            bool retry138 = false;
+             while (!wait_reg_mem->Test(regs.reg_array)) {
+                 if (rasterizer && !rasterizer->DrawPipeIdle()) {
+                     rasterizer->DrainDrawPipe(static_cast<u32>(opcode));
+                     continue;
+                 }
++                poll138.retry = retry138;
++                retry138 = true;
+                 YIELD_ASC(vqid);
+             }
+             break;
+diff --git a/gpu/shadps4/video_core/amdgpu/liverpool.h b/gpu/shadps4/video_core/amdgpu/liverpool.h
+index 22457b8..7b97b0a 100644
+--- a/gpu/shadps4/video_core/amdgpu/liverpool.h
++++ b/gpu/shadps4/video_core/amdgpu/liverpool.h
+@@ -6,6 +6,7 @@ struct GowCheckpoint;
+ 
+ #include <cstdlib>
+ #include "gow127_ready.h"
++#include "gow138_wait.h"
+ 
+ #include <condition_variable>
+ #include <deque>
+@@ -262,6 +263,7 @@ private:
+     };
+     std::array<GpuQueue, NumTotalQueues> mapped_queues{};
+     ReadyQueues127 ready_queues;
++    Poll138 poll138;
+ 
+     VAddr indirect_args_addr{};
+     u32 num_counter_pairs{};
+diff --git a/gpu/shadps4/video_core/page_manager.cpp b/gpu/shadps4/video_core/page_manager.cpp
+index 2d30997..81c8781 100644
+--- a/gpu/shadps4/video_core/page_manager.cpp
++++ b/gpu/shadps4/video_core/page_manager.cpp
+@@ -200,8 +200,11 @@ struct PageManager::Impl {
+ 
+         // Iterate pages
+         for (size_t page = start_range.first; page < end_range.second; ++page) {
+-            PageState& state = cached_pages[base_page + page];
+             const bool update = mask.Get(page);
++            // Before a run starts there is no protection range to extend.
++            // Gaps inside an open run must still check each permission.
++            if (!update && !range_bytes) continue;
++            PageState& state = cached_pages[base_page + page];
+ 
+             // Apply the change to the page state
+             const u8 new_count =
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/gow59_push.h b/gpu/shadps4/video_core/renderer_vulkan/gow59_push.h
+index 3984721..bfc190e 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/gow59_push.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/gow59_push.h
+@@ -16,10 +16,14 @@ template<class Layout> struct Push59 {
+         std::size_t first=0,last_word=n;
+         if(size==n) { // GraphicsPipeline always uses the same single PushData range.
+             const auto* p=static_cast<const unsigned char*>(src);
++            while(n-first>=16 && std::memcmp(p+first,bytes+first,16)==0)first+=16;
+             while(first<n && std::memcmp(p+first,bytes+first,4)==0)first+=4;
++            while(last_word-first>=16 && std::memcmp(p+last_word-16,bytes+last_word-16,16)==0)last_word-=16;
+             while(last_word>first && std::memcmp(p+last_word-4,bytes+last_word-4,4)==0)last_word-=4;
+         }
+-        std::memcpy(bytes,src,n);size=n;last=layout;
++        if (first!=last_word)
++            std::memcpy(bytes+first,static_cast<const unsigned char*>(src)+first,last_word-first);
++        size=n;last=layout;
+         return {first,last_word-first};
+     }
+     bool repeated(Layout layout,const void* src,std::size_t n,bool material) {
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_draw_pipe.h b/gpu/shadps4/video_core/renderer_vulkan/vk_draw_pipe.h
+index fb57287..b487373 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_draw_pipe.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_draw_pipe.h
+@@ -114,7 +114,7 @@ public:
+     std::array<u64, NumReasons> cycles_by_reason{};
+ 
+     /// Stage A: waits until stage B has run every committed packet.
+-    void Drain(u32 reason = ReasonRasterizer, bool indirect = false) {
++    void Drain(u32 reason = ReasonRasterizer, bool indirect = false, unsigned budget_us = 0) {
+         if (consumed.load(std::memory_order_acquire) == head) {
+             return;
+         }
+@@ -122,10 +122,15 @@ public:
+         const u32 slot = reason < NumReasons ? reason : ReasonRasterizer;
+         ++drains_by_reason[slot];
+         const u64 start = Common::FencedRDTSC();
++        using Clock138 = std::chrono::steady_clock;
++        const auto deadline = budget_us ? Clock138::now() + std::chrono::microseconds(budget_us)
++                                        : Clock138::time_point{};
+         for (u32 spins = 0; consumed.load(std::memory_order_acquire) != head; ++spins) {
+-            if (spins < (indirect ? 256u : 4096u)) {
++            if (budget_us ? ((spins & 63u) || Clock138::now() < deadline)
++                          : spins < (indirect ? 256u : 4096u)) {
+                 COMMON_CPU_RELAX();
+-            } else if (indirect || reason == ReasonRasterizer) {
++            } else if (budget_us || indirect || reason == ReasonRasterizer) {
++                if (consumed.load(std::memory_order_acquire) == head) break;
+                 // OnSubmit or indirect buffer. Append a FIFO marker after the
+                 // last packet, so B only has to notify once per long drain.
+                 const auto seen = completion.load(std::memory_order_relaxed);
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
+index 340f561..ebd08eb 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
+@@ -467,6 +467,8 @@ vk::ResultValue<vk::UniquePipeline> CreateCachedGraphicsPipeline(
+ // pipelines on worker threads the same way (vk_pipeline_cache.cpp).
+ struct PipelineCache::WarmupPool {
+     explicit WarmupPool(u32 count, bool low_priority = false) {
++        // The background reader can itself be a worker. Never stall it on its own queue.
++        limit138 = low_priority || !count ? 0 : std::max(64u, count * 16u);
+         for (u32 i = 0; i < count; ++i) {
+             threads.emplace_back([this, low_priority] {
+                 if (low_priority) {
+@@ -490,7 +492,10 @@ struct PipelineCache::WarmupPool {
+     }
+     void Push(std::function<bool()> job) {
+         {
+-            std::scoped_lock lock{mutex};
++            std::unique_lock lock{mutex};
++            if (limit138 && jobs.size() >= limit138)
++                idle.wait(lock, [this] { return jobs.size() < limit138 || closing; });
++            if (closing) return;
+             jobs.push_back(std::move(job));
+         }
+         cv.notify_one();
+@@ -556,6 +561,7 @@ private:
+ 
+     std::mutex mutex;
+     std::condition_variable cv, idle;
++    unsigned limit138{};
+     std::deque<std::function<bool()>> jobs;
+     std::vector<std::thread> threads;
+     u32 running = 0;
+@@ -697,6 +703,8 @@ bool ComputePipeline::SerializationSupport::Deserialize(Serialization::Archive&
+ 
+ bool PipelineCache::LoadComputePipeline(Serialization::Archive& ar) {
+     compute_key.Deserialize(ar);
++    // This archive holds a single key. A duplicate has no more entries to read.
++    if (compute_pipelines.find(compute_key) != compute_pipelines.end()) return false;
+ 
+     ComputePipeline::SerializationSupport sdata{};
+     sdata.Deserialize(ar);
+@@ -784,6 +792,7 @@ bool PipelineCache::LoadGraphicsPipeline(Serialization::Archive& ar) {
+     sel.modules.fill(nullptr);
+     sel.fetch_shader.reset();
+     sel.graphics_key.Deserialize(ar);
++    if (graphics_pipelines.find(sel.graphics_key) != graphics_pipelines.end()) return false;
+ 
+     GraphicsPipeline::SerializationSupport sdata{};
+     sdata.Deserialize(ar);
+@@ -1081,8 +1090,8 @@ PipelineCache::WarmUpResult PipelineCache::WarmUp(
+             it = it->second ? std::next(it) : compute_pipelines.erase(it);
+         }
+         num_pipelines -= pool->failed;
+-        warmup_graphics.clear();
+-        warmup_compute.clear();
++        decltype(warmup_graphics){}.swap(warmup_graphics);
++        decltype(warmup_compute){}.swap(warmup_compute);
+         pool.reset();
+     }
+     std::printf("Pipeline warm-up: %u of %u pipelines in %.2f s (%u threads)\n", num_pipelines,
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+index 9929659..30c657d 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -799,7 +799,11 @@ void Rasterizer::DrainDrawPipe(u32 reason, u32 line, const char* function) {
+     // head seen on entry, never a reservation at head+1.
+     const u64 committed = draw_pipe->Head();
+     const u64 before = draw_pipe->drain_cycles;
+-    draw_pipe->Drain(reason, indirect);
++    static const bool allow_park138 = !std::getenv("GOW138_NO_PARK");
++    const unsigned budget = !allow_park138 ? 0u :
++                            reason == static_cast<u32>(AmdGpu::PM4ItOpcode::ReleaseMem) ? 18u :
++                            reason == static_cast<u32>(AmdGpu::PM4ItOpcode::WaitRegMem) ? 35u : 0u;
++    draw_pipe->Drain(reason, indirect, budget);
+     RetireWrites132(committed);
+     if (const u64 waited = draw_pipe->drain_cycles - before; stats && waited) {
+         drain_sites[function][line] += waited;
+@@ -959,7 +963,14 @@ void Rasterizer::CollectRingBindings(const Shader::Info& stage, const PreparedDr
+             PendingWriteOverlaps(address, size) || buffer_cache.IsRegionGpuModified(address, size)) {
+             continue;
+         }
+-        copy(index, nullptr, address, size);
++        // Two read-only descriptors in this stage can alias the same
++        // snapshot. Never reuse across stages, guest writes or draws.
++        if (!out.empty() && out.back().address == address && out.back().size == size) {
++            const auto offset = out.back().offset;
++            out.push_back({index, static_cast<u32>(size), offset, address});
++        } else {
++            copy(index, nullptr, address, size);
++        }
+     }
+ }
+ 
+@@ -2131,9 +2142,7 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline, const DrawPredi
+     }
+     const auto predicate_state = predication.CapturePredicate(false);
+     const bool bind_compute = scheduler.NeedGowCompute(handle,
+-        (cs.pgm_hash == 0x3961879c || cs.pgm_hash == 0x4939957c ||
+-         cs.pgm_hash == 0xe691125b || cs.pgm_hash == 0x4cce254e ||
+-         cs.pgm_hash == 0x7e5599a1) && bound_images.empty() && !probe17.trace && !FrameCapture::Active());
++        bound_images.empty() && !pred.predicated && !probe17.trace && !FrameCapture::Active());
+     auto* detail49 = GpuProfiler::Detail();
+     if (detail49) detail49->Open({pipeline->Spatial111()?0xF5110001ull:cs.pgm_hash,0,0,Gow49::Compute,0,0,
+         pipeline->Spatial111()?8u:u32(cs_program.num_thread_x.full),pipeline->Spatial111()?8u:u32(cs_program.num_thread_y.full),u32(cs_program.num_thread_z.full),
+@@ -2210,7 +2219,8 @@ void Rasterizer::DispatchIndirectRecord(const ComputePipeline* pipeline, VAddr a
+     const u64 args_offset = base;
+     const auto hash122 = pipeline->GetStage(Shader::SwStage::Compute).pgm_hash;
+     const bool bind122 = scheduler.NeedGowCompute(handle,
+-        (hash122 == 0xf6282446 || hash122 == 0x7463e726 || hash122 == 0x42ba6f62) &&
++        (bound_images.empty() || hash122 == 0xf6282446 || hash122 == 0x7463e726 ||
++         hash122 == 0x42ba6f62) &&
+         !pred.predicated && !probe17.trace && !FrameCapture::Active());
+     const auto predicate_state = predication.CapturePredicate(false);
+     auto* detail49 = GpuProfiler::Detail();
+@@ -2385,8 +2395,8 @@ void Rasterizer::JoinBindHelper(void* context) {
+ 
+ bool Rasterizer::BindResources(const Pipeline* pipeline) {
+     probe17.Poll(scheduler);
+-    if (IsComputeImageCopy(pipeline) || IsComputeMetaClear(pipeline) ||
+-        IsComputeImageClear(pipeline)) {
++    if (pipeline->IsCompute() && (IsComputeImageCopy(pipeline) || IsComputeMetaClear(pipeline) ||
++        IsComputeImageClear(pipeline))) {
+         return false;
+     }
+ 
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
+index ca251c8..fa64c89 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
+@@ -189,7 +189,9 @@ void StagingBufferPool::TickFrame() {
+ void StagingBufferPool::TrimRing(Ring& ring, bool trim) {
+     const bool upload = &ring == &rings[u32(MemoryType::HostUncached)];
+     const auto floor = trim ? Gow118::floor_blocks(upload, keep_blocks) : keep_blocks;
+-    const auto idle = trim ? 480u : RING_IDLE_FRAMES;
++    // Reclaim only excess blocks after sustained pressure. Preserve the
++    // configured floor, completed tick check and bounded destruction rate.
++    const auto idle = trim ? (ring.blocks.size() > floor + 8 ? 240u : 480u) : RING_IDLE_FRAMES;
+     auto& blocks = ring.blocks;
+     for (size_t i = blocks.size(); i-- > 0;) {
+         const Block& block = blocks[i];
+@@ -216,7 +218,8 @@ void StagingBufferPool::TrimRing(Ring& ring, bool trim) {
+ void StagingBufferPool::TrimLarge(std::vector<LargeBuffer>& cache, bool trim) {
+     if (trim) {
+         for (auto it = cache.begin(); it != cache.end(); ++it) {
+-            if (it->held || frame - it->last_used_frame < 720 || !scheduler.IsFree(it->tick))
++            const auto age138 = it->buffer->SizeBytes() >= (32ull << 20) ? 360u : 720u;
++            if (it->held || frame - it->last_used_frame < age138 || !scheduler.IsFree(it->tick))
+                 continue;
+             trimmed += it->buffer->SizeBytes();
+             cache.erase(it);
