@@ -225,9 +225,7 @@ void Liverpool::Process(std::stop_token stoken) {
                 queue.submits.pop();
                 if (queue.submits.empty()) ready_queues.Retire(curr_qid);
 
-                --num_submits;
-                std::scoped_lock lock2{submit_mutex};
-                submit_cv.notify_all();
+                CompleteSubmit134();
             }
         }
 
@@ -1894,10 +1892,10 @@ void Liverpool::SubmitGfx(std::span<const u32> dcb, std::span<const u32> ccb) {
     }
 
     std::scoped_lock lk{submit_mutex};
-    ++num_submits;
+    const bool wake = num_submits.fetch_add(1) == 0;
     ready_queues.Publish(GfxQueueId);
     work_retired = false;
-    submit_cv.notify_one();
+    if (wake) submit_cv.notify_one();
 }
 
 void Liverpool::SubmitAsc(u32 gnm_vqid, std::span<const u32> acb) {
@@ -1910,10 +1908,10 @@ void Liverpool::SubmitAsc(u32 gnm_vqid, std::span<const u32> acb) {
     queue.submits.emplace(task.handle);
 
     std::scoped_lock lk{submit_mutex};
-    ++num_submits;
+    const bool wake = num_submits.fetch_add(1) == 0;
     ready_queues.Publish(gnm_vqid);
     work_retired = false;
-    submit_cv.notify_one();
+    if (wake) submit_cv.notify_one();
 }
 
 } // namespace AmdGpu

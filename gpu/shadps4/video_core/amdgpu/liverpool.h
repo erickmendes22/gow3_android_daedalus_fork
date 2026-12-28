@@ -114,7 +114,7 @@ public:
 
     void WaitGpuIdle() noexcept {
         std::unique_lock lk{submit_mutex};
-        submit_cv.wait(lk, [this] { return num_submits == 0; });
+        idle_cv.wait(lk, [this] { return num_submits == 0; });
     }
 
     /// gow3: also the draw recording thread and the fences it deferred are done (see
@@ -295,6 +295,16 @@ private:
     std::atomic<bool> submit_done{};
     std::mutex submit_mutex;
     std::condition_variable_any submit_cv;
+    std::condition_variable idle_cv;
+
+    // Only GpuComm decrements the count. A non-final completion cannot
+    // satisfy WaitGpuIdle. Serialize the final wake with its predicate check.
+    void CompleteSubmit134() {
+        if (num_submits.fetch_sub(1) == 1) {
+            std::scoped_lock lk{submit_mutex};
+            idle_cv.notify_all();
+        }
+    }
     std::queue<Common::UniqueFunction<void>> command_queue{};
     std::thread::id gpu_id;
 #if defined(__linux__) || defined(_WIN32)
