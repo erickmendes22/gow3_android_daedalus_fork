@@ -881,6 +881,34 @@ const Buffer* BufferCache::UploadCopies(const Buffer* arena, std::span<vk::Buffe
         return staging.buffer;
     }
     if (!Gow3Toggle::Disabled(Gow3Toggle::DeferredUploads)) {
+        // Large streaming requests can contain several 4 MiB tracker regions.
+        // Keep guest reads within each validated region and never cross a hole.
+        static const bool split121 = std::getenv("GOW109_SURFACES") &&
+                                     !std::getenv("GOW121_LEGACY_UPLOAD");
+        if (split121 && total_size_bytes >= 8_MB && copies.size() >= 2 &&
+            Gow3Copy::Enabled() &&
+            std::any_of(copies.begin(), copies.end(), [](const auto& c) { return c.size > 1_MB; }) &&
+            std::all_of(copies.begin(), copies.end(), [](const auto& c) {
+                return c.size >= 1_MB;
+            })) {
+            constexpr u64 chunk = 1_MB;
+            for (auto& copy : copies) {
+                for (u64 at = 0; at < copy.size; at += chunk) {
+                    const Gow3Copy::Item item{
+                        .run = &RunGuestCopy,
+                        .context = this,
+                        .source = copy.dstOffset + at,
+                        .destination = reinterpret_cast<u64>(staging.mapped + copy.srcOffset + at),
+                        .size = std::min<u64>(chunk, copy.size - at),
+                        .extra = reinterpret_cast<u64>(staging.buffer),
+                    };
+                    Gow3Copy::Async([item] { item.run(item); });
+                }
+                copy.srcOffset += staging.offset;
+                copy.dstOffset -= arena->cpu_addr;
+            }
+            return staging.buffer;
+        }
         struct HostCopy {
             VAddr source;
             u8* destination;
