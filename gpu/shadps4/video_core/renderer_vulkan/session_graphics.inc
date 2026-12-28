@@ -28,7 +28,6 @@ struct GowCheckpoint {
         decltype(GPU::last_cb_extent) color{};
         decltype(GPU::last_db_extent) depth{};
         u64 checksum{};
-        u32 queues{};
         std::array<AmdGpu::ComputeProgram,GPU::NumTotalQueues> programs{};
         decltype(Cache::alias_states) aliases;
         decltype(Cache::surface_metas) metas;
@@ -55,8 +54,10 @@ struct GowCheckpoint {
     int capture(Frame& f) {
         Cache& c=r.texture_cache;
         f.regs=gpu.regs; f.color=gpu.last_cb_extent; f.depth=gpu.last_db_extent;
-        f.queues=gpu.num_mapped_queues; f.checksum=gpu.gfx_reg_checksum;
-        for(u32 i=0;i<f.queues;i++) f.programs[i]=gpu.mapped_queues[i].cs_state;
+        // Idle slots still retain compute registers. Save every fixed queue slot.
+        static_assert(GPU::NumTotalQueues == std::tuple_size_v<decltype(gpu.mapped_queues)>);
+        f.checksum=gpu.gfx_reg_checksum;
+        for(u32 i=0;i<GPU::NumTotalQueues;i++) f.programs[i]=gpu.mapped_queues[i].cs_state;
         f.aliases=c.alias_states; f.metas=c.surface_metas;
         copy_gds(f,false);
         u64 bytes=0;
@@ -74,7 +75,6 @@ struct GowCheckpoint {
         return 0;
     }
     int compatible(Frame& f) {
-        if(gpu.num_mapped_queues!=f.queues) return ESTALE;
         size_t found=0;
         for(auto& im:r.texture_cache.slot_images) {
             if(!(im.flags & Flags::Registered)) continue;
@@ -93,7 +93,7 @@ struct GowCheckpoint {
         copy_gds(f,true);
         gpu.regs=f.regs; gpu.last_cb_extent=f.color; gpu.last_db_extent=f.depth;
         gpu.gfx_reg_checksum=f.checksum;
-        for(u32 i=0;i<f.queues;i++) gpu.mapped_queues[i].cs_state=f.programs[i];
+        for(u32 i=0;i<GPU::NumTotalQueues;i++) gpu.mapped_queues[i].cs_state=f.programs[i];
         gpu.pending_fences.clear(); r.pipe_synced=false;
         for(auto live=c.alias_states.begin();live!=c.alias_states.end();++live) {
             auto& state=live.value(); const auto key=live->first;

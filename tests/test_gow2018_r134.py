@@ -43,3 +43,30 @@ int main(){
     }
 }
 """)
+
+    def test_session_sparse_compute_state(self):
+        path = Path(__file__).resolve().parents[1]/'gpu/shadps4/video_core/renderer_vulkan/session_graphics.inc'
+        source = path.read_text()
+        self.assertNotIn('num_mapped_queues', source)
+        save, restore = [s for s in source.splitlines() if 'f.programs[i]' in s]
+        check = next(s for s in source.splitlines() if 'static_assert(GPU::NumTotalQueues' in s)
+        execute("""
+#include <array>
+#include <cassert>
+using u32 = unsigned;
+struct GPU {
+    static constexpr u32 NumTotalQueues = 1 + 7*8;
+    struct Queue { u32 cs_state; };
+    std::array<Queue,NumTotalQueues> mapped_queues{};
+};
+int main() {
+    GPU gpu;
+    struct { std::array<u32,GPU::NumTotalQueues> programs{}; } f;
+    for (auto i : {0, 5, 56}) gpu.mapped_queues[i].cs_state = i+42;
+""" + check + save + """
+    for (auto& q : gpu.mapped_queues) q.cs_state = 100;
+""" + restore + """
+    for(u32 i=0;i<GPU::NumTotalQueues;i++)
+        assert(gpu.mapped_queues[i].cs_state == ((i==0 || i==5 || i==56) ? i+42 : 0));
+}
+""")
