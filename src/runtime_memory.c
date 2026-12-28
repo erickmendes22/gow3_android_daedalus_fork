@@ -1149,22 +1149,37 @@ int runtime_memory_write_backing(uintptr_t address, const void *data, uint64_t s
 /* Per-thread cache of recently found regions for the GPU's per-draw queries:
  * entries hold for as long as the table generation they were read at. */
 typedef struct { uint64_t generation; uintptr_t start, end; int kind; } CachedRegion;
+// The producer clamps guest constants and then copies them. Keep a direct
+// index for both operations. Never turn a multi-VMA prefix into one region.
 static __thread CachedRegion region_cache[8];
+static __thread CachedRegion region_index132[256];
 static __thread unsigned region_cache_next;
-static const CachedRegion *cached_region(uintptr_t address) {
-    uint64_t generation=__atomic_load_n(&table_generation,__ATOMIC_ACQUIRE);
+static inline CachedRegion *region_slot132(uintptr_t address) {
+    const uintptr_t k=address>>15;
+    return &region_index132[(k ^ (k>>8) ^ (k>>16)) & 255];
+}
+static inline __attribute__((always_inline)) const CachedRegion *cached_region(uintptr_t address) {
+    const uint64_t generation=__atomic_load_n(&table_generation,__ATOMIC_ACQUIRE);
     if (generation & 1) return NULL;
+    CachedRegion *slot=region_slot132(address);
+    if (slot->generation==generation && address>=slot->start && address<slot->end)
+        return slot;
     for (unsigned i=0;i<8;++i) {
         const CachedRegion *c=&region_cache[i];
-        if (c->generation==generation && c->end && c->start<=address && address<c->end) return c;
+        if (c->generation==generation && c->start<=address && address<c->end) {
+            *slot=*c;
+            return slot;
+        }
     }
     return NULL;
 }
 /* Called under the read lock after a lookup of address. */
-static void cache_region(size_t i) {
+static void cache_region(size_t i, uintptr_t address) {
     uint64_t generation=__atomic_load_n(&table_generation,__ATOMIC_ACQUIRE);
     if (i==vma_count || (generation & 1)) return;
-    region_cache[region_cache_next++ % 8]=(CachedRegion){generation,vmas[i].start,vmas[i].end,vmas[i].kind};
+    const CachedRegion c={generation,vmas[i].start,vmas[i].end,vmas[i].kind};
+    region_cache[region_cache_next++ % 8]=c;
+    *region_slot132(address)=c;
 }
 /* Mapped length from address, up to size, across adjacent mappings. */
 uint64_t runtime_memory_clamp(uintptr_t address, uint64_t size) {
@@ -1185,13 +1200,13 @@ uint64_t runtime_memory_clamp(uintptr_t address, uint64_t size) {
     }
     read_lock();
     size_t first=vma_index(address);
-    if (first<vma_count && vmas[first].start<=address) cache_region(first);
+    if (first<vma_count && vmas[first].start<=address) cache_region(first,address);
     uint64_t length=0;
     for (size_t i=first; i<vma_count && length<size; ++i) {
         if (vmas[i].start>address+length || vmas[i].kind==KIND_RESERVED) break;
         length=vmas[i].end-address;
     }
-    if (enabled && length && !exclusive_depth) {
+    if (enabled && length && !exclusive_depth && address+length>vmas[first].end) {
         slot->start=vmas[first].start;
         slot->end=address+length;
         slot->generation=__atomic_load_n(&table_generation,__ATOMIC_RELAXED);
@@ -1207,7 +1222,7 @@ int runtime_memory_region(uintptr_t address, uintptr_t *start, uintptr_t *end, i
     size_t i=vma_index(address);
     int found=i<vma_count;
     if (found && vmas[i].start<=address) {
-        cache_region(i);
+        cache_region(i,address);
         *start=vmas[i].start; *end=vmas[i].end; *mapped=vmas[i].kind!=KIND_RESERVED;
     } else if (found) {
         *start=i ? vmas[i-1].end : 0; *end=vmas[i].start; *mapped=0;

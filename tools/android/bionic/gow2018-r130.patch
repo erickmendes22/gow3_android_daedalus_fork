@@ -555,7 +555,7 @@ index f14e493d..7e4d68d8 100644
      vk::DeviceSize StorageMinAlignment() const {
          return properties.limits.minStorageBufferOffsetAlignment;
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
-index 4116025d..6c3630dd 100644
+index 4116025d..5514fc26 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
 @@ -477,6 +477,23 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
@@ -605,7 +605,27 @@ index 4116025d..6c3630dd 100644
          .support_int8 = instance.IsShaderInt8Supported(),
          .support_int16 = instance.IsShaderInt16Supported(),
          .support_int64 = instance.IsShaderInt64Supported(),
-@@ -1250,7 +1283,7 @@ bool PipelineCache::RefreshGraphicsStages(PipelineSelection& sel) {
+@@ -989,6 +1022,11 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
+         };
+         CompileTimer timer{"graphics",pipeline_hash,stage111(SwStage::Vertex),stage111(SwStage::Fragment)};
+
++        if (sel.deferred_fetch132) {
++            const auto [hash, index] = *sel.deferred_fetch132;
++            const auto& program = *program_cache.at(hash);
++            sel.fetch_shader = program.modules.at(index).spec.fetch_shader_data;
++        }
+         GraphicsPipeline::SerializationSupport sdata{};
+         it.value() = std::make_unique<GraphicsPipeline>(
+             instance, scheduler, desc_heap, profile, sel.graphics_key, *pipeline_cache, sel.infos,
+@@ -1221,6 +1259,7 @@ bool PipelineCache::RefreshGraphicsStages(PipelineSelection& sel) {
+     const auto& regs = (*sel.regs);
+     auto& key = sel.graphics_key;
+     sel.fetch_shader = std::nullopt;
++    sel.deferred_fetch132.reset();
+     sel.compilation_pending = false;
+
+     Shader::Backend::Bindings binding{};
+@@ -1250,7 +1289,7 @@ bool PipelineCache::RefreshGraphicsStages(PipelineSelection& sel) {
              return false;
          }
          if (fetch_shader_) {
@@ -614,7 +634,7 @@ index 4116025d..6c3630dd 100644
          }
          return true;
      };
-@@ -1518,11 +1551,12 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage
+@@ -1518,13 +1557,21 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage
      static const bool direct120 = std::getenv("GOW2018_REQUIRE_PIPELINES") &&
                                    !std::getenv("GOW120_FULL_LOOKUP");
      if (direct120 && !compile_async && program->last_used < program->modules.size() &&
@@ -628,7 +648,39 @@ index 4116025d..6c3630dd 100644
 +        } else if (last.module && last.spec.MatchesBound120(info, runtime_info, binding, profile)) {
              program->direct_misses = 0;
              info.AddBindings(binding);
++            if (hw_stage == HwStage::Vertex && sw_stage == SwStage::Vertex &&
++                last.spec.fetch_shader_data && instance.IsVertexInputDynamicState() &&
++                !AsyncCompilation()) {
++                sel.deferred_fetch132 = PipelineSelection::FetchKey132{params.hash, program->last_used};
++                return std::make_tuple(&info, last.module, std::nullopt,
++                                       HashCombine(params.hash, program->last_used));
++            }
              return std::make_tuple(&info, last.module, last.spec.fetch_shader_data,
+                                    HashCombine(params.hash, program->last_used));
+         } else if (++program->direct_misses == 2) {
+@@ -1633,6 +1680,7 @@ std::optional<std::vector<u32>> PipelineCache::GetShaderPatch(u64 hash, Shader::
+                                                               std::string_view ext) {
+
+     using namespace Common::FS;
++    if (!EmulatorSettings.IsPatchShaders() && !EmulatorSettings.IsShaderCollect()) return {};
+     const auto patch_dir = GetUserPath(PathType::ShaderDir) / "patch";
+     if (!std::filesystem::exists(patch_dir)) {
+         std::filesystem::create_directories(patch_dir);
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.h b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.h
+index 947756af..4891aa6a 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.h
+@@ -103,6 +103,10 @@ struct PipelineSelection {
+     std::array<const Shader::Info*, MaxShaderStages> infos{};
+     std::array<vk::ShaderModule, MaxShaderStages> modules{};
+     std::optional<Shader::Gcn::FetchShaderData> fetch_shader{};
++    // Only the final, synchronous VS with dynamic input can defer its owned copy.
++    // Store indices, never pointers into a resizable permutation list.
++    struct FetchKey132 { u64 program; size_t permutation; };
++    std::optional<FetchKey132> deferred_fetch132;
+     GraphicsPipelineKey graphics_key{};
+     bool motion = false;
+     bool compilation_pending = false;
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
 index 8cabf22c..2e1fa865 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
@@ -676,10 +728,63 @@ index 8cabf22c..2e1fa865 100644
 
      sel.infos[stage] = &it_pgm.value()->info;
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
-index 22ebd5b4..b6fb6152 100644
+index 22ebd5b4..dd9a839c 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
-@@ -2416,6 +2416,11 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
+@@ -795,13 +795,13 @@ void Rasterizer::DrainDrawPipe(u32 reason, u32 line, const char* function) {
+     }();
+     const bool indirect = park126 && reason == static_cast<u32>(AmdGpu::PM4ItOpcode::IndirectBuffer);
+     static const bool stats = std::getenv("GOW3_FRAME_STATS") != nullptr;
+-    if (!stats) {
+-        draw_pipe->Drain(reason, indirect);
+-        return;
+-    }
++    // Drain can append a private marker. Only retire tokens covered by the
++    // head seen on entry, never a reservation at head+1.
++    const u64 committed = draw_pipe->Head();
+     const u64 before = draw_pipe->drain_cycles;
+     draw_pipe->Drain(reason, indirect);
+-    if (const u64 waited = draw_pipe->drain_cycles - before) {
++    RetireWrites132(committed);
++    if (const u64 waited = draw_pipe->drain_cycles - before; stats && waited) {
+         drain_sites[function][line] += waited;
+     }
+ }
+@@ -870,6 +870,17 @@ bool Rasterizer::CanReadCommands(VAddr addr, u64 bytes) {
+            !buffer_cache.IsRegionGpuModified(addr, bytes) && !scheduler.HasDeferredSignals();
+ }
+
++void Rasterizer::RetireWrites132(u64 committed) {
++    if (pending_writes.empty()) return;
++    std::erase_if(pending_writes, [committed](const PendingWrite& write) {
++        return write.position <= committed;
++    });
++    // TrackWrite127 keeps disjoint ranges sorted by address.
++    pending_min = pending_writes.empty() ? ~VAddr{0} : pending_writes.front().begin;
++    pending_max = pending_writes.empty() ? 0 : pending_writes.back().end;
++    pending_checks = 0;
++}
++
+ bool Rasterizer::PendingWriteOverlaps(VAddr address, u64 size) {
+     if (pending_writes.empty() || address >= pending_max || address + size <= pending_min) {
+         return false;
+@@ -879,12 +890,9 @@ bool Rasterizer::PendingWriteOverlaps(VAddr address, u64 size) {
+         std::erase_if(pending_writes, [&](const PendingWrite& write) {
+             return draw_pipe->Reached(write.position);
+         });
+-        pending_min = ~VAddr{0};
+-        pending_max = 0;
+-        for (const auto& write : pending_writes) {
+-            pending_min = std::min(pending_min, write.begin);
+-            pending_max = std::max(pending_max, write.end);
+-        }
++        pending_min = pending_writes.empty() ? ~VAddr{0} : pending_writes.front().begin;
++        pending_max = pending_writes.empty() ? 0 : pending_writes.back().end;
++        if (address >= pending_max || address + size <= pending_min) return false;
+     }
+     const VAddr end = address + size;
+     auto it = std::upper_bound(pending_writes.begin(), pending_writes.end(), address,
+@@ -2416,6 +2424,11 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
      // Bind resource buffers and textures.
      Shader::Backend::Bindings binding{};
      push_data = MakeUserData(Regs());
@@ -691,7 +796,7 @@ index 22ebd5b4..b6fb6152 100644
      if (!HelperEligible(pipeline)) {
          ++helper_serial;
          for (const auto* stage : pipeline->GetStages()) {
-@@ -2426,7 +2431,7 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
+@@ -2426,7 +2439,7 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
                                stage->samplers.size());
              stage->PushUd(binding, push_data);
              const PreparedStage* prepared = FindPreparedStage(*stage);
@@ -700,7 +805,7 @@ index 22ebd5b4..b6fb6152 100644
              BindTextures(*stage, prepared, binding, set_write_index, needs_barrier);
              uses_dma |= stage->uses_dma;
          }
-@@ -2470,7 +2475,8 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
+@@ -2470,7 +2483,8 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
          bind_helper.Fork(&RunTextureTask, this);
          for (u32 i = 0; i < task.count; ++i) {
              auto& stage = buffer_stages[i];
@@ -710,7 +815,7 @@ index 22ebd5b4..b6fb6152 100644
          }
          if (draw_inputs.pending && !Gow3Toggle::Disabled(Gow3Toggle::EarlyDrawInputs)) {
              ResolveVertexBuffers(draw_inputs.pipeline, draw_inputs.prepared);
-@@ -2806,7 +2812,8 @@ void Rasterizer::ResetBindings(bool is_compute) {
+@@ -2806,7 +2820,8 @@ void Rasterizer::ResetBindings(bool is_compute) {
          const auto write_flag =
              is_written ? vk::AccessFlagBits2::eShaderWrite : vk::AccessFlagBits2::eNone;
          runtime.AccessBuffer(buffer, offset, size, dst_stage,
@@ -720,7 +825,7 @@ index 22ebd5b4..b6fb6152 100644
      }
      bound_images.clear();
      bound_buffers.clear();
-@@ -2961,12 +2968,20 @@ bool Rasterizer::IsComputeImageClear(const Pipeline* pipeline) {
+@@ -2961,12 +2976,20 @@ bool Rasterizer::IsComputeImageClear(const Pipeline* pipeline) {
      return true;
  }
 
@@ -742,18 +847,73 @@ index 22ebd5b4..b6fb6152 100644
          const RingBinding* ring = num_ring_stages ? FindRingBinding(stage, buffer_index) : nullptr;
          if (ring) {
              // Copied by the GPU command thread into the constant ring (read-only).
-@@ -3106,7 +3121,9 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
-                 if (buffer_cache.LightingMask() &&
-                     buffer_cache.LightingSlot(stage.pgm_hash, buffer_index, desc.is_written))
-                     buffer_cache.TagLighting(stage.pgm_hash, vsharp.base_address, size);
+@@ -3094,32 +3117,40 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
+                 if (probe17.trace && size)
+                     GowGraphicsLog::TraceRange(desc.is_written ? "rw" : "bind",
+                         vsharp.base_address, size, stage.pgm_hash, buffer_index, probe17.event);
+-                const auto [buffer, offset] = buffer_cache.ObtainBuffer(
+-                    vsharp.base_address, size, desc.is_written, desc.is_formatted);
+-                if (probe17.trace && size && buffer_cache.LightingGroup(stage.pgm_hash)) {
+-                    std::fprintf(probe17.trace,
+-                        "  buffer shader=%llx slot=%u addr=%llx bytes=%llu write=%d gpu=%d\n",
+-                        (unsigned long long)stage.pgm_hash, buffer_index,
+-                        (unsigned long long)vsharp.base_address, (unsigned long long)size,
+-                        int(desc.is_written), int(buffer_cache.IsRegionGpuModified(vsharp.base_address, size)));
+-                }
+-                if (buffer_cache.LightingMask() &&
+-                    buffer_cache.LightingSlot(stage.pgm_hash, buffer_index, desc.is_written))
+-                    buffer_cache.TagLighting(stage.pgm_hash, vsharp.base_address, size);
 -                const u64 offset_aligned = Common::AlignDown(offset, alignment);
-+                const u64 descriptor_alignment =
-+                    uniform ? std::max<u64>(alignment, instance.UniformMinAlignment()) : alignment;
-+                const u64 offset_aligned = Common::AlignDown(offset, descriptor_alignment);
-                 const u64 adjust = offset - offset_aligned;
-                 if (adjust % 4 != 0) {
-                     LOG_WARNING(Render_Vulkan, "Buffer binding in shader {:#x} isn't dword aligned",
-@@ -3128,7 +3145,8 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
+-                const u64 adjust = offset - offset_aligned;
+-                if (adjust % 4 != 0) {
+-                    LOG_WARNING(Render_Vulkan, "Buffer binding in shader {:#x} isn't dword aligned",
+-                                stage.pgm_hash);
+-                }
+-                push_data.AddOffset(binding.buffer, adjust);
+-                buffer_infos.emplace_back(buffer->Handle(), offset_aligned, size + adjust);
+-                bound_buffers.emplace_back(buffer, offset, size, desc.is_written);
+-                if (desc.is_written) {
+-                    // Raw storage-buffer writes can also make an aliased cached image stale.
+-                    texture_cache.InvalidateMemoryFromGPU(vsharp.base_address, size);
++                // A non-null guest descriptor can resolve to an unmapped page.
++                // Vulkan forbids a zero range, including for a uniform buffer.
++                if (!size) {
++                    buffer_infos.emplace_back(VK_NULL_HANDLE, 0, VK_WHOLE_SIZE);
++                } else {
++                    const auto [buffer, offset] = buffer_cache.ObtainBuffer(
++                        vsharp.base_address, size, desc.is_written, desc.is_formatted);
++                    if (probe17.trace && size && buffer_cache.LightingGroup(stage.pgm_hash)) {
++                        std::fprintf(probe17.trace,
++                            "  buffer shader=%llx slot=%u addr=%llx bytes=%llu write=%d gpu=%d\n",
++                            (unsigned long long)stage.pgm_hash, buffer_index,
++                            (unsigned long long)vsharp.base_address, (unsigned long long)size,
++                            int(desc.is_written), int(buffer_cache.IsRegionGpuModified(vsharp.base_address, size)));
++                    }
++                    if (buffer_cache.LightingMask() &&
++                        buffer_cache.LightingSlot(stage.pgm_hash, buffer_index, desc.is_written))
++                        buffer_cache.TagLighting(stage.pgm_hash, vsharp.base_address, size);
++                    const u64 descriptor_alignment =
++                        uniform ? std::max<u64>(alignment, instance.UniformMinAlignment()) : alignment;
++                    const u64 offset_aligned = Common::AlignDown(offset, descriptor_alignment);
++                    const u64 adjust = offset - offset_aligned;
++                    if (adjust % 4 != 0) {
++                        LOG_WARNING(Render_Vulkan, "Buffer binding in shader {:#x} isn't dword aligned",
++                                    stage.pgm_hash);
++                    }
++                    push_data.AddOffset(binding.buffer, adjust);
++                    buffer_infos.emplace_back(buffer->Handle(), offset_aligned, size + adjust);
++                    bound_buffers.emplace_back(buffer, offset, size, desc.is_written);
++                    if (desc.is_written) {
++                        // Raw storage-buffer writes can also make an aliased cached image stale.
++                        texture_cache.InvalidateMemoryFromGPU(vsharp.base_address, size);
++                    }
++                    needs_barrier = needs_barrier || runtime.IsBufferAccessed(buffer, offset, size, desc.is_written);
+                 }
+-                needs_barrier = needs_barrier || runtime.IsBufferAccessed(buffer, offset, size, desc.is_written);
+             }
+         }
+
+@@ -3128,7 +3159,8 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
          set_write.dstBinding = binding.unified++;
          set_write.dstArrayElement = 0;
          set_write.descriptorCount = 1;
@@ -763,7 +923,20 @@ index 22ebd5b4..b6fb6152 100644
          set_write.pBufferInfo = &buffer_infos.back();
          ++binding.buffer;
      }
-@@ -4718,6 +4736,18 @@ void Rasterizer::MarkPass(const GraphicsPipeline* pipeline, const RenderState& s
+@@ -3614,7 +3646,11 @@ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedSt
+     u64 key = XXH3_64bits_withSeed(hashes59, count * sizeof(u64),
+                                    reinterpret_cast<u64>(&stage));
+     key = (key & ~u64(1)) | u64(prepared != nullptr); if (!key) key = 2; // 0 marks an empty slot
+-    auto& set = texture_sets[key % texture_sets.size()];
++    if (prepared && !prepared_sets132) {
++        prepared_sets132 = std::make_unique<TextureBank132>();
++    }
++    auto& bank = prepared ? *prepared_sets132 : texture_sets;
++    auto& set = bank[(key >> 1) % bank.size()];
+     slot = &set;
+     const u64 generation = texture_cache.RegistryGeneration();
+     const bool match = set.key == key && set.stage == &stage && set.count == count &&
+@@ -4718,6 +4754,18 @@ void Rasterizer::MarkPass(const GraphicsPipeline* pipeline, const RenderState& s
 
  void Rasterizer::NoteFrameStart() {
      predication.NewFrame92();
@@ -783,7 +956,7 @@ index 22ebd5b4..b6fb6152 100644
      if ((++frame93 % 120)==0) {
          const auto& t=Gow93::stats;
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
-index 1c77fa3e..7d369976 100644
+index 1c77fa3e..a4b230fe 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
 @@ -266,7 +266,7 @@ private:
@@ -795,7 +968,20 @@ index 1c77fa3e..7d369976 100644
                       Shader::Backend::Bindings& binding,
                       Shader::PushData& push_data, u32& write_index);
      /// `on_helper`: run by the texture binding helper; out-of-date images are not refreshed.
-@@ -314,6 +314,8 @@ private:
+@@ -296,7 +296,11 @@ private:
+         std::array<u64, MaxImages> hashes{};
+         std::array<TextureSetEntry, MaxImages> entries{};
+     };
+-    std::array<TextureSet, 32768> texture_sets{};
++    // Bit zero of the tag is the preparation mode. Each mode used just
++    // 16K slots. Allocate the worker bank only if it is actually used.
++    using TextureBank132 = std::array<TextureSet, 16384>;
++    TextureBank132 texture_sets{};
++    std::unique_ptr<TextureBank132> prepared_sets132;
+     u64 texture_set_hits = 0, texture_set_misses = 0;
+     std::array<u64, 4> texture_set_why{}; ///< misses: other key, generation, image check, new
+     /// Returns true when the stage's images were bound from the memo.
+@@ -314,6 +318,8 @@ private:
      static void JoinBindHelper(void* rasterizer);
 
      /// Display pass: counts the frame (Gow3Stats::gpu_frames) and, with GOW3_BUFFER_STATS, the lag.
@@ -804,3 +990,11 @@ index 1c77fa3e..7d369976 100644
      void NoteFrameStart();
      /// Without an upscaler: the display buffer of the last NoteFrameStart (HUD draws go there too).
      VAddr last_display_buffer = 0;
+@@ -528,6 +534,7 @@ private:
+     float sampler_lod_bias = 0.0f; ///< gow3: extra bias of this draw's samplers
+     bool scene_debug_frame = false; ///< GOW3_SCENE_DEBUG: this frame's passes are printed
+     void TrackWrite127(VAddr address, u64 size, u64 position);
++    void RetireWrites132(u64 committed);
+     void RebaseWrites127(u64 before, u64 after);
+     bool PendingWriteOverlaps(VAddr address, u64 size);
+     /// Stage B: the ring bindings of the stages of the packet being recorded.
