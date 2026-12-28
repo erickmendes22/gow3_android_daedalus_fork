@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "gow109_draw.h"
+#include "gow125_packet.h"
 #include "gow88_output.h"
 #include "video_core/gow_graphics_log.h"
 #include <bit>
@@ -2260,18 +2261,30 @@ void Rasterizer::EmitVertexBuffers() {
     if (!sendStreams) {
         return;
     }
+    if (dynamic_input) {
+        const auto first = changed.first;
+        const auto count = changed.count;
+        if (count == 1) {
+            scheduler.Record([first, buffer = v.host_buffers[first], offset = v.host_offsets[first],
+                              size = v.host_sizes[first]](vk::CommandBuffer cmdbuf) {
+                cmdbuf.bindVertexBuffers2(first, 1, &buffer, &offset, &size, nullptr);
+            });
+            return;
+        }
+        const auto streams = Gow125::PackStreams(
+            v.host_buffers.data() + first, v.host_offsets.data() + first, v.host_sizes.data() + first,
+            count, [&](size_t n, size_t a) { return scheduler.AllocatePacket125(n, a); });
+        scheduler.Record([first, count, streams](vk::CommandBuffer cmdbuf) {
+            cmdbuf.bindVertexBuffers2(first, count, streams.buffers, streams.offsets,
+                                      streams.sizes, nullptr);
+        });
+        return;
+    }
     const auto buffers = scheduler.RecordData(std::span<const vk::Buffer>{v.host_buffers.data()+changed.first, changed.count});
     const auto offsets = scheduler.RecordData(std::span<const vk::DeviceSize>{v.host_offsets.data()+changed.first, changed.count});
     // The Vulkan buffer is a shared arena. Limit each attribute fetch to
     // its guest stream, including when setVertexInputEXT supplies strides.
     const auto sizes = scheduler.RecordData(std::span<const vk::DeviceSize>{v.host_sizes.data()+changed.first, changed.count});
-    if (dynamic_input) {
-        scheduler.Record([changed, buffers, offsets, sizes](vk::CommandBuffer cmdbuf) {
-            cmdbuf.bindVertexBuffers2(changed.first, changed.count, buffers.data(), offsets.data(),
-                                      sizes.data(), nullptr);
-        });
-        return;
-    }
     const auto strides = scheduler.RecordData(std::span<const vk::DeviceSize>{v.host_strides.data(), num_buffers});
     scheduler.Record([num_buffers, buffers, offsets, sizes, strides](vk::CommandBuffer cmdbuf) {
         cmdbuf.bindVertexBuffers2(0, num_buffers, buffers.data(), offsets.data(), sizes.data(),

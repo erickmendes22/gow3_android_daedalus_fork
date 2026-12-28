@@ -124,11 +124,18 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
     }
 
     const auto& db = render_state.depth_stencil_attachment;
+    // VK_ATTACHMENT_STORE_OP_NONE preserves an untouched attachment. Never
+    // use it for clears, mixed writable layouts or redirected general images.
+    const bool read_only125 = db.has_depth && !db.depth_clear && !db.stencil_clear &&
+        (db.image_layout == vk::ImageLayout::eDepthStencilReadOnlyOptimal ||
+         (!db.has_stencil && db.image_layout == vk::ImageLayout::eDepthReadOnlyOptimal));
+    const auto store125 = read_only125 && instance.ApiVersion() >= VK_API_VERSION_1_3
+                            ? vk::AttachmentStoreOp::eNone : vk::AttachmentStoreOp::eStore;
     const vk::RenderingAttachmentInfo depth_attachment = {
         .imageView = db.image_view,
         .imageLayout = db.image_layout,
         .loadOp = db.depth_clear ? vk::AttachmentLoadOp::eClear : vk::AttachmentLoadOp::eLoad,
-        .storeOp = vk::AttachmentStoreOp::eStore,
+        .storeOp = store125,
         .clearValue =
             vk::ClearValue{.depthStencil = vk::ClearDepthStencilValue{.depth = std::bit_cast<float>(
                                                                           db.clear_value[0])}},
@@ -137,7 +144,7 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
         .imageView = db.image_view,
         .imageLayout = db.image_layout,
         .loadOp = db.stencil_clear ? vk::AttachmentLoadOp::eClear : vk::AttachmentLoadOp::eLoad,
-        .storeOp = vk::AttachmentStoreOp::eStore,
+        .storeOp = store125,
         .clearValue = vk::ClearValue{.depthStencil =
                                          vk::ClearDepthStencilValue{.stencil = db.clear_value[1]}},
     };

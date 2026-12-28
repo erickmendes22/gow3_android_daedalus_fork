@@ -785,6 +785,13 @@ public:
         }
     }
 
+    // Reserve once for a complete payload and its following command.
+    void* AllocatePacket125(size_t bytes, size_t alignment) {
+        ReserveRecordData(bytes + alignment);
+        if (!IsRecordingDeferred()) return nullptr;
+        return CurrentChunk().Allocate(bytes, alignment);
+    }
+
     /// Copies `data` into recording storage that lives until the command that uses it has
     /// been recorded (the same chunk). With threaded recording off, returns `data` itself.
     template <typename T>
