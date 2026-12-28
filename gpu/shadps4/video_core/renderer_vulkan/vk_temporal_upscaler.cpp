@@ -497,7 +497,7 @@ bool TemporalUpscaler::EnsureResources(u32 w, u32 h, u32 ow, u32 oh, bool hdr) {
             return false;
         }
 #ifdef GOW113_READY
-        if (gow_fsr && std::getenv("GOW115_EXPERIMENTAL_FSR") && !std::getenv("GOW113_STOCK"))
+        if (gow_fsr && !std::getenv("GOW113_STOCK"))
             device_info.getDeviceProcAddr = &Gow113::Get;
 #endif
         auto create_result = ffxVkPortableUpscaleContextCreate(&device_info, &create_info, &context);

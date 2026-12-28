@@ -1671,6 +1671,11 @@ void TextureCache::GarbageCollectImages() {
             }
         }
     }
+    static const bool keep116 = std::getenv("GOW109_SURFACES") && !std::getenv("GOW116_TICK_GC");
+    const u64 idle116 = keep116 ? recent116.cutoff(
+        std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count(),
+        gc_tick, gc_tick, total_used_memory, pressure_gc_memory) : gc_tick;
     if (total_used_memory < trigger_gc_memory) {
         return;
     }
@@ -1752,7 +1757,7 @@ void TextureCache::GarbageCollectImages() {
 
     // Try to remove anything old enough and not high priority.
     configure(false);
-    lru_cache.ForEachItemBelow(gc_tick - ticks_to_destroy, clean_up);
+    lru_cache.ForEachItemBelow(std::min(idle116, gc_tick - ticks_to_destroy), clean_up);
 
     if (total_used_memory >= critical_gc_memory) {
         // If we are still over the critical limit, run an aggressive GC

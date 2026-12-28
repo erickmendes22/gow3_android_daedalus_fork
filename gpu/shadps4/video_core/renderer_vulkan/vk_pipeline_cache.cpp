@@ -332,6 +332,9 @@ struct PipelineCache::DriverCacheState {
     std::jthread worker;
     std::vector<vk::PipelineCache> caches;
     std::vector<u64> saved_hashes;
+    // Start dirty to persist the merged/loaded cache once. The game thread
+    // only increments on creation, never on the cache-hit path.
+    std::atomic<u64> generation{1};
     std::filesystem::path File(size_t index) const {
         return directory / (std::to_string(index) + ".bin");
     }
@@ -414,14 +417,21 @@ void PipelineCache::StartDriverCache() {
     }
     for (const auto& cache : worker_pipeline_caches) state.caches.push_back(*cache);
     state.saved_hashes.resize(state.caches.size());
-    state.worker = std::jthread([this, &state](std::stop_token stop) {
+    const bool synchronous = !compiler && std::getenv("GOW2018_REQUIRE_PIPELINES") &&
+                                 !EmulatorSettings.IsShaderCollect();
+    state.worker = std::jthread([this, &state, synchronous](std::stop_token stop) {
         Common::SetCurrentThreadName("gow3:DriverCache");
         Common::SetCurrentThreadPriority(Common::ThreadPriority::Low);
         std::mutex wait_mutex;
         std::unique_lock lock{wait_mutex};
+        u64 saved = 0;
         while (!stop.stop_requested()) {
             state.wake.wait_for(lock, stop, std::chrono::seconds(30), [] { return false; });
-            if (!stop.stop_requested()) SaveDriverCache();
+            if (stop.stop_requested()) break;
+            const auto requested = state.generation.load(std::memory_order_acquire);
+            if (synchronous && requested == saved) continue;
+            // Changes arriving during vkGetPipelineCacheData remain pending.
+            if (SaveDriverCache()) saved = requested;
         }
     });
 }
@@ -769,6 +779,7 @@ void PipelineCache::PublishGraphics(bool wait) {
         RegisterPipelineData(key, std::hash<GraphicsPipelineKey>{}(key), build->data);
         graphics_pipelines.emplace(key, std::move(build->pipeline));
         ++num_new_pipelines;
+        if (driver_cache) driver_cache->generation.fetch_add(1, std::memory_order_release);
         it = pending_graphics.erase(it);
     }
 }
@@ -945,6 +956,7 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
 
         RegisterPipelineData(sel.graphics_key, pipeline_hash, sdata);
         ++num_new_pipelines;
+        if (driver_cache) driver_cache->generation.fetch_add(1, std::memory_order_release);
 
         if (EmulatorSettings.IsShaderCollect()) {
             for (auto stage = 0; stage < MaxShaderStages; ++stage) {
@@ -978,6 +990,7 @@ const ComputePipeline* PipelineCache::GetComputePipeline() {
                                                        sel.modules[0], sdata, false);
         RegisterPipelineData(compute_key, sdata);
         ++num_new_pipelines;
+        if (driver_cache) driver_cache->generation.fetch_add(1, std::memory_order_release);
 
         if (EmulatorSettings.IsShaderCollect()) {
             auto& m = sel.modules[0];
@@ -1447,15 +1460,6 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
     info.pgm_base = params.Base(); // Needs to be actualized for inline cbuffer address fixup
     info.user_data = params.user_data;
     info.RefreshFlatBuf();
-    static const bool direct111 = std::getenv("GOW2018_REQUIRE_PIPELINES") != nullptr;
-    if (direct111 && program->last_used < program->modules.size()) {
-        const auto& last=program->modules[program->last_used];
-        if (last.module && last.spec.Matches111(info,runtime_info,binding)) {
-            info.AddBindings(binding);
-            return std::make_tuple(&info,last.module,last.spec.fetch_shader_data,
-                                   HashCombine(params.hash,program->last_used));
-        }
-    }
     auto spec = Shader::StageSpecialization(info, runtime_info, profile, binding);
 
     size_t perm_idx = program->modules.size();

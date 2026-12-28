@@ -70,6 +70,21 @@ int main(){
     assert(fs::file_size(donor/"x.spv")==4);
     assert(!Gow109::Seed(folder('b'),1u));
     assert(!Gow109::Seed(folder('z'),1u));
+    for(char id:{'e','f','0','1'}) {
+        const auto dir=folder(id)/"cache/CUSA07408";
+        fs::create_directories(dir/"driver-v1");
+        std::ofstream(dir/"driver-v1/0.bin")<<"keep";
+        unsigned expected=id=='0'?2:1;
+        if (id!='e') std::ofstream(dir/"profile.bin",std::ios::binary)
+            .write((char*)&expected,sizeof(expected));
+        if (id=='1') std::ofstream(dir/"local.meta")<<"local";
+        bool allowed=id=='e'||id=='f';
+        assert(Gow109::Seed(folder(id),1u)==(allowed?1426:0));
+        assert(fs::exists(dir/"0.key")==allowed);
+        assert(fs::file_size(dir/"driver-v1/0.bin")==4);
+        assert(!fs::exists(dir/"driver.bin"));
+        assert(!Gow109::Seed(folder(id),1u));
+    }
     std::mt19937 rng(109);
     Streams prev,cur,actual;
     for(int i=0;i<100000;i++) {

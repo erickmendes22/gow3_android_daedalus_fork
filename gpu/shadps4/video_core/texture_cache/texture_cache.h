@@ -6,6 +6,7 @@ struct GowCheckpoint;
 
 #include <algorithm>
 #include <array>
+#include "video_core/renderer_vulkan/gow116_memory.h"
 #include <atomic>
 #include "video_core/texture_cache/readback_queue.h"
 #include "video_core/texture_cache/readback_sources.h"
@@ -470,6 +471,7 @@ private:
     u64 trigger_gc_samplers = 0;
     u64 pressure_gc_samplers = 0;
     u64 critical_gc_samplers = 0;
+    Gow116::Recent recent116{};
     u64 gc_tick = 0;
     Common::LeastRecentlyUsedCache<ImageId, u64> lru_cache;
     Common::LeastRecentlyUsedCache<u64, u64> sampler_lru_cache;

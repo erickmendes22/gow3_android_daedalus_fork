@@ -181,7 +181,7 @@ def modules(data):
             i += n*4
             if op == 56:
                 blob = data[start:i]
-                if b'rw_internal_upscaled_color\0' in blob or b'rw_current_luma\0' in blob:
+                if b'rw_internal_upscaled_color\0' in blob or b'rw_current_luma\0' in blob or b'rw_spd_mip0\0' in blob:
                     unique[hashlib.sha256(blob).digest()] = blob
                 break
     return unique
@@ -194,7 +194,84 @@ def signature(words):
     return h
 
 
+
+# This module uses a fixed five-element sorting network, then merges two
+# sorted luma neighbourhoods for five iterations. Retain the sorting network.
+SPD_HASH = '8ade57eb8a624bc8190959997522375fe326ebe17bc8241ab6953d6f4103a353'
+
+
+def shading_change(w):
+    if hashlib.sha256(pack(w)).hexdigest() != SPD_HASH:
+        raise ValueError('unrecognized shading-change kernel')
+    r = list(decode(w))
+    out = []
+    bound = w[3]
+    count = 0
+
+    def emit(op, ty, *args):
+        nonlocal bound
+        out.append((op, ty, bound, *args))
+        bound += 1
+        return bound - 1
+
+    # IDs below are from the fingerprinted binary. 19 is float, 110 is
+    # bool, 472/476 are 0/1, 862 and 896 are the SDK's two sentinels.
+    def math(op, *args):
+        return emit(12, 19, 1, op, *args)
+
+    def select(test, x, y):
+        return emit(169, 19, test, x, y)
+
+    def values(pointer):
+        value = next(x[2] for x in reversed(out) if x[:2] == (62, pointer))
+        array = next(x for x in reversed(out) if x[:3] == (80, 130, value))
+        assert len(array) == 8
+        return list(array[3:])
+
+    i = 0
+    while i < len(r):
+        j = i + 9
+        if not (r[i][0] == 249 and j + 59 < len(r) and r[j][0] == 246 and
+                r[j+56] == (248, r[j][1])):
+            out.append(r[i])
+            i += 1
+            continue
+        assert r[j-5][:2] == (245, 19) and r[j-5][3] == 862
+        assert r[j+59][5] == r[j-5][2]
+        a, b = values(r[j+3][3]), values(r[j+5][3])
+        best = 862
+        for step in range(5):
+            x, y = a[0], b[0]
+            delta = emit(131, 19, x, y)
+            active = emit(186, 110, math(4, delta), 909)
+            maximum = math(40, x, y)
+            ratio = emit(136, 19, math(37, x, y), maximum)
+            ratio = select(emit(183, 110, maximum, 472), ratio, 472)
+            score = emit(133, 19, math(6, delta), emit(131, 19, 476, ratio))
+            nearer = select(emit(184, 110, math(4, score), math(4, best)), score, best)
+            # An exact match ends the original loop. Latch the sentinel
+            # so no later iteration can restore a nonzero difference.
+            keep = emit(167, 110, active, emit(184, 110, best, 896))
+            best = select(keep, nearer, 896)
+            if step == 4:
+                break
+            # The SDK tests B against the already advanced A cursor.
+            # Each remaining suffix shrinks by one, with no dynamic access.
+            left = emit(184, 110, x, y)
+            a = [select(left, v, u) for u, v in zip(a, a[1:])]
+            right = emit(190, 110, a[0], y)
+            b = [select(right, v, u) for u, v in zip(b, b[1:])]
+        # Keep the exit block and predecessor of the enclosing selection.
+        out.extend([(249, r[j][1]), *r[j+56:j+59], (*r[j+59][:5], best, r[j][1])])
+        i = j + 60
+        count += 1
+    if count != 16:
+        raise ValueError('unexpected shading-change loop count')
+    return (*w[:3], bound, w[4], *(a for x in out for a in (len(x)<<16 | x[0], *x[1:])))
+
 def transform(w):
+    if len(w) == 28059:
+        return shading_change(w), 4
     r = list(decode(w))
     header = list(w[:5])
     if len(w)>3000:
@@ -209,7 +286,7 @@ def transform(w):
 def generate(data,validate):
     shaders = modules(data)
     # Fail closed on SDK/compiler drift, before interpreting any IDs.
-    if hashlib.sha256(b''.join(sorted(shaders))).hexdigest() != 'fdc396c42eaf84bfa031e67c5058d53a831d7e8abb9e367f08fb2df851c7797f':
+    if bytes.fromhex(SPD_HASH) not in shaders or hashlib.sha256(b''.join(sorted(set(shaders) - {bytes.fromhex(SPD_HASH)}))).hexdigest() != 'fdc396c42eaf84bfa031e67c5058d53a831d7e8abb9e367f08fb2df851c7797f':
         raise ValueError('unrecognized FSR SDK shader set')
     chunks,rows = {},[]
     for digest in sorted(shaders):

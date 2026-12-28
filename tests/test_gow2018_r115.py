@@ -67,9 +67,12 @@ int main(){
     def test_material_variant_matches_depth_policy(self):
         root = Path(__file__).resolve().parents[1]
         patch = (root/'tools/android/bionic/gow2018-r59.patch').read_text()
-        start = patch.index('if (!needs_square_pass && Gow59V::pipeline89')
+        start = patch.index('const bool pair59 = !needs_square_pass')
         end = patch.index('SetObjectName(device, *pipeline', start)
-        self.assertIn('auto alt59 = device.createGraphicsPipelineUnique(pipeline_cache, pipeline_info);',
+        self.assertIn('auto alt = device.createGraphicsPipelineUnique(pipeline_cache,info59);',
                       patch[start:end])
+        self.assertIn("Gow59V::pipeline89",patch[start:end])
+        self.assertIn("if (pair59 && !single59) alternate59();",patch[start:end])
+        self.assertIn("single59.reset()",patch[start:end])
         self.assertNotIn('eFailOnPipelineCompileRequired',patch[start:end])
         self.assertIn('alt59 : pipeline->Handle()',patch)

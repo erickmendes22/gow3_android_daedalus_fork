@@ -26,7 +26,13 @@ inline VKAPI_ATTR VkResult VKAPI_CALL Module(VkDevice device, const VkShaderModu
     for (size_t i=0; i<n; ++i) hash = (hash ^ words[i])*1099511628211ULL;
     for (const auto& p : patches) {
         if (n != p.words || hash != p.signature || info->codeSize != n*4) continue;
-        if (std::getenv(p.mode == 3 ? "GOW113_NO_PREP" : "GOW113_NO_ACCUM")) break;
+        if (p.mode == 4) {
+            if (std::getenv("GOW117_NO_PYRAMID")) break;
+        } else {
+            // R114 history and preparation are opt-in for isolated comparisons.
+            if (!std::getenv("GOW115_EXPERIMENTAL_FSR") ||
+                std::getenv(p.mode == 3 ? "GOW113_NO_PREP" : "GOW113_NO_ACCUM")) break;
+        }
         std::vector<uint32_t> buf;
         buf.reserve(p.begin+p.length+p.tail);
         buf.insert(buf.end(), words, words+p.begin);
@@ -38,7 +44,7 @@ inline VKAPI_ATTR VkResult VKAPI_CALL Module(VkDevice device, const VkShaderModu
         ci.codeSize = buf.size()*sizeof(uint32_t);
         const auto result = create(device,&ci,alloc,out);
         std::fprintf(stderr,"GOW113 FSR module=%s result=%d\n",
-                     p.mode==3 ? "prep9" : p.mode==1 ? "history-lut" : "history-sinc",int(result));
+                     p.mode==4 ? "pyramid-merge5" : p.mode==3 ? "prep9" : p.mode==1 ? "history-lut" : "history-sinc",int(result));
         return result;
     }
     return create(device,info,alloc,out);

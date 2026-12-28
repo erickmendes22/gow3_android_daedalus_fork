@@ -73,6 +73,9 @@ struct Program {
     void InsertPermut(vk::ShaderModule module, Shader::StageSpecialization&& spec,
                       size_t perm_idx) {
         modules.resize(std::max(modules.size(), perm_idx + 1)); // <-- beware of realloc
+        // The deserializer may have used a temporary Program for a second
+        // permutation. Keep the specification tied to the owning Program.
+        spec.info = &info;
         modules[perm_idx] = {module, std::move(spec)};
     }
 };
@@ -146,7 +149,7 @@ public:
 
     bool LoadComputePipeline(Serialization::Archive& ar);
     bool LoadGraphicsPipeline(Serialization::Archive& ar);
-    bool LoadPipelineStage(Serialization::Archive& ar, size_t stage);
+    bool LoadPipelineStage(Serialization::Archive& ar, size_t stage, u64 expected);
 
     const GraphicsPipeline* GetGraphicsPipeline(const DrawIndirectParams params = {},
                                                 const PreparedDraw* prepared = nullptr);
@@ -239,13 +242,13 @@ private:
     struct WarmupPool;
     // The synchronous loader owns this index only while reading one database.
     // The handles belong to program_cache. Never persist them across warm-ups.
-    struct WarmStage111 {
+    struct WarmStage116 {
         const Shader::Info* info;
         vk::ShaderModule module;
         std::optional<Shader::Gcn::FetchShaderData> fetch;
     };
-    std::array<std::unordered_map<u64,WarmStage111>,MaxShaderStages> warm_stages111;
-    size_t reused_stages111{};
+    std::array<std::unordered_map<u64,WarmStage116>,MaxShaderStages> warm_stages116;
+    size_t reused_stages116{};
     WarmupPool* warmup_pool = nullptr;
     std::mutex warmup_results_mutex;
     std::vector<std::pair<GraphicsPipelineKey, std::unique_ptr<GraphicsPipeline>>> warmup_graphics;

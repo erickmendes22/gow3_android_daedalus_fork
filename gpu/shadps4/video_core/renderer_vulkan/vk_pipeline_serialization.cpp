@@ -627,7 +627,7 @@ void RegisterShaderBinary(std::vector<u32>&& spv, u64 pgm_hash, size_t perm_idx)
 
 bool LoadShaderMeta(Serialization::Archive& ar, Shader::Info& info,
                     std::optional<Shader::Gcn::FetchShaderData>& fetch_shader_data,
-                    Shader::StageSpecialization& spec, size_t& perm_idx) {
+                    Shader::StageSpecialization& spec, size_t& perm_idx, u64 expected) {
     Serialization::Reader meta{ar};
 
     u32 meta_version{};
@@ -645,6 +645,7 @@ bool LoadShaderMeta(Serialization::Archive& ar, Shader::Info& info,
     u64 perm_hash_ar{};
     meta.Read(perm_hash_ar);
     meta.Read(perm_idx);
+    if (perm_hash_ar != expected) return false;
 
     spec.Deserialize(ar);
     info.Deserialize(ar);
@@ -695,12 +696,12 @@ bool PipelineCache::LoadComputePipeline(Serialization::Archive& ar) {
 
     Serialization::Archive meta_ar{std::move(meta_blob)};
 
-    if (!LoadPipelineStage(meta_ar, 0)) {
+    if (!LoadPipelineStage(meta_ar, 0, compute_key.value)) {
         return false;
     }
 
     const auto [it, is_new] = compute_pipelines.try_emplace(compute_key);
-    ASSERT(is_new);
+    if (!is_new) return false;
 
     if (warmup_pool) {
         // The slot stays null until WarmUp moves the built pipeline in (the map may rehash).
@@ -773,12 +774,12 @@ bool PipelineCache::LoadGraphicsPipeline(Serialization::Archive& ar) {
             continue;
         }
 
-        auto& known = warm_stages111[stage_idx];
+        auto& known = warm_stages116[stage_idx];
         if (const auto hit=known.find(hash); hit!=known.end()) {
             sel.infos[stage_idx]=hit->second.info;
             sel.modules[stage_idx]=hit->second.module;
             sel.fetch_shader=hit->second.fetch;
-            ++reused_stages111;
+            ++reused_stages116;
             continue;
         }
         std::vector<u8> meta_blob;
@@ -790,18 +791,18 @@ bool PipelineCache::LoadGraphicsPipeline(Serialization::Archive& ar) {
 
         Serialization::Archive meta_ar{std::move(meta_blob)};
 
-        if (!LoadPipelineStage(meta_ar, stage_idx)) {
+        if (!LoadPipelineStage(meta_ar, stage_idx, hash)) {
             sel.infos.fill(nullptr);
             sel.modules.fill(nullptr);
             sel.fetch_shader.reset();
             return false;
         }
         if (sel.infos[stage_idx] && sel.modules[stage_idx])
-            known.emplace(hash,WarmStage111{sel.infos[stage_idx],sel.modules[stage_idx],sel.fetch_shader});
+            known.emplace(hash,WarmStage116{sel.infos[stage_idx],sel.modules[stage_idx],sel.fetch_shader});
     }
 
     const auto [it, is_new] = graphics_pipelines.try_emplace(sel.graphics_key);
-    ASSERT(is_new);
+    if (!is_new) return false;
 
     if (warmup_pool) {
         warmup_pool->Push([this, key = sel.graphics_key, infos = sel.infos,
@@ -827,12 +828,12 @@ bool PipelineCache::LoadGraphicsPipeline(Serialization::Archive& ar) {
     return true;
 }
 
-bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage) {
+bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage, u64 expected) {
     auto program = std::make_unique<Program>();
     Shader::StageSpecialization spec{};
     spec.info = &program->info;
     size_t perm_idx{};
-    if (!LoadShaderMeta(ar, program->info, sel.fetch_shader, spec, perm_idx)) {
+    if (!LoadShaderMeta(ar, program->info, sel.fetch_shader, spec, perm_idx, expected)) {
         return false;
     }
 
@@ -944,12 +945,18 @@ PipelineCache::WarmUpResult PipelineCache::WarmUp(
         return {};
     }
 
-    reused_stages111=0;
+    reused_stages116=0;
     u32 num_pipelines{};
     u32 num_total_pipelines{};
     const u32 expected =
         u32(Storage::DataBase::Instance().CountBlobs(Storage::BlobType::PipelineKey));
     const auto started = std::chrono::steady_clock::now();
+    // Reserve before starting workers. No module or selection outlives its
+    // own database. Avoid unbounded allocation on an oversized directory.
+    const auto reserve = std::min<u32>(expected, 8192u);
+    graphics_pipelines.reserve(graphics_pipelines.size()+reserve);
+    program_cache.reserve(program_cache.size()+reserve);
+    for (auto& index : warm_stages116) index.reserve(reserve/4);
     const u32 warmup_threads = WarmupPool::Threads();
     std::unique_ptr<WarmupPool> pool;
     if (warmup_threads) {
@@ -993,11 +1000,14 @@ PipelineCache::WarmUpResult PipelineCache::WarmUp(
             }
         });
 
-    for (auto& index : warm_stages111) {
+    for (auto& index : warm_stages116) {
         index.clear();
         index.rehash(0);
     }
-    std::fprintf(stderr,"GOW111 warm metadata hits=%zu\n",reused_stages111);
+    std::fprintf(stderr,"GOW116 warm metadata hits=%zu\n",reused_stages116);
+    sel.infos.fill(nullptr);
+    sel.modules.fill(nullptr);
+    sel.fetch_shader.reset();
     if (pool) {
         pool->Wait(report);
         warmup_pool = nullptr;
@@ -1176,7 +1186,7 @@ void PipelineCache::ReadWarmEntry(BackgroundWarmup& warm, std::vector<u8>&& data
             if (!meta_blob.empty()) {
                 Serialization::Archive meta_ar{std::move(meta_blob)};
                 if (LoadShaderMeta(meta_ar, stage->program->info, stage->fetch, stage->spec,
-                                   stage->perm_idx)) {
+                                   stage->perm_idx, hashes[i])) {
                     std::vector<u32> spv;
                     db.Load(Storage::BlobType::ShaderBinary,
                             fmt::format("{:#018x}_{}", stage->program->info.pgm_hash,

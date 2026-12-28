@@ -296,37 +296,55 @@
      unsigned overflow = 0, skipped = 0;
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
-@@ -21,6 +21,8 @@
+@@ -21,6 +21,9 @@
  #include "common/elf_info.h"
  #include "video_core/renderer_vulkan/vk_scheduler.h"
  #include "video_core/renderer_vulkan/vk_shader_util.h"
 +
 +#include "gow59_vertex.h"
++#include "gow116_pair.h"
  
  namespace Vulkan {
  
-@@ -523,6 +525,24 @@
+@@ -516,8 +519,30 @@
+          (coarse ? "pipeline-binaries-pairs56-2x2" : "pipeline-binaries"));
+-    auto [pipeline_result, pipe] =
+-        CreateCachedGraphicsPipeline(device, pipeline_cache, pipeline_info, key,
+-                                     instance.GetPipelineBinaryGlobalKey(), binary_directory);
++    const bool pair59 = !needs_square_pass && !shader_stages.empty() &&
++        shader_stages.front().stage == vk::ShaderStageFlagBits::eVertex &&
++        Gow59V::pipeline89(vs_hash,ps_hash,key.num_color_attachments);
++    const auto alternate59 = [&] {
++        auto words = Gow59V::lookup(device, shader_stages.front().module, vs_hash);
++        if (!ps_hash && !key.num_color_attachments && shader_stages.size()==1)
++            Gow57::depth110(words,vs_hash);
++        if (words.empty()) return;
++        const vk::ShaderModuleCreateInfo ci{.codeSize=words.size()*sizeof(u32), .pCode=words.data()};
++        auto module = device.createShaderModuleUnique(ci);
++        if (module.result != vk::Result::eSuccess) return;
++        auto stages59 = shader_stages;
++        stages59.front().module = *module.value;
++        auto info59 = pipeline_info;
++        info59.pStages = stages59.data();
++        auto alt = device.createGraphicsPipelineUnique(pipeline_cache,info59);
++        if (alt.result == vk::Result::eSuccess) single59 = std::move(alt.value);
++    };
++    const bool overlap59 = pair59 && !preloading && std::getenv("GOW2018_REQUIRE_PIPELINES") &&
++        !std::getenv("GOW116_SERIAL") && !instance.GetPipelineBinaryGlobalKey().keySize;
++    auto [pipeline_result, pipe] = Gow116::paired(overlap59, [&] {
++        return CreateCachedGraphicsPipeline(device, pipeline_cache, pipeline_info, key,
++                                            instance.GetPipelineBinaryGlobalKey(), binary_directory);
++    }, alternate59);
+     if (coarse && pipeline_result != vk::Result::eSuccess) {
++        single59.reset(); // Retry the pair with the same non-VRS state.
+         std::fprintf(stderr, "GOW2018 VRS fallback ps=%llx\n", (unsigned long long)ps_hash);
+         pipeline_info.pNext = &pipeline_rendering_ci;
+         auto retry = device.createGraphicsPipelineUnique(pipeline_cache, pipeline_info);
+@@ -523,6 +548,7 @@
      ASSERT_MSG(pipeline_result == vk::Result::eSuccess, "Failed to create graphics pipeline: {}",
                 vk::to_string(pipeline_result));
      pipeline = std::move(pipe);
-+    if (!needs_square_pass && Gow59V::pipeline89(vs_hash,ps_hash,key.num_color_attachments) && !shader_stages.empty() &&
-+        shader_stages.front().stage == vk::ShaderStageFlagBits::eVertex) {
-+        auto words59 = Gow59V::lookup(device, shader_stages.front().module, vs_hash);
-+        if (!ps_hash && !key.num_color_attachments && shader_stages.size()==1) Gow57::depth110(words59,vs_hash);
-+        if (!words59.empty()) {
-+            const vk::ShaderModuleCreateInfo ci59{.codeSize = words59.size()*sizeof(u32),
-+                                                   .pCode = words59.data()};
-+            auto module59 = device.createShaderModuleUnique(ci59);
-+            if (module59.result == vk::Result::eSuccess) {
-+                const auto original = shader_stages.front().module;
-+                shader_stages.front().module = *module59.value;
-+                auto alt59 = device.createGraphicsPipelineUnique(pipeline_cache, pipeline_info);
-+                shader_stages.front().module = original;
-+                if (alt59.result == vk::Result::eSuccess)
-+                    single59 = std::move(alt59.value);
-+            }
-+        }
-+    }
++    if (pair59 && !single59) alternate59();
      SetObjectName(device, *pipeline, "Graphics Pipeline {}", debug_str);
  
      if (needs_square_pass) {

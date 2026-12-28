@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdlib>
+#include "gow116_memory.h"
 #include "gow112_offline.h"
 #include "shader_recompiler/gow_image_caps.h"
 #include <boost/container/static_vector.hpp>
@@ -811,10 +813,22 @@ void Instance::CreateAllocator() {
         .vkGetDeviceProcAddr = VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceProcAddr,
     };
 
+    const bool mobile116 = std::getenv("GOW109_SURFACES") != nullptr;
+    const VkDeviceSize block116 = mobile116 && !std::getenv("GOW116_DEFAULT_BLOCK")
+        ? VkDeviceSize{64} << 20 : 0;
+    static const VmaDeviceMemoryCallbacks counters116{
+        .pfnAllocate = [](VmaAllocator, uint32_t, VkDeviceMemory, VkDeviceSize size, void*) {
+            Gow116::allocated_bytes += size;
+        },
+    };
+    if (mobile116) std::fprintf(stderr,"GOW116 VMA preferred_bytes=%llu\n",
+                               (unsigned long long)block116);
     const VmaAllocatorCreateInfo allocator_info = {
         .flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT,
         .physicalDevice = physical_device,
         .device = *device,
+        .preferredLargeHeapBlockSize = block116,
+        .pDeviceMemoryCallbacks = mobile116 ? &counters116 : nullptr,
         .pVulkanFunctions = &functions,
         .instance = *instance,
         .vulkanApiVersion = TargetVulkanApiVersion,

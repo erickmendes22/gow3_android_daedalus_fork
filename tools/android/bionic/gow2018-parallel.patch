@@ -2104,7 +2104,7 @@ diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cp
      sel.graphics_key.Deserialize(ar);
  
      GraphicsPipeline::SerializationSupport sdata{};
-@@ -822,6 +833,21 @@
+@@ -822,6 +833,24 @@
          return false;
      }
  
@@ -2112,6 +2112,9 @@ diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cp
 +    // index before reading the same SPIR-V blob from storage again.
 +    if (auto cached = program_cache.find(program->info.pgm_hash); cached != program_cache.end()) {
 +        const auto& entries = cached.value()->modules;
++        // Never replace an occupied permutation referenced by a warm job.
++        if (perm_idx < entries.size() && entries[perm_idx].module &&
++            !(entries[perm_idx].spec == spec)) return false;
 +        if (perm_idx < entries.size() && entries[perm_idx].module &&
 +            entries[perm_idx].spec == spec) {
 +            static std::atomic<unsigned> reused{};

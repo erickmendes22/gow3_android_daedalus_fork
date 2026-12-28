@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <chrono>
+#include "video_core/renderer_vulkan/gow116_memory.h"
 #include "gow3_toggles.h"
 #include <ranges>
 #include <cstdio>
@@ -106,6 +108,8 @@ void UniqueImage::Destroy() {
 void UniqueImage::Create(const vk::ImageCreateInfo& image_ci, bool optional) {
     this->image_ci = image_ci;
     ASSERT(!image);
+    const auto start116 = std::chrono::steady_clock::now();
+    const auto before116 = Gow116::allocated_bytes;
     const VmaAllocationCreateInfo alloc_ci = {
         .flags = VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT,
         .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
@@ -132,6 +136,13 @@ void UniqueImage::Create(const vk::ImageCreateInfo& image_ci, bool optional) {
                      image_ci_unsafe.extent.depth, image_ci_unsafe.arrayLayers,
                      image_ci_unsafe.mipLevels, int(image_ci_unsafe.format), int(result));
     }
+    const auto us116 = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now()-start116).count();
+    if (us116 >= 2000)
+        std::fprintf(stderr, "GOW116 image us=%lld new_bytes=%llu extent=%ux%u format=%d result=%d\n",
+                     (long long)us116, (unsigned long long)(Gow116::allocated_bytes-before116),
+                     image_ci_unsafe.extent.width,image_ci_unsafe.extent.height,
+                     int(image_ci_unsafe.format),int(result));
     if(optional && result!=VK_SUCCESS) return;
     ASSERT_MSG(result == VK_SUCCESS, "Failed allocating image with error {}",
                vk::to_string(vk::Result{result}));
