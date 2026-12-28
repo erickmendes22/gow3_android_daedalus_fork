@@ -191,14 +191,10 @@
     <string name="nav_mods">补丁</string>
     <string name="nav_settings">设置</string>
     <string name="param_render_resolution">输出分辨率</string>
-    <string name="gow_gsr720q">GSR2 · 超高质量 · 960×540</string>
-    <string name="gow_gsr720p">GSR2 · 性能 · 640×360</string>
-    <string name="gow_gsr1080q">GSR2 · 质量 · 1280×720</string>
-    <string name="gow_gsr1080p">GSR2 · 性能 · 960×540</string>
-    <string name="gow_fsr720q">FSR 3.1 · 超高质量 · 960×540</string>
-    <string name="gow_fsr720p">FSR 3.1 · 性能 · 640×360</string>
-    <string name="gow_fsr1080q">FSR 3.1 · 质量 · 1280×720</string>
-    <string name="gow_fsr1080p">FSR 3.1 · 性能 · 960×540</string>
-    <string name="gow_fsr720b">FSR 3.1 · 质量 · 854×480</string>
-    <string name="gow_fsr720e">FSR 3.1 · 均衡 · 754×424</string>
+    <string name="gow_gsr720q">超高质量 · 960×540</string>
+    <string name="gow_gsr720p">性能 · 640×360</string>
+    <string name="gow_gsr1080q">质量 · 1280×720</string>
+    <string name="gow_gsr1080p">性能 · 960×540</string>
+    <string name="display_mode">显示模式</string>
+    <string name="normal_aspect">原始比例 · 16:9</string>
 </resources>

@@ -65,7 +65,7 @@ final class SettingsDialog {
     static String resolutionLabel(String raw) {
         String out=Resolution2018.output(raw);
         return ("native".equals(out) ? "1080p" : out) +
-            ("off".equals(Resolution2018.quality(raw)) ? "" : Resolution2018.quality(raw).startsWith("f") ? " · FSR 3.1" : " · GSR2");
+            ("off".equals(Resolution2018.quality(raw)) ? "" : " · GSR2");
     }
     // FPS 上限只给运行时 FPS_LIMITS 的取值（gow3_graphics.h 的 FpsLimits：30/60/120/240/0）。
     // 原来还提供 40/45，但 ParseFpsLimit 把不在表里的值一律映射成 0（不限制），等于"看着限帧、
@@ -233,23 +233,16 @@ final class SettingsDialog {
         Options options=new Options();
         String raw=get("render_resolution","720p");
         Entry res=new Entry("Output resolution",RESOLUTION_NAMES,indexOf(RESOLUTION_VALUES,Resolution2018.output(raw),2));
-        String[] modes={"off","q","p","fq","fp","fb","fe"};
-        Entry quality=new Entry("GSR2 / FSR 3.1",new String[]{"Off","","","","","",""},indexOf(modes,Resolution2018.quality(raw),0));
+        String[] modes={"off","q","p"};
+        Entry quality=new Entry("GSR2",new String[]{"Off","",""},indexOf(modes,Resolution2018.quality(raw),0));
         res.onSelect=()->{
-            boolean hd=res.selected==2;
-            if(res.selected<2)quality.selected=0;
-            if(!hd && quality.selected>4)quality.selected=3;
-            int[] presets=hd?new int[]{R.string.gow_gsr720q,R.string.gow_gsr720p,
-                R.string.gow_fsr720q,R.string.gow_fsr720p,R.string.gow_fsr720b,R.string.gow_fsr720e}
-                :new int[]{R.string.gow_gsr1080q,R.string.gow_gsr1080p,R.string.gow_fsr1080q,R.string.gow_fsr1080p};
-            quality.labels=new String[res.selected<2?1:presets.length+1];
-            quality.labels[0]="Off";
-            for(int i=1;i<quality.labels.length;i++)quality.labels[i]=activity.getString(presets[i-1]);
+            int[] presets=Resolution2018.presets(RESOLUTION_VALUES[res.selected]);
+            if(quality.selected>=presets.length)quality.selected=0;
+            quality.labels=new String[presets.length];
+            for(int i=0;i<presets.length;i++)quality.labels[i]=activity.getString(presets[i]);
             quality.update();
         };
         res.onSelect.run();
-        options.group("UBO (Turnip)","gow2018_ubo",
-            new String[]{"Off","Vertex","Vertex + fragment"},new String[]{"0","1","2"},2);
         options.group("FPS limit","fps_limit",FPS_NAMES,FPS_VALUES,1);
         options.group("Show FPS","show_fps",new String[]{"Off","On"},new String[]{"0","1"},0);
         options.group("Shadows","gow2018_shadows",new String[]{"All shadows","Sun only","Off"},

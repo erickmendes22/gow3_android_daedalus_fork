@@ -28,6 +28,7 @@ internal fun SettingsScreen(
     onChangeLanguage: (String) -> Unit,
     onPrecompilePipelines: () -> Unit,
     precompileMessage: String?,
+    openGraphics: () -> Unit,
 ) {
     val context = LocalContext.current
     val pt = context.resources.configuration.locales[0].language == "pt"
@@ -40,33 +41,13 @@ internal fun SettingsScreen(
         if (!failed) ini = ini + changes
     }
 
-    val aniso = ini["gow2018_aniso_cap"] ?: "0"
-    val mip = ini["gow2018_mip_bias"] ?: "0"
     val colors = LauncherColors
     ScreenColumn {
-        Text(tr("Ajustes", "Settings"), color = colors.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        LaunchSettings(ini) { key, value -> save(mapOf(key to value)) }
-        Text(tr("Texturas", "Textures"), color = colors.gold, fontWeight = FontWeight.Bold)
-        Text(tr("Filtragem anisotrópica", "Anisotropic filtering"), color = colors.textPrimary)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            for ((value, label) in listOf("0" to tr("Original", "Original"), "4" to "4x", "2" to "2x", "1" to "1x")) {
-                Choice(label, aniso == value, Modifier.weight(1f)) { save(mapOf("gow2018_aniso_cap" to value)) }
-            }
-        }
-        Text(tr("Detalhe das texturas", "Texture detail · sampling"), color = colors.textPrimary)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            for ((value, label) in listOf("0" to tr("Original", "Original"), "1" to tr("Baixo", "Low"), "2" to tr("Mínimo", "Minimum"))) {
-                Choice(label, mip == value, Modifier.weight(1f)) { save(mapOf("gow2018_mip_bias" to value)) }
-            }
-        }
-        Text(tr("Filtragem entre níveis de textura", "Texture mip filtering"), color = colors.textPrimary)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            for ((value, label) in listOf("0" to tr("Original", "Original"), "1" to tr("Bilinear", "Bilinear"))) {
-                Choice(label, (ini["gow2018_single_mip"] ?: "0") == value, Modifier.weight(1f)) {
-                    save(mapOf("gow2018_single_mip" to value))
-                }
-            }
-        }
+        Text(stringResource(R.string.nav_settings), color=colors.textPrimary,fontSize=22.sp,fontWeight=FontWeight.Bold)
+        Text(stringResource(R.string.graphics_title)+"    ›", Modifier.fillMaxWidth()
+            .background(colors.navSurface,androidx.compose.foundation.shape.CutCornerShape(10.dp))
+            .clickable(onClick=openGraphics).padding(16.dp),color=colors.gold,fontWeight=FontWeight.Bold)
+        LaunchSettings(ini, graphics=false) { key, value -> save(mapOf(key to value)) }
         GpuDriverCard()
         Text(tr("Preparação offline de shaders", "Offline shader preparation"), color = colors.gold, fontWeight = FontWeight.Bold)
         Text(tr("PREPARAR PIPELINES OFFLINE", "PREPARE PIPELINES OFFLINE"),
@@ -121,5 +102,64 @@ private fun Toggle(label: String, selected: Boolean, onChange: (Boolean) -> Unit
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), color = LauncherColors.textPrimary)
         Switch(checked = selected, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+internal fun GraphicsScreen(back: () -> Unit) {
+    val context = LocalContext.current
+    val pt = context.resources.configuration.locales[0].language == "pt"
+    fun tr(br: String, en: String) = if (pt) br else en
+    val config = remember(context) { File(context.filesDir, "gow3port/gow3.ini") }
+    var ini by remember { mutableStateOf(Gow3Ini.read(config)) }
+    var failed by remember { mutableStateOf(false) }
+    fun save(changes: Map<String, String>) {
+        failed = !Gow3Ini.write(config, changes)
+        if (!failed) ini = ini + changes
+    }
+
+    val aniso = ini["gow2018_aniso_cap"] ?: "0"
+    val mip = ini["gow2018_mip_bias"] ?: "0"
+    val colors = LauncherColors
+    ScreenColumn {
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            Text("‹  "+stringResource(R.string.nav_home),Modifier.clickable(onClick=back).padding(10.dp),
+                color=colors.gold,fontWeight=FontWeight.Bold)
+            Text(stringResource(R.string.graphics_title),color=colors.textPrimary,
+                fontFamily=androidx.compose.ui.text.font.FontFamily.Serif,fontSize=26.sp)
+        }
+        val raw = ini["render_resolution"]
+        val dimensions = ro.cobrabm.fexdroid.Resolution2018.dimensions(raw)
+        val shape = androidx.compose.foundation.shape.CutCornerShape(14.dp)
+        Column(Modifier.fillMaxWidth().background(colors.navSurface,shape)
+            .padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            Text(if (ro.cobrabm.fexdroid.Resolution2018.quality(raw)=="off")
+                tr("RESOLUÇÃO NATIVA","NATIVE RESOLUTION") else "GSR2",
+                color=colors.gold,letterSpacing=2.sp,fontWeight=FontWeight.Bold,fontSize=12.sp)
+            Text(dimensions,color=colors.textPrimary,fontSize=20.sp,fontWeight=FontWeight.Bold)
+        }
+        LaunchSettings(ini, graphics=true) { key, value -> save(mapOf(key to value)) }
+        Text(tr("Texturas", "Textures"), color = colors.gold, fontWeight = FontWeight.Bold)
+        Text(tr("Filtragem anisotrópica", "Anisotropic filtering"), color = colors.textPrimary)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            for ((value, label) in listOf("0" to tr("Original", "Original"), "4" to "4x", "2" to "2x", "1" to "1x")) {
+                Choice(label, aniso == value, Modifier.weight(1f)) { save(mapOf("gow2018_aniso_cap" to value)) }
+            }
+        }
+        Text(tr("Detalhe das texturas", "Texture detail · sampling"), color = colors.textPrimary)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            for ((value, label) in listOf("0" to tr("Original", "Original"), "1" to tr("Baixo", "Low"), "2" to tr("Mínimo", "Minimum"))) {
+                Choice(label, mip == value, Modifier.weight(1f)) { save(mapOf("gow2018_mip_bias" to value)) }
+            }
+        }
+        Text(tr("Filtragem entre níveis de textura", "Texture mip filtering"), color = colors.textPrimary)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            for ((value, label) in listOf("0" to tr("Original", "Original"), "1" to tr("Bilinear", "Bilinear"))) {
+                Choice(label, (ini["gow2018_single_mip"] ?: "0") == value, Modifier.weight(1f)) {
+                    save(mapOf("gow2018_single_mip" to value))
+                }
+            }
+        }
+        if (failed) Text(stringResource(R.string.patch_save_failed), color = colors.gold)
     }
 }

@@ -1,9 +1,9 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:strokeWidth="1.8" android:strokeColor="#DDB877" android:fillColor="#102536" android:pathData="M54,23 A31,31 0,1 1,53.99 23Z"/>
-    <path android:strokeWidth="0.75" android:strokeColor="#A68048" android:fillColor="#00000000" android:pathData="M54,26 A28,28 0,1 1,53.99 26Z"/>
-    <path android:fillColor="#F2D49A" android:pathData="M31,71L59,32L63,35L37,76Z M53,22l-3,4 4,4 4,-4 -4,-4Z M54,79l-4,4 4,4 4,-4Z"/>
-    <path android:fillColor="#7F482D" android:pathData="M34,71L52,46 54,48 37,74Z"/>
-    <path android:fillColor="#233E4A" android:strokeColor="#FFE2A4" android:strokeWidth="1.4" android:pathData="M48,34L58,37Q64,44 77,43Q77,58 61,66L59,53L51,46L43,43Z"/>
-    <path android:fillColor="#A0E6FA" android:pathData="M76,44Q76,58 61,65L61,61Q72,54 73,44Z"/>
-    <path android:fillColor="#00000000" android:strokeColor="#EDC78B" android:strokeWidth="1.25" android:pathData="M60,43L67,48 62,54 59,47 69,46 65,54 M46,53L50,56 M42,58L46,61 M38,64L42,67"/>
-</vector>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Keep the supplied badge intact inside the adaptive icon mask. -->
+    <item>
+        <inset android:drawable="@drawable/gow18_badge"
+            android:insetLeft="27%" android:insetRight="27%"
+            android:insetTop="28%" android:insetBottom="26%" />
+    </item>
+    <item android:drawable="@drawable/gow18_lettering"/>
+</layer-list>

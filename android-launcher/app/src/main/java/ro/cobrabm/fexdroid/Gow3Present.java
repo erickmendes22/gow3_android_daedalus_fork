@@ -44,6 +44,12 @@ public final class Gow3Present {
         return "bridge running: bionic present on " + socketPath;
     }
 
+    // Geometry is read under S.lock on the next transaction. Never restart
+    // the socket, detach the live Surface or rebuild the game's swapchain.
+    public static synchronized void setFullscreen(boolean enabled) {
+        if (used && attached != null) nativeSetFullscreen(enabled);
+    }
+
     private static synchronized void setSurface(Surface surface) { nativeSetSurface(surface); }
 
     /** Frames the game has presented to the app so far. */

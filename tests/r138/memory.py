@@ -25,7 +25,7 @@ struct Ring {std::vector<int> blocks; unsigned current;};
 struct Entry {Entry* buffer; u64 SizeBytes(){return BLOCK_SIZE;}};
 Ring rings[1]{};
 std::vector<Entry> large_caches[1];
-u64 frame=0,trimmed=0;
+u64 frame=0,trimmed=0,cold_reuses146=0;
 bool reclaim138=false, observed=false;
 void TrimRing(Ring&,bool trim){observed=trim;}
 void TrimLarge(std::vector<Entry>&,bool){}
@@ -57,9 +57,9 @@ int main(int argc,char** argv){
 sp.run(['g++','-std=c++20','-I',vk,out/'ram.cpp','-o',out/'ram'],check=True)
 for total, override, expected in [
     ('7600000','','8'), ('9437184','','8'), ('9437185','','12'),
-    ('11600000','','12'), ('13631488','','12'), ('13631489','','stock'),
+    ('11600000','','12'), ('13631488','','12'), ('13631489','','16'), ('17825792','','16'), ('17825793','','stock'),
     ('0','','stock'), ('','','stock'), ('bad','','stock'),
-    ('7600000','stock','8'), ('16000000','8','stock'), ('7600000','12','8'),
+    ('7600000','stock','8'), ('16000000','8','16'), ('7600000','12','8'),
     ('11600000','8','12')
 ]:
     (out/'meminfo').write_text(f'MemTotal: {total} kB\nSwapTotal: 8000000 kB\n')
@@ -67,6 +67,6 @@ for total, override, expected in [
     result = sp.check_output(['sh','-eu','-c',code],cwd=out,text=True,
                              env=dict(os.environ,GOW138_RAM_PROFILE=override)).splitlines()[-1]
     assert result==expected,(total,override,result)
-    args={'8':'512 128 2','12':'768 256 4','stock':'0 512 6'}[expected]
+    args={'8':'512 128 2','12':'768 256 4','16':'1280 512 6','stock':'0 512 6'}[expected]
     sp.run([out/'ram',*args.split()],env=dict(os.environ,GOW138_RAM_PROFILE=result),check=True)
-print('13 automatic selections, staging hysteresis, driver pressure and worker caps passed')
+print('15 automatic selections, staging hysteresis, driver pressure and worker caps passed')

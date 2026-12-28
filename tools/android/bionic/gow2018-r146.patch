@@ -1,0 +1,64 @@
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/gow138_ram.h b/gpu/shadps4/video_core/renderer_vulkan/gow138_ram.h
+index c02801c..ef55063 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/gow138_ram.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/gow138_ram.h
+@@ -21,6 +21,7 @@ inline Profile selected() {
+     const std::string_view name{env ? env : ""};
+     if (name == "8") return {128, 512, 2};
+     if (name == "12") return {256, 768, 4};
++    if (name == "16") return {512, 1280, 0};
+     return {512, 0, 0};
+ }
+ }
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
+index 305b271..ee9ed83 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
+@@ -113,10 +113,16 @@ StagingBufferRef StagingBufferPool::RequestLarge(u64 size, MemoryType type, bool
+     auto& cache = large_caches[u32(type)];
+     const u64 max_size = std::max(size + size / 4, RoundAllocationSize(size));
+
++    // Permit a second size class for cold, non-deferred transfers only.
++    // Use the existing best-fit pass; never wait or borrow a held readback.
++    const bool pressure146 = !deferred && size > BLOCK_SIZE && Gow118::enabled() &&
++        (reclaim138 || Gow118::trim.load(std::memory_order_relaxed));
++    const auto ceiling146 = pressure146 ? std::max(max_size, size + std::min<u64>(size / 2, BLOCK_SIZE)) : max_size;
+     LargeBuffer* best{};
+     for (LargeBuffer& entry : cache) {
+         const u64 entry_size = entry.buffer->SizeBytes();
+-        if (entry.held || entry_size < size || entry_size > max_size ||
++        if (entry.held || entry_size < size || entry_size > ceiling146 ||
++            (entry_size > max_size && frame - entry.last_used_frame < 120) ||
+             !scheduler.IsFree(entry.tick)) {
+             continue;
+         }
+@@ -135,6 +141,7 @@ StagingBufferRef StagingBufferPool::RequestLarge(u64 size, MemoryType type, bool
+         });
+     }
+
++    if (best->buffer->SizeBytes() > max_size) ++cold_reuses146;
+     best->tick = scheduler.CurrentTick();
+     best->last_used_frame = frame;
+     best->held = deferred;
+@@ -191,8 +198,8 @@ void StagingBufferPool::TickFrame() {
+         for (const auto& ring : rings) bytes += ring.blocks.size() * BLOCK_SIZE;
+         for (const auto& cache : large_caches)
+             for (const auto& entry : cache) bytes += entry.buffer->SizeBytes();
+-        std::fprintf(stderr, "GOW118 staging MiB=%llu trimmed_MiB=%llu\n",
+-                     (unsigned long long)(bytes >> 20), (unsigned long long)(trimmed >> 20));
++        std::fprintf(stderr, "GOW118 staging MiB=%llu trimmed_MiB=%llu coldReuse=%llu\n",
++                     (unsigned long long)(bytes >> 20), (unsigned long long)(trimmed >> 20), (unsigned long long)cold_reuses146);
+     }
+     PublishStats();
+ }
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.h b/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.h
+index 1aa2750..ff7da4d 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.h
+@@ -86,5 +86,6 @@ private:
+     std::array<std::vector<LargeBuffer>, NUM_TYPES> large_caches;
+     u64 frame = 0;
+     u64 trimmed = 0;
++    u64 cold_reuses146 = 0;
+     bool reclaim138 = false;
+ };

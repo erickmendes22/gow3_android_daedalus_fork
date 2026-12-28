@@ -82,7 +82,7 @@ internal fun HomeScreen(
         val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.gow2018_mark), null, Modifier.height(44.dp))
+            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.gow18_badge), null, Modifier.height(44.dp))
             Column(Modifier.weight(1f)) {
                 Text(stringResource(R.string.gow2018_title), color = LauncherColors.textPrimary,
                     fontFamily = FontFamily.Serif, fontSize = 19.sp, fontWeight = FontWeight.Bold)

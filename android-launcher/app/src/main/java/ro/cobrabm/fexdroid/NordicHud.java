@@ -9,7 +9,8 @@ import com.gow3.android.R;
 import java.util.concurrent.*;
 
 final class NordicHud extends View {
-    private final Bitmap[] art=new Bitmap[3];
+    private Bitmap art;
+    private static final int[] HUD_ART={R.drawable.nordic_hud0,R.drawable.nordic_hud1,R.drawable.nordic_hud2};
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final RectF bounds=new RectF();
     private final SharedPreferences prefs;
@@ -21,14 +22,14 @@ final class NordicHud extends View {
     private static final int ICE=0xff9ce6fb,GOLD=0xffedcd91,WHITE=0xfffbf6e6;
     NordicHud(Context c){
         super(c);prefs=c.getSharedPreferences("gow3",0);
-        int i=0;
-        for(int id:new int[]{R.drawable.nordic_hud0,R.drawable.nordic_hud1,R.drawable.nordic_hud2})
-            art[i++]=BitmapFactory.decodeResource(getResources(),id);
     }
     int current(){return mode;}
     void configure(int m,String anchor,String scale){
         stop();
-        mode=m>=0&&m<=3?m:0;
+        int next=m>=0&&m<=3?m:0;
+        if(next!=mode || art==null) art=next==3?null:BitmapFactory.decodeResource(getResources(),HUD_ART[next]);
+        mode=next;
+        bounds.setEmpty();
         corner="0".equals(anchor)?0:"4".equals(anchor)?4:1;
         percent=100;
         try{percent=Math.min(300,Math.max(50,Integer.parseInt(scale)));}catch(NumberFormatException ignored){}
@@ -119,11 +120,12 @@ final class NordicHud extends View {
         c=canvas;
         int width=mode==1?365:mode==0?220:84;
         float s=Math.min(getWidth()/1280f,getHeight()/576f)*percent/100;
+        s=Math.min(s,Math.min(getWidth()/(width+32f),getHeight()/96f));
         float free=getWidth()-width*s,vert=getHeight()-84*s;
         float x=customX>=0?customX*free:corner==0?16*s:corner==4?free/2:free-16*s;
         float y=customX>=0?customY*vert:6*s;
         bounds.set(x,y,x+width*s,y+84*s);p.setAlpha(255);
-        canvas.drawBitmap(art[mode],null,bounds,p);
+        canvas.drawBitmap(art,null,bounds,p);
         canvas.save();canvas.translate(x,y);canvas.scale(s,s);
         p.setTypeface(Typeface.create(Typeface.SERIF,Typeface.BOLD));
         label(fps<0?"—":""+fps,42,49,WHITE,fps>=100?24:31,Paint.Align.CENTER);

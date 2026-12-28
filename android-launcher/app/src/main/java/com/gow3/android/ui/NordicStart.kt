@@ -29,7 +29,7 @@ import java.io.File
 
 @Composable
 internal fun NordicStart(busy:Boolean, play:()->Unit, graphics:()->Unit, driver:()->Unit,
-                         warm:()->Unit, status:String?) {
+                         warm:()->Unit, status:String?, language:()->Unit) {
     val context=LocalContext.current
     val prefs=context.getSharedPreferences("gow3",Context.MODE_PRIVATE)
     val file=File(context.filesDir,"gow3port/gow3.ini")
@@ -52,7 +52,7 @@ internal fun NordicStart(busy:Boolean, play:()->Unit, graphics:()->Unit, driver:
     val raw=ini["render_resolution"]
     val output=Resolution2018.output(raw).let { if(it=="native") "1080p" else it }
     val quality=Resolution2018.quality(raw)
-    val summary=output+(if(quality=="off") "" else if(quality.startsWith("f")) " · FSR 3.1" else " · GSR2")+" · "+(ini["fps_limit"]?:"60")+" FPS"
+    val summary=output+(if(quality=="off") "" else " · GSR2")+" · "+(ini["fps_limit"]?:"60")+" FPS"
     val colors=LauncherColors
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.backgroundBottom)){
         val hero=maxOf(375.dp,maxHeight-207.dp)
@@ -63,7 +63,7 @@ internal fun NordicStart(busy:Boolean, play:()->Unit, graphics:()->Unit, driver:
                 Row(Modifier.fillMaxWidth().padding(22.dp),horizontalArrangement=Arrangement.SpaceBetween){
                     Text("◇  DAEDALUS",color=colors.gold,letterSpacing=2.sp,fontSize=13.sp,fontWeight=FontWeight.Bold)
                     Text(context.resources.configuration.locales[0].toLanguageTag().uppercase(),color=Color.White,
-                        modifier=Modifier.clickable(onClick=graphics),fontSize=12.sp)
+                        modifier=Modifier.clickable(onClick=language),fontSize=12.sp)
                 }
                 Column(Modifier.align(Alignment.TopCenter).padding(top=68.dp),horizontalAlignment=Alignment.CenterHorizontally){
                     Text("GOD OF WAR",color=Color(0xfffaf6eb),fontSize=37.sp,fontFamily=FontFamily.Serif,fontWeight=FontWeight.Bold)
@@ -84,7 +84,7 @@ internal fun NordicStart(busy:Boolean, play:()->Unit, graphics:()->Unit, driver:
                 }
             }
             if(slot) NordicLink(R.drawable.ic_restore,stringResource(R.string.restore_session),stringResource(R.string.session_only),true){GameActivity.returnToSlot(context,true)}
-            NordicLink(R.drawable.ic_tune,stringResource(R.string.graphics_title),summary,true,graphics)
+            NordicLink(R.drawable.ic_tune,stringResource(R.string.graphics_title),Resolution2018.dimensions(raw),true,graphics)
             val selection=GpuDriverManager.selected(context)
             NordicLink(R.drawable.ic_settings,stringResource(R.string.gpu_driver_title),when {
                 selection.startsWith("custom:")->stringResource(R.string.custom_vulkan)

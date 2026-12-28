@@ -51,7 +51,6 @@ class NordicUI(unittest.TestCase):
 
     def test_mode_labels(self):
         expected = {'gow_gsr720q','gow_gsr720p','gow_gsr1080q','gow_gsr1080p'}
-        expected.update('gow_fsr'+x for x in ('720q','720p','720b','720e','1080q','1080p'))
         for name in ['values','values-es','values-pt-rBR','values-zh-rCN']:
             keys = {x.attrib['name'] for x in ET.parse(MAIN/'res'/name/'strings.xml').iter('string')}
             self.assertEqual({k for k in keys if k.startswith(('gow_gsr','gow_fsr'))},expected)

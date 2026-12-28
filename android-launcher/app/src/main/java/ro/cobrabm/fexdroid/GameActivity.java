@@ -65,23 +65,37 @@ public final class GameActivity extends Activity {
     private View resume;
     private LinearLayout gameSettingsItem, cheatsItem, graphicsItem, controllerItem, swapFaceItem;
     private ControllerHost controllerOverlay;
+    private LinearLayout aspectItem;
+    private void toggleAspect() {
+        boolean full=!"1".equals(setting("android_fullscreen"));
+        if (!com.gow3.android.data.Gow3Ini.INSTANCE.write(new File(BASE,"gow3.ini"),
+                java.util.Collections.singletonMap("android_fullscreen",full?"1":"0"))) {
+            android.widget.Toast.makeText(this,com.gow3.android.R.string.patch_save_failed,
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Gow3Present.setFullscreen(full);
+        closeDrawer();
+    }
     private final class ControllerHost extends FrameLayout {
         ActionPad action;
         TouchControllerOverlay classic;
         boolean old;
         ControllerHost() {
             super(GameActivity.this);
-            action=new ActionPad(getContext(),pad);
-            classic=new TouchControllerOverlay(getContext(),pad,!bionicRuntime() && "1".equals(setting("overlay_mouse")));
-            addView(action);addView(classic);
             choose(getSharedPreferences("gow3",MODE_PRIVATE).getBoolean("classic18",!bionicRuntime()));
         }
         void choose(boolean value){
-            old=value;
-            classic.setVisibility(old?VISIBLE:GONE);
-            action.setVisibility(old?GONE:VISIBLE);
-            classic.setAlpha((100-getSharedPreferences("gow3",MODE_PRIVATE).getInt("pad_transparency",25))/100f);
-            action.invalidate();
+            if (getChildCount()==0 || old!=value) {
+                if (getChildCount()!=0) release();
+                removeAllViews();
+                old=value;
+                action=old?null:new ActionPad(getContext(),pad);
+                classic=old?new TouchControllerOverlay(getContext(),pad,!bionicRuntime() && "1".equals(setting("overlay_mouse"))):null;
+                addView(old?classic:action);
+            }
+            if(old) classic.setAlpha((100-getSharedPreferences("gow3",MODE_PRIVATE).getInt("pad_transparency",25))/100f);
+            else action.invalidate();
         }
         void release(){if(old)classic.release();else action.release();}
         void edit(Runnable done){if(old)classic.edit(done);else action.edit(done);}
@@ -374,7 +388,9 @@ public final class GameActivity extends Activity {
         return new FrameLayout.LayoutParams(width,height,gravity);
     }
     private void fitSurface(int width,int height) {
-        if (width<=0 || height<=0) return;
+        // Bionic fits the source into the full SurfaceView on every frame.
+        // A second 16:9 restriction here would prevent live expansion.
+        if (bionicRuntime() || width<=0 || height<=0) return;
         int w=width, h=height;
         if (!"1".equals(setting("android_fullscreen"))) {
             if ((long)w*9>(long)h*16) w=h*16/9; else h=w*9/16;
@@ -477,6 +493,8 @@ public final class GameActivity extends Activity {
             new SettingsDialog(this,new File(BASE,"gow3.ini"),this::restartGame).show();
         });
 
+        if (bionicRuntime()) aspectItem=menuItem("ic_frames",
+            getString(com.gow3.android.R.string.display_mode),"",this::toggleAspect);
         hudRow=menuItem("ic_tune","Performance HUD","",this::selectHud);
         menuItem("ic_gamepad","Controls",null,()->page(controlsPage));
         section("Session");
@@ -651,6 +669,8 @@ public final class GameActivity extends Activity {
         if (drawerOpen) return;
         drawerOpen=true; controllerOverlay.release(); pad.reset(); if (!bionicRuntime()) XInput.button(1,false);
         page(mainMenu);refreshDrawer();
+        if (aspectItem!=null) setDetail(aspectItem,getString("1".equals(setting("android_fullscreen")) ?
+            com.gow3.android.R.string.param_android_fullscreen : com.gow3.android.R.string.normal_aspect));
         controllerOverlay.setVisibility(View.GONE);
         handle.setVisibility(View.GONE);
         scrim.animate().cancel(); drawer.animate().cancel();

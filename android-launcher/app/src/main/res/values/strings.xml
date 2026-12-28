@@ -265,11 +265,11 @@
     <string name="gow_ubo_both">Vertex + fragment</string>
     <string name="gow_ubo_desc">Use uniform buffers for compatible shaders. Restart to switch caches.</string>
     <string name="param_render_resolution">Output resolution</string>
-    <string name="gsr_title">GSR2 / FSR 3.1</string>
-    <string name="gow_gsr720q">GSR2 · Ultra Quality · 960×540</string>
-    <string name="gow_gsr720p">GSR2 · Performance · 640×360</string>
-    <string name="gow_gsr1080q">GSR2 · Quality · 1280×720</string>
-    <string name="gow_gsr1080p">GSR2 · Performance · 960×540</string>
+    <string name="gsr_title">GSR2</string>
+    <string name="gow_gsr720q">Ultra Quality · 960×540</string>
+    <string name="gow_gsr720p">Performance · 640×360</string>
+    <string name="gow_gsr1080q">Quality · 1280×720</string>
+    <string name="gow_gsr1080p">Performance · 960×540</string>
     <string name="nav_files">FILES</string>
     <string name="resume_session">RESUME</string>
     <string name="restore_session">Load state</string>
@@ -288,10 +288,6 @@
     <string name="hud_full">Full</string>
     <string name="hud_only">FPS only</string>
     <string name="nordic_credit">Android · Bionic · Vulkan · GSR2</string>
-    <string name="gow_fsr720q">FSR 3.1 · Ultra Quality · 960×540</string>
-    <string name="gow_fsr720p">FSR 3.1 · Performance · 640×360</string>
-    <string name="gow_fsr1080q">FSR 3.1 · Quality · 1280×720</string>
-    <string name="gow_fsr1080p">FSR 3.1 · Performance · 960×540</string>
-    <string name="gow_fsr720b">FSR 3.1 · Quality · 854×480</string>
-    <string name="gow_fsr720e">FSR 3.1 · Balanced · 754×424</string>
+    <string name="display_mode">Screen mode</string>
+    <string name="normal_aspect">Normal · 16:9</string>
 </resources>

@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,9 +50,9 @@ internal fun GameFoldersCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(androidx.compose.foundation.shape.CutCornerShape(14.dp))
             .background(LauncherColors.surface)
-            .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = 0.5f)), RoundedCornerShape(14.dp))
+            .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = 0.5f)), androidx.compose.foundation.shape.CutCornerShape(14.dp))
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -103,21 +105,22 @@ internal fun GameFoldersCard(
 }
 
 @Composable
-internal fun LaunchSettings(ini: Map<String, String>, save: (String, String) -> Unit) {
+internal fun LaunchSettings(ini: Map<String, String>, graphics: Boolean, save: (String, String) -> Unit) {
     val context = LocalContext.current
     val groups = LaunchParams.all.filter { param ->
         when (param.key) {
-            "gow2018_ubo", "show_fps", "android_fullscreen", "render_resolution", "fps_limit" -> true
-            "hud_mode", "overlay_corner", "overlay_scale" -> ini["show_fps"] == "1"
+            "render_resolution", "fps_limit" -> graphics
+            "show_fps", "android_fullscreen" -> !graphics
+            "hud_mode", "overlay_corner", "overlay_scale" -> !graphics && ini["show_fps"] == "1"
             else -> false
         }
     }.groupBy { it.groupRes }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(androidx.compose.foundation.shape.CutCornerShape(14.dp))
             .background(LauncherColors.surface)
-            .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = 0.5f)), RoundedCornerShape(14.dp))
+            .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = 0.5f)), androidx.compose.foundation.shape.CutCornerShape(14.dp))
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -132,20 +135,22 @@ internal fun LaunchSettings(ini: Map<String, String>, save: (String, String) -> 
                         ParamRow(param, ini) { key, value ->
                             save(key, Resolution2018.encode(value, Resolution2018.quality(raw)))
                         }
-                        if (output == "720p" || output == "native") {
-                            val hd = output == "720p"
-                            val preset = LaunchParam("gsr",R.string.gsr_title,param.groupRes,listOf(
-                                com.gow3.android.data.LaunchOption("off",R.string.param_option_off),
-                                com.gow3.android.data.LaunchOption("q",if (hd) R.string.gow_gsr720q else R.string.gow_gsr1080q),
-                                com.gow3.android.data.LaunchOption("p",if (hd) R.string.gow_gsr720p else R.string.gow_gsr1080p),
-                                com.gow3.android.data.LaunchOption("fq",if (hd) R.string.gow_fsr720q else R.string.gow_fsr1080q),
-                                com.gow3.android.data.LaunchOption("fp",if (hd) R.string.gow_fsr720p else R.string.gow_fsr1080p)
-                            ) + if (hd) listOf(
-                                com.gow3.android.data.LaunchOption("fb",R.string.gow_fsr720b),
-                                com.gow3.android.data.LaunchOption("fe",R.string.gow_fsr720e)
-                            ) else emptyList(),"off")
-                            ParamRow(preset,mapOf("gsr" to Resolution2018.quality(raw))) { _, value ->
-                                save(param.key,Resolution2018.encode(output,value))
+                        val presets = Resolution2018.presets(output)
+                        if (presets.size > 1) {
+                            Text(stringResource(R.string.gsr_title), color = LauncherColors.gold,
+                                fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            val modes = listOf("off", "q", "p")
+                            presets.forEachIndexed { index, label ->
+                                val selected = Resolution2018.quality(raw) == modes[index]
+                                Text(stringResource(label),
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                                        .background(if (selected) LauncherColors.crimson else LauncherColors.navSurface)
+                                        .selectable(selected, role = Role.RadioButton) {
+                                            save(param.key, Resolution2018.encode(output, modes[index]))
+                                        }.padding(horizontal = 14.dp, vertical = 14.dp),
+                                    color = if (selected) LauncherColors.textPrimary else LauncherColors.textMuted,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                    fontSize = 14.sp)
                             }
                         }
                     }
@@ -240,9 +245,9 @@ private fun ParamInfoDialog(title: String, message: String, onDismiss: () -> Uni
         Column(
             modifier = Modifier
                 .widthIn(max = 340.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(androidx.compose.foundation.shape.CutCornerShape(14.dp))
                 .background(LauncherColors.surface)
-                .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = 0.5f)), RoundedCornerShape(14.dp))
+                .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = 0.5f)), androidx.compose.foundation.shape.CutCornerShape(14.dp))
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

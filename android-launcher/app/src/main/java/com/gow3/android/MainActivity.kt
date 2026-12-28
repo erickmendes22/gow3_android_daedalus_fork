@@ -202,7 +202,7 @@ class MainActivity : ComponentActivity() {
                         bridgeResult[0] = ro.cobrabm.fexdroid.Gow3Present.start(
                             holder,
                             File(base, "present.sock").absolutePath,
-                            getSharedPreferences("gow3", MODE_PRIVATE).getBoolean("android_fullscreen", false),
+                            com.gow3.android.data.Gow3Ini.read(File(base,"gow3.ini"))["android_fullscreen"] == "1",
                         )
                     } catch (error: LinkageError) {
                         offlineOwner = null

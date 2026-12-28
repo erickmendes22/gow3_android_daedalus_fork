@@ -48,7 +48,7 @@ import com.gow3.android.feature.mods.ModsScreen
 import com.gow3.android.feature.settings.SettingsScreen
 import com.gow3.android.ui.components.LauncherColors
 
-private enum class LauncherTab { HOME, FILES, MODS, SETTINGS, ABOUT, DRIVER }
+private enum class LauncherTab { HOME, FILES, MODS, SETTINGS, ABOUT, DRIVER, GRAPHICS }
 
 @Composable
 internal fun LauncherScreen(
@@ -72,6 +72,9 @@ internal fun LauncherScreen(
     var selectedTab by remember { mutableIntStateOf(LauncherTab.HOME.ordinal) }
     val tab = LauncherTab.entries[selectedTab]
 
+    androidx.activity.compose.BackHandler(enabled = !preparing && tab != LauncherTab.HOME) {
+        selectedTab = LauncherTab.HOME.ordinal
+    }
     Scaffold(
         containerColor = Color.Transparent,
         bottomBar = { if (!preparing) BottomNavigation(tab) { selectedTab = it.ordinal } },
@@ -115,14 +118,19 @@ internal fun LauncherScreen(
                 }
             } else when (tab) {
                 LauncherTab.HOME -> NordicStart(pkgInstallBusy, onStartGame,
-                    { selectedTab=LauncherTab.SETTINGS.ordinal }, { selectedTab=LauncherTab.DRIVER.ordinal },
-                    onPrecompilePipelines, precompileMessage)
+                    { selectedTab=LauncherTab.GRAPHICS.ordinal }, { selectedTab=LauncherTab.DRIVER.ordinal },
+                    onPrecompilePipelines, precompileMessage) { selectedTab=LauncherTab.SETTINGS.ordinal }
+                LauncherTab.GRAPHICS -> com.gow3.android.feature.settings.GraphicsScreen {
+                    selectedTab=LauncherTab.HOME.ordinal
+                }
                 LauncherTab.DRIVER -> com.gow3.android.ui.components.ScreenColumn {
                     com.gow3.android.feature.home.GpuDriverCard()
                 }
                 LauncherTab.FILES -> HomeScreen(onStartGame, onChooseGameFolder, onChooseUpdateFolder, onInstallBasePkg, onInstallUpdatePkg, pkgInstallBusy, pkgInstallMessage, pkgGeneration, logs, saves)
                 LauncherTab.MODS -> ModsScreen()
-                LauncherTab.SETTINGS -> SettingsScreen(onChangeLanguage, onPrecompilePipelines, precompileMessage)
+                LauncherTab.SETTINGS -> SettingsScreen(onChangeLanguage, onPrecompilePipelines, precompileMessage) {
+                    selectedTab=LauncherTab.GRAPHICS.ordinal
+                }
                 LauncherTab.ABOUT -> AboutScreen()
             }
         }
@@ -142,17 +150,17 @@ private fun BottomNavigation(selectedTab: LauncherTab, onTabSelected: (LauncherT
                 .widthIn(max = 420.dp)
                 .background(LauncherColors.backgroundBottom)
                 .padding(horizontal = 4.dp, vertical = 5.dp)
-                .clip(RoundedCornerShape(28.dp))
+                .clip(androidx.compose.foundation.shape.CutCornerShape(12.dp))
                 .background(LauncherColors.navSurface)
-                .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = 0.35f)), RoundedCornerShape(28.dp))
+                .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = 0.35f)), androidx.compose.foundation.shape.CutCornerShape(12.dp))
                 .padding(4.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
-            NavItem(LauncherTab.HOME, selectedTab == LauncherTab.HOME, stringResource(R.string.nav_home), "⌂", onTabSelected)
-            NavItem(LauncherTab.FILES, selectedTab == LauncherTab.FILES, stringResource(R.string.nav_files), "▤", onTabSelected)
-            NavItem(LauncherTab.MODS, selectedTab == LauncherTab.MODS, stringResource(R.string.nav_mods), "⚙", onTabSelected)
-            NavItem(LauncherTab.SETTINGS, selectedTab == LauncherTab.SETTINGS || selectedTab == LauncherTab.DRIVER, stringResource(R.string.nav_settings), "☷", onTabSelected)
-            NavItem(LauncherTab.ABOUT, selectedTab == LauncherTab.ABOUT, stringResource(R.string.nav_about), "ⓘ", onTabSelected)
+            NavItem(LauncherTab.HOME, selectedTab == LauncherTab.HOME, stringResource(R.string.nav_home), R.drawable.ic_play, onTabSelected)
+            NavItem(LauncherTab.FILES, selectedTab == LauncherTab.FILES, stringResource(R.string.nav_files), R.drawable.ic_folder, onTabSelected)
+            NavItem(LauncherTab.MODS, selectedTab == LauncherTab.MODS, stringResource(R.string.nav_mods), R.drawable.ic_tune, onTabSelected)
+            NavItem(LauncherTab.SETTINGS, selectedTab == LauncherTab.SETTINGS || selectedTab == LauncherTab.DRIVER, stringResource(R.string.nav_settings), R.drawable.ic_settings, onTabSelected)
+            NavItem(LauncherTab.ABOUT, selectedTab == LauncherTab.ABOUT, stringResource(R.string.nav_about), R.drawable.gow18_badge, onTabSelected)
         }
     }
 
@@ -163,20 +171,22 @@ private fun RowScope.NavItem(
     tab: LauncherTab,
     selected: Boolean,
     label: String,
-    icon: String,
+    icon: Int,
     onTabSelected: (LauncherTab) -> Unit,
 ) {
     Column(
         modifier = Modifier
             .weight(1f)
             .height(48.dp)
-            .clip(RoundedCornerShape(26.dp))
+            .clip(androidx.compose.foundation.shape.CutCornerShape(8.dp))
             .background(if (selected) LauncherColors.crimson else Color.Transparent)
             .clickable { onTabSelected(tab) },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(icon, color = if (selected) LauncherColors.textPrimary else LauncherColors.textMuted, fontSize = 17.sp, lineHeight = 17.sp)
+        Image(painterResource(icon),null,Modifier.size(21.dp),
+            colorFilter=if (icon==R.drawable.gow18_badge) null else
+                androidx.compose.ui.graphics.ColorFilter.tint(if (selected) LauncherColors.gold else LauncherColors.textMuted))
         Text(label, color = if (selected) LauncherColors.textPrimary else LauncherColors.textMuted, fontSize = 9.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, letterSpacing = 0.3.sp, maxLines = 1)
     }
 }

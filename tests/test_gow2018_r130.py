@@ -122,7 +122,7 @@ int main() {
 
     def test_cache_selection(self):
         runner = (BIONIC / "run-bionic.sh").read_text()
-        block = runner[runner.index('case "$(setting gow2018_ubo)"'):runner.index("export GOW3_PRESENT_SOCKET")]
+        block = runner[runner.index('export GOW3_UBO=2'):runner.index("export GOW3_PRESENT_SOCKET")]
         with tempfile.TemporaryDirectory() as tmp:
             def run(mode, action="game"):
                 script = 'getprop(){ echo build; }\nsetting(){ echo "$mode"; }\n' + block
@@ -133,10 +133,10 @@ int main() {
             keys = set()
             for mode in "012":
                 value, key = run(mode)
-                self.assertEqual(value, mode)
+                self.assertEqual(value, "2")
                 self.assertEqual([value, key], run(mode, "precompile"))
                 keys.add(key)
-            self.assertEqual(len(keys), 3)
+            self.assertEqual(len(keys), 1)
             self.assertEqual(run(""), run("2"))
             self.assertEqual(run("invalid"), run("2"))
 

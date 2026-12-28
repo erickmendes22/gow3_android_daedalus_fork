@@ -39,7 +39,7 @@ def tap(label):
                 shell('input','tap',str((x+u)//2),str((y+v)//2))
                 time.sleep(1)
                 return
-        if "720p" in label or "540p" in label or label.startswith("EXPORT"):
+        if any(key in label for key in ("720p","540p","1080p","EXPORT","GRAPHICS","Quality","Performance","OFF")):
             area=next((n for n in nodes if n.get("scrollable")=="true" and
                        n.get("package")=="com.daedalus.gow2018"),None)
             if area is not None:
@@ -72,7 +72,19 @@ try:
     print('PASS: exported log archive with launcher events before game setup')
     tap('PATCHES')
     capture('patches')
-    tap('SETTINGS|AJUSTES')
+    tap('HOME|INÍCIO')
+    tap('GRAPHICS|GRÁFICOS')
+    tap(r'Ultra (?:Quality|qualidade) · 960×540')
+    tap(r'720p\s*▾')
+    tap('1080p')
+    tap(r'(?:Quality|Qualidade) · 1280×720')
+    tap(r'(?:Performance|Desempenho) · 960×540')
+    tap('OFF|DESATIVADO')
+    tap(r'1080p\s*▾')
+    tap('720p')
+    tap(r'(?:Performance|Desempenho) · 640×360')
+    tap('OFF|DESATIVADO')
+    print('PASS: GSR2 presets by output and native reset')
     tap(r'720p\s*▾')
     tap('540p')
     capture('selected')

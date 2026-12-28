@@ -24,6 +24,7 @@ ram_profile() {
     case "$1" in ''|*[!0-9]*) echo stock; return ;; esac
     if [ "$1" -gt 0 ] && [ "$1" -le 9437184 ]; then echo 8
     elif [ "$1" -gt 9437184 ] && [ "$1" -le 13631488 ]; then echo 12
+    elif [ "$1" -gt 13631488 ] && [ "$1" -le 17825792 ]; then echo 16
     else echo stock; fi
 }
 ram_kib=
@@ -37,6 +38,13 @@ export GOW138_RAM_PROFILE
 echo "GOW138 RAM auto profile=$GOW138_RAM_PROFILE MemTotal_KiB=${ram_kib:-unknown}"
 # One immutable selection for both cache warmup and game startup.
 resolution=$(setting render_resolution)
+# Migrate obsolete UI presets identically in warmup and gameplay.
+if [ "${GOW3_ANDROID_PORT:-0}" = 1 ]; then
+    case "$resolution" in
+        fsr720q|fsr720p|fsr1080q|fsr1080p) resolution="gsr${resolution#fsr}" ;;
+        fsr720b|fsr720e|gsr720b|gsr720e|854x480|480p|752x424|754x424|424p) resolution=720p ;;
+    esac
+fi
 unset GOW129_VIEWPORT GOW2018_GSR2 GOW2018_FSR GOW3_RENDER_RES GOW3_OUTPUT_RES GOW2018_FSR_PRESET
 # Settings predating named presets may still contain pixel dimensions.
 case "$resolution" in
@@ -173,11 +181,7 @@ export GOW3_ANDROID_INPUT=1 GOW3_PAD_FILE="$base/android-pad.state" GOW3_PAD_QUI
 export GOW3_IME_FILE="$base/ime.request" GOW3_AUDIO_FIFO="$base/audio.fifo"
 # Enable only on supported Turnip devices in PipelineCache. Keep the same
 # recipe path under a distinct cache key for game and offline preparation.
-case "$(setting gow2018_ubo)" in
-    0) export GOW3_UBO=0 ;;
-    1) export GOW3_UBO=1 ;;
-    *) export GOW3_UBO=2 ;;
-esac
+export GOW3_UBO=2
 # R106: all persistent GPU data, including native and offline preparation.
 if [ "$action" = game ] || [ "$action" = precompile ]; then
     if [ "$turnip" = system ]; then
@@ -264,7 +268,7 @@ export GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-1024}"
 [ -r "$runtime/parallel/libgow3gpu.so" ] || { echo 'Missing graphics runtime' >&2; exit 2; }
 export LD_LIBRARY_PATH="$runtime/parallel:$LD_LIBRARY_PATH"
 echo "GOW2018 readback: mode=$GOW3_READBACKS linearImages=$GOW3_READBACK_LINEAR asyncFault=$GOW2018_ASYNC_FAULT prefetch=$GOW2018_PREFETCH balanced=$GOW2018_BALANCED lightMask=$GOW2018_LIGHT_MASK hdrPipeline=$GOW2018_HDR_PIPELINE"
-echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R145-r73 ubo=$GOW3_UBO ib=$GOW2018_IB"
+echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R146-r73 ubo=$GOW3_UBO ib=$GOW2018_IB"
 echo "GOW2018 CPU memory fault window: ${GOW3_FAULT_WINDOW} KiB (scene-calibrated; override for A/B)"
 echo "GOW61 CPU counters: trace=$GOW61_TRACE (set GOW61_TRACE=1 to collect per-draw push/descriptor counts)"
 export GOW2018_FILTER_GEOMETRY=1 GOW3_DEFERRED_READBACK=1 GOW2018_WAIT_SITES=1

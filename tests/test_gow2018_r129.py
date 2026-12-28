@@ -20,7 +20,7 @@ def launch(selection):
     src = (BIONIC/'run-bionic.sh').read_text()
     block = src[src.index('resolution=$(setting render_resolution)'):src.index('unset GOW2018_UBWC54')]
     block += src[src.index('    render57=$resolution'):src.index('    echo "GOW57')]
-    block += 'echo "$selection $resolution ${GOW3_RENDER_RES:-off} ${GOW3_OUTPUT_RES:-off} ${GOW2018_GSR2:-0} ${GOW129_VIEWPORT:-off} $GOW2018_LAYOUT57 $GOW95_SKY_720 $GOW2018_TILES58"'
+    block += 'echo "$selection $resolution ${GOW3_RENDER_RES:-off} ${GOW3_OUTPUT_RES:-off} ${GOW2018_GSR2:-0} ${GOW129_VIEWPORT:-off} ${GOW2018_LAYOUT57:-0} ${GOW95_SKY_720:-0} ${GOW2018_TILES58:-0}"'
     result = subprocess.check_output(['sh','-eu','-c','setting() { echo "$preset"; }\n'+block],
         text=True,env=dict(os.environ,preset=selection,GOW2018_GSR2='stale',GOW129_VIEWPORT='stale'))
     return result.splitlines()[-1].split()
@@ -29,18 +29,23 @@ def launch(selection):
 class Temporal129(unittest.TestCase):
     def test_presets(self):
         strings = {s.attrib['name']:s.text for s in ET.parse(ANDROID/'res/values/strings.xml').iter('string')}
+        common = (ANDROID/'java/ro/cobrabm/fexdroid/Resolution2018.java').read_text()
         for code,(w,h) in PRESETS.items():
             for backend in ('fsr','gsr'):
                 name = backend+'720'+code
                 self.assertEqual(launch(name),[name,f'{h}p',f'{w}x{h}','1280x720',
                     str(int(backend=='gsr')),f'{w}x{h}','1','1','1'])
-                if backend=='gsr' and code in ('b','e'):
+                if backend=='fsr' or code in ('b','e'):
                     self.assertNotIn('gow_'+name,strings)
                     continue
                 self.assertIn(f'{w}×{h}',strings['gow_'+name])
                 for path in ('com/gow3/android/feature/home/LaunchParameters.kt','ro/cobrabm/fexdroid/SettingsDialog.java'):
-                    self.assertIn('R.string.gow_'+name,(ANDROID/'java'/path).read_text())
+                    screen=(ANDROID/'java'/path).read_text()
+                    self.assertIn('Resolution2018.presets(',screen)
+                    self.assertNotIn('gow2018_ubo',screen)
+                self.assertIn('R.string.gow_'+name,common)
         for key,size in [('gsr1080q','1280x720'),('gsr1080p','960x540')]:
+            self.assertIn('R.string.gow_'+key,common)
             self.assertEqual(launch(key)[2:5],[size,'1920x1080','1'])
         for key in ('752x424','754x424','424p'):
             self.assertEqual(launch(key),launch('fsr720e'))

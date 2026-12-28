@@ -1,10 +1,10 @@
 <resources>
     <string name="param_render_resolution">Resolución de salida</string>
-    <string name="gsr_title">GSR2 / FSR 3.1</string>
-    <string name="gow_gsr720q">GSR2 · Calidad ultra · 960×540</string>
-    <string name="gow_gsr720p">GSR2 · Rendimiento · 640×360</string>
-    <string name="gow_gsr1080q">GSR2 · Calidad · 1280×720</string>
-    <string name="gow_gsr1080p">GSR2 · Rendimiento · 960×540</string>
+    <string name="gsr_title">GSR2</string>
+    <string name="gow_gsr720q">Calidad ultra · 960×540</string>
+    <string name="gow_gsr720p">Rendimiento · 640×360</string>
+    <string name="gow_gsr1080q">Calidad · 1280×720</string>
+    <string name="gow_gsr1080p">Rendimiento · 960×540</string>
     <string name="nav_files">ARCHIVOS</string>
     <string name="launch_button">JUGAR</string>
     <string name="resume_session">CONTINUAR</string>
@@ -68,10 +68,6 @@
     <string name="update_folder_description">Opcional. Selecciona la actualización que corresponde al juego base.</string>
     <string name="log_runtime_logs">Registros de ejecución</string>
     <string name="patch_save_failed">No se pudieron guardar los cambios.</string>
-    <string name="gow_fsr720q">FSR 3.1 · Calidad ultra · 960×540</string>
-    <string name="gow_fsr720p">FSR 3.1 · Rendimiento · 640×360</string>
-    <string name="gow_fsr1080q">FSR 3.1 · Calidad · 1280×720</string>
-    <string name="gow_fsr1080p">FSR 3.1 · Rendimiento · 960×540</string>
-    <string name="gow_fsr720b">FSR 3.1 · Calidad · 854×480</string>
-    <string name="gow_fsr720e">FSR 3.1 · Equilibrado · 754×424</string>
+    <string name="display_mode">Modo de pantalla</string>
+    <string name="normal_aspect">Normal · 16:9</string>
 </resources>
