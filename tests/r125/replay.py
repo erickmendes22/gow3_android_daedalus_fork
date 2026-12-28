@@ -44,7 +44,10 @@ assert s.count('.storeOp = store125,')==2
 Path('stores.inc').write_text(part(s,'    const bool read_only125','    const vk::RenderingAttachmentInfo depth_attachment'))
 Path('after.inc').write_text(code(False))
 flags=['g++','-O3','-std=c++20','-I.','-I',root/'gpu/shadps4','-I',root/'gpu/shim','-I',here]
-sp.run([*flags,here/'pack.cpp','-o','pack'],check=True)
+sp.run([*flags,here/'pack.cpp','-o','default'],check=True)
+sp.run(['taskset','-c','6','./default'],stdout=sp.DEVNULL,check=True)
+extras=['-DGOW125_TEST_STREAMS','-DGOW125_TEST_SPARSE_COPY']
+sp.run([*flags,*extras,here/'pack.cpp','-o','pack'],check=True)
 with open('isolated.csv','w') as f:
     sp.run(['taskset','-c','6','./pack'],stdout=f,check=True)
 def report(data, col, baseline):
@@ -79,7 +82,7 @@ assert 'mode=treatments[slot]' in src
 Path('combined.cpp').write_text(src)
 driver=(prev/'heavy.py').read_text()
 driver=part(driver,'gpu=root/', 'rng=random.Random')
-driver=driver.replace("here/'heavy.cpp'", "'-I',here,'-I',suite,'combined.cpp'")
+driver=driver.replace("here/'heavy.cpp'", "*extras,'-I',here,'-I',suite,'combined.cpp'")
 exec(driver,dict(globals(),suite=here,__file__=str(prev/'heavy.py')))
 order=[-1,0,1,2,3,4]
 rng=random.Random(125)

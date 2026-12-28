@@ -139,7 +139,11 @@ struct Batch {
                 hits+=(mode&4)?conflict<true>(tree,regions):conflict<false>(tree,regions);
             }
         }
+#ifdef GOW125_TEST_SPARSE_COPY
         assert(hits==((mode&4)?12u:23u));
+#else
+        assert(hits==23u);
+#endif
     }
     void verify(){
         payload[0][0]=v.host_offsets[1]=~0ull;

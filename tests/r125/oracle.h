@@ -20,7 +20,11 @@ void check() {
         }
         bool a=conflict<false>(tree,copies),b=conflict<true>(tree,copies);
         assert((!expected||b)&&(!b||a));
+#ifdef GOW125_TEST_SPARSE_COPY
         assert(b==(copies.size()>16?a:expected));
+#else
+        assert(a==b);
+#endif
         required+=expected;avoided+=a&&!b;
     }
     cerr<<"necessary="<<required<<" avoided="<<avoided<<"\n";

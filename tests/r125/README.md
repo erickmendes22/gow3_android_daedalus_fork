@@ -42,3 +42,9 @@ Columns 13, 10, 7 and 9 measure coordinator CPU, elapsed to recorder/copy
 completion, writer elapsed and remaining wait respectively. They overlap.
 A positive saving means less time. Do not add these columns or extrapolate
 them to device frame time. Compare independent seeds and inspect tails.
+
+The renderer defaults to descriptor packing and the read-only depth/stencil
+store policy. GOW125_TEST_STREAMS and GOW125_TEST_SPARSE_COPY are compile-time
+experiments only. The runner first checks the default configuration, then
+enables both experiments to compare the individual and combined paths.
+Mode 15 represents default CPU work. Mode 63 includes both experiments.
