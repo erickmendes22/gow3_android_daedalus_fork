@@ -48,14 +48,14 @@ class R73(unittest.TestCase):
         lines = subprocess.check_output(['sh','-eu','-c',POLICY],env=env,text=True)
         return dict(s.split('=',1) for s in lines.splitlines() if '=' in s)
 
-    def stage(self):
+    def stage(self, title=cache.TITLE):
         env = self.launch()
         for key in (*FLAGS, 'GOW109_CACHE','GOW74_DISABLE'):
             self.assertNotIn(key,env)
         self.assertEqual((env['GOW3_DRIVER_CACHE_LOAD'],env['GOW3_GPU_COMPILER_WORKERS'],
                           env['GOW3_PARALLEL_WARMUP']),('0','1','0'))
         d = Path(env['GOW123_ROOT'])
-        files = cache.recipes(d)
+        files = cache.recipes(d, title)
         self.assertFalse((files/'old.bin').exists())
         self.assertFalse((files/'driver-v1').exists())
         p = files/'driver-v1/device/0.bin'
@@ -99,6 +99,27 @@ class R73(unittest.TestCase):
         game = self.launch('game', **profile)
         self.assertNotIn('GOW2018_IR3_83',game)
         self.assertTrue(all(game[k]=='1' for k in FLAGS))
+
+    def test_eu_cache_isolation(self):
+        from test_gow2018_regions import metadata
+        us = self.publish()
+        title = 'CUSA07410'
+        metadata(self.root, title, '01.36')
+        self.assertNotIn('GOW123_ROOT', self.launch('game'))
+        donor = cache.recipes(self.root, title)
+        donor.mkdir(parents=True)
+        (donor/'eu.key').write_bytes(b'EU')
+        (donor/'profile.bin').write_bytes(b'profile')
+        eu = self.stage(title)
+        self.assertNotEqual(eu.parent, us.parent)
+        self.assertFalse((cache.recipes(eu, title)/'a.key').exists())
+        self.assertEqual((cache.recipes(eu, title)/'eu.key').read_bytes(), b'EU')
+        cache.promote(eu, self.report)
+        self.assertEqual(self.launch('game')['GOW123_ROOT'], str(eu))
+        metadata(self.root, title, '01.35')
+        self.assertNotIn('GOW123_ROOT', self.launch('game'))
+        metadata(self.root, 'CUSA07408', '01.35')
+        self.assertEqual(self.launch('game')['GOW123_ROOT'], str(us))
 
     def test_fallback(self):
         for opts in [dict(identity='wrong'),dict(driver_key='other'),dict(level='1'),

@@ -10,6 +10,7 @@ import sys
 import tempfile
 
 TITLE = 'CUSA07408'
+SUPPORTED = {TITLE, 'CUSA07410', 'CUSA07411', 'CUSA07412'}
 POLICY = 'r73-offline-v1'
 
 
@@ -35,12 +36,14 @@ def digest(path):
     return h.hexdigest()
 
 
-def recipes(root):
-    return root / 'runtime' / 'cache' / TITLE
+def recipes(root, title=TITLE):
+    if title not in SUPPORTED:
+        raise ValueError('invalid cache title')
+    return root / 'runtime' / 'cache' / title
 
 
-def slot(root):
-    files = list((recipes(root) / 'driver-v1').glob('*/0.bin'))
+def slot(root, title=TITLE):
+    files = list((recipes(root, title) / 'driver-v1').glob('*/0.bin'))
     if len(files) != 1:
         raise ValueError('missing or ambiguous primary cache')
     f = files[0]
@@ -55,10 +58,10 @@ def slot(root):
             (vid, did, cache_uuid) != (vendor, device, uuid)):
         raise ValueError('invalid Vulkan header')
     return dict(sha=digest(f), vendor=vendor, device=device, driver=driver, uuid=uuid.hex(),
-                profile=digest(recipes(root) / 'profile.bin'))
+                profile=digest(recipes(root, title) / 'profile.bin'))
 
 
-def current(home):
+def current(home, title=TITLE):
     for name in ('active', 'previous'):
         ref = home / name
         if not ref.is_file():
@@ -71,9 +74,9 @@ def current(home):
             if path.is_symlink() or (path/'booting').exists() or (path/'failed').exists():
                 raise ValueError('incomplete boot or failed restore')
             manifest = json.loads((path/'manifest').read_text())
-            if manifest['profile_id'] != home.name or manifest['slot'] != slot(path):
+            if manifest['profile_id'] != home.name or manifest['slot'] != slot(path, title):
                 raise ValueError('cache changed')
-            if sum(1 for _ in recipes(path).glob('*.key')) < manifest['count']:
+            if sum(1 for _ in recipes(path, title).glob('*.key')) < manifest['count']:
                 raise ValueError('missing recipes')
             return path
         except (OSError, ValueError, KeyError, TypeError) as err:
@@ -82,8 +85,8 @@ def current(home):
     return None
 
 
-def begin(home, legacy, action):
-    prior = current(home)
+def begin(home, legacy, action, title=TITLE):
+    prior = current(home, title)
     if action == 'game':
         if prior:
             atomic(prior/'booting', 'pending')
@@ -93,10 +96,11 @@ def begin(home, legacy, action):
             shutil.rmtree(stale)
     dest = Path(tempfile.mkdtemp(prefix='gen-', dir=home))
     (dest/'building').touch()
-    target = recipes(dest)
+    atomic(dest/'title', title)
+    target = recipes(dest, title)
     target.mkdir(parents=True)
     (dest/'mesa').mkdir()
-    donor = recipes(prior or legacy)
+    donor = recipes(prior or legacy, title)
     if donor.is_dir():
         for src in donor.iterdir():
             if src.name != 'profile.bin' and src.suffix not in ('.meta','.spv','.key'):
@@ -113,14 +117,15 @@ def promote(dest, result):
     home = dest.parent
     if not (dest/'building').is_file():
         raise ValueError('not a pending generation')
+    title = (dest/'title').read_text()
     report = dict(line.split('=',1) for line in result.read_text().splitlines())
     n = int(report['total'])
     if (report['status'] != 'complete' or n <= 0 or n != int(report['loaded']) or
-            n != sum(1 for _ in recipes(dest).glob('*.key')) or not (dest/'saved').is_file()):
+            n != sum(1 for _ in recipes(dest, title).glob('*.key')) or not (dest/'saved').is_file()):
         raise ValueError('incomplete offline result')
-    manifest = dict(profile_id=home.name, count=n, slot=slot(dest))
+    manifest = dict(profile_id=home.name, count=n, slot=slot(dest, title))
     atomic(dest/'manifest', json.dumps(manifest))
-    old = current(home)
+    old = current(home, title)
     if old:
         atomic(home/'previous', old.name)
     cancel = os.getenv('GOW111_CANCEL')
@@ -142,7 +147,9 @@ def main():
         return
     from prepare import read_sfo
     action, game, root = sys.argv[1:]
-    if (read_sfo(Path(game)/'sce_sys/param.sfo') or {}).get('TITLE_ID') != TITLE:
+    sfo = read_sfo(Path(game)/'sce_sys/param.sfo') or {}
+    title = sfo.get('TITLE_ID')
+    if title not in SUPPORTED:
         return
     import fcntl
     # This descriptor belongs to the parent shell. A crash releases the lock.
@@ -150,10 +157,13 @@ def main():
     legacy = Path(root)
     options = [os.getenv(k,'') for k in ('GOW111_NO_TAA','GOW62_ANISO_CAP',
                'GOW62_MIP_BIAS','GOW2018_SINGLE_MIP','GOW2018_HDR_PIPELINE')]
-    identity = hashlib.sha256(json.dumps([POLICY,legacy.name,TITLE,options]).encode()).hexdigest()
+    # Keep existing US profiles. EU updates must never restore US pipelines.
+    if title != TITLE:
+        options.append(sfo.get('APP_VER', ''))
+    identity = hashlib.sha256(json.dumps([POLICY,legacy.name,title,options]).encode()).hexdigest()
     home = legacy/'r73'/identity
     home.mkdir(parents=True, exist_ok=True)
-    path = begin(home, legacy, action)
+    path = begin(home, legacy, action, title)
     if path:
         print(path)
 

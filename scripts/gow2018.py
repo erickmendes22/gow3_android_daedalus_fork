@@ -39,7 +39,7 @@ EU_TITLES = frozenset(('CUSA07410', 'CUSA07411', 'CUSA07412'))
 TITLES = EU_TITLES | {'CUSA07408'}
 
 
-def check_version(game, out):
+def read_profile(game, out):
     # Never reuse a previous game's patch list after a rejected launch.
     (out / 'patches.bin').unlink(missing_ok=True)
     if __package__:
@@ -51,9 +51,18 @@ def check_version(game, out):
     if title not in TITLES:
         raise ValueError('Unsupported or missing TITLE_ID in param.sfo')
     print(f'GOW2018 profile title={title} APP_VER={version!r}', flush=True)
-    if version not in ('01.35', '1.35'):
-        raise ValueError(f'{title} {version!r} installed only. Install matching update 01.35')
-    return title
+    if version in ('01.35', '1.35'):
+        return title, '01.35'
+    # A merged update may advertise 01.36. Metadata alone must never
+    # authorize writes. Require the full ELF and linked catalog below.
+    if title == 'CUSA07410' and version in ('01.36', '1.36'):
+        return title, '01.36'
+    supported = '01.35 or compatible 01.36' if title == 'CUSA07410' else '01.35'
+    raise ValueError(f'{title} {version!r} installed only. Install matching update {supported}')
+
+
+def check_version(game, out):
+    return read_profile(game, out)[0]
 
 
 def verify(path, title='CUSA07408'):
@@ -244,7 +253,7 @@ def diagnose(boot, start, elf, writes, model, reference):
 
 def build(game,out,fps,resolution,low,fog="0",shadows="all",reflections="auto", ssr="1", ao="1", dof="1", model="0"):
     target = out/'patches.bin'
-    title = check_version(game, out)
+    title, version = read_profile(game, out)
     reference = verify(game/'eboot.bin', title)
     no_reflections = os.getenv('GOW92_NO_MIRRORS') == '1'
     if no_reflections:
@@ -258,7 +267,7 @@ def build(game,out,fps,resolution,low,fog="0",shadows="all",reflections="auto", 
         start = boot.seek(0,2)-size
         if magic != b'G3PROBE5' or entry != 0x19c0 or start <= 0:
             raise ValueError('Wrong linked image')
-        diagnose(boot, start, elf, writes, model, reference)
+        diagnose(boot, start, elf, writes, model, reference and version == "01.35")
         verify_link(boot,start)
         for at,old,new in writes:
             data.extend(struct.pack('<QQ',at,len(new))+new)
@@ -277,7 +286,7 @@ def build(game,out,fps,resolution,low,fog="0",shadows="all",reflections="auto", 
     tmp = target.with_suffix('.tmp')
     tmp.write_bytes(data)
     tmp.replace(target)
-    print(f'GOW2018 {title} 01.35 verified | FPS={fps} resolution={resolution} disable_TAA_sharpness={low} writes={len(writes)}')
+    print(f'GOW2018 {title} {version} verified | FPS={fps} resolution={resolution} disable_TAA_sharpness={low} writes={len(writes)}')
 
 if __name__ == '__main__':
     try:

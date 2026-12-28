@@ -332,15 +332,19 @@ internal class PkgInstallManager(
         if (!edit.commit())
             throw IOException(localized("Content extracted, but the folder could not be selected", "Conteúdo extraído, mas não foi possível selecionar a pasta"))
         val version = ParamSfoTitle.readVersion(File(dest, "sce_sys/param.sfo"))
-        val note = when (version) {
-            "01.00", "1.00" -> localized(
-                "Base 1.00 installed. Install update 1.35 for $title before playing.",
-                "Base 1.00 instalada. Instale a atualização 1.35 de $title antes de jogar.")
-            "01.35", "1.35" -> localized(
+        val supported = if (title == "CUSA07410") "1.35 / 1.36" else "1.35"
+        val note = when {
+            title == "CUSA07410" && version in listOf("01.36", "1.36") -> localized(
+                "1.36 installed. The executable and patch locations will be checked at launch.",
+                "1.36 instalada. O executável e os endereços dos patches serão verificados ao iniciar.")
+            version in listOf("01.00", "1.00") -> localized(
+                "Base 1.00 installed. Install update $supported for $title before playing.",
+                "Base 1.00 instalada. Instale a atualização $supported de $title antes de jogar.")
+            version in listOf("01.35", "1.35") -> localized(
                 "1.35 installed. Patches will be checked at launch.",
                 "1.35 instalada. Os patches serão verificados ao iniciar.")
-            else -> localized("Check the version. Playback requires 1.35.",
-                "Confira a versão. Para jogar é necessário o update 1.35.")
+            else -> localized("Check the version. Supported update: $supported.",
+                "Confira a versão. Update compatível: $supported.")
         }
         val installed = if (update)
             localized("Update ${title} installed directly into ${dest.path}.", "Update ${title} instalado diretamente em ${dest.path}.")

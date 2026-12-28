@@ -145,3 +145,40 @@ class Regions(unittest.TestCase):
         self.assertLess(src.index('if (baseTitle != title)'), src.index('mutableListOf("extract"'))
         self.assertIn('readText(file, "APP_VER")', src)
         self.assertIn('"01.00", "1.00"', src)
+
+    def test_07410_136_merged_and_separate(self):
+        metadata(self.d, 'CUSA07410', '01.35')
+        self.launch()
+        baseline = self.target.read_bytes()
+        for ver in ('01.36', '1.36'):
+            metadata(self.d, 'CUSA07410', ver)
+            self.launch()
+            self.assertEqual(self.target.read_bytes(), baseline)
+            self.assertIn('CUSA07410 01.36 verified', self.log.getvalue())
+        base, update = self.d/'base', self.d/'update'
+        base.mkdir()
+        update.mkdir()
+        metadata(base, 'CUSA07410', '01.00')
+        metadata(update, 'CUSA07410', '01.36')
+        (base/'eboot.bin').write_bytes(b'base')
+        (update/'eboot.bin').write_bytes(b'fixture')
+        view = Path(subprocess.check_output(['python3', ROOT/'scripts/game_update.py',
+                                             'view', base, update, self.d], text=True).strip())
+        self.assertEqual((view/'eboot.bin').read_bytes(), b'fixture')
+        g.build(view, self.d, '60', '720p', '1', '1', 'sun', model='1')
+        self.assertEqual(self.target.read_bytes(), baseline)
+        self.assertEqual((base/'eboot.bin').read_bytes(), b'base')
+
+    def test_136_wrong_title_or_mismatched_binary(self):
+        for title in g.TITLES - {'CUSA07410'}:
+            metadata(self.d, title, '01.36')
+            with self.assertRaises(ValueError):
+                self.launch()
+        metadata(self.d, 'CUSA07410', '01.36')
+        self.launch()
+        with (self.d/'eboot.elf').open('r+b') as f:
+            f.seek(0x4000 + 0x31a150)
+            f.write(b'\xff')
+        with patch.object(g, 'SHA', self.sha), self.assertRaisesRegex(ValueError, 'No patches'):
+            self.launch()
+        self.assertFalse(self.target.exists())
