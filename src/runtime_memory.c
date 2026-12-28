@@ -407,8 +407,8 @@ static void drop_range(uintptr_t start, uintptr_t end) {
  * physical backing is committed until the guest installs each page.
  * Only the streaming interval and the exact fixed scratch range are
  * owned. Sparse gaps always require NOREPLACE. */
-#define GOW_FIXED_START UINT64_C(0x4b80000000)
-#define GOW_FIXED_END   UINT64_C(0x4b80010000)
+#define GOW_FIXED_START UINT64_C(0x4880000000)
+#define GOW_FIXED_END   UINT64_C(0x4880010000)
 static int fixed_owned;
 static void release_fixed(void) {
     if (fixed_owned) munmap((void*)GOW_FIXED_START,GOW_FIXED_END-GOW_FIXED_START);
@@ -432,9 +432,9 @@ static int prt_claim(uintptr_t start, uintptr_t end) {
 // exclusive guard end must extend past that tile (not stop at its start).
 // Keep the lower streaming band inside every accepted Android layout.
 // The guard must already own it when FEX and the Vulkan driver start.
-// R106: reserve the lower streaming bands too. Move the independent
+// R147: reserve the lower streaming bands too. Move the independent
 // 64 KiB boot page down by the same amount to preserve upper VA headroom.
-#define GOW_PRT_REQUIRED_LO UINT64_C(0x1400000000)
+#define GOW_PRT_REQUIRED_LO UINT64_C(0x1100000000)
 #define GOW_PRT_REQUIRED_HI UINT64_C(0x4220000000)
 static int full_prt_window(uintptr_t lo, uintptr_t hi) {
     return lo<=GOW_PRT_REQUIRED_LO && hi>=GOW_PRT_REQUIRED_HI;
