@@ -16,6 +16,7 @@ class Experiments(unittest.TestCase):
                         source.index("export GOW3_COPY_GPU_BUFFERS=")]
         script = """set -eu
 runtime=$1
+GOW3_UBO=2
 shift
 action=$1
 shift
@@ -51,7 +52,7 @@ done
                     mode, pipe, vrs, profile, tu, old, legacy = case
                     b = 0  # obsolete manual modes cannot change the Android HDR path
                     game = int(action == "game")
-                    expected = [0, 0, 0, 1, game*(1-b), 0, 0, b, 0, b, b, b, 1-b, 1-b, 0, game*profile, 0]
+                    expected = [0, 0, 0, 1, game*(1-b), game, 0, b, 0, b, b, b, 1-b, 1-b, 0, game*profile, 0]
                     self.assertEqual(result, [str(variant), *map(str, expected)], case)
 
     def test_turnip_uses_driver_depth_default(self):

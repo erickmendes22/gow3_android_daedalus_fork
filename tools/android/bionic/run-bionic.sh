@@ -185,6 +185,7 @@ export GOW3_PRESENT_SOCKET="$base/present.sock"
 export GOW3_BACKGROUND_WARMUP=0
 # The companion Turnip compiler checks presence, not the value. Keep
 # a conservative default through the Vulkan probe. Select R73 only for the real process.
+unset GOW2018_IR3_83
 unset GOW60_DISABLE_PORTABLE GOW61_DISABLE_SEARCH GOW62_DISABLE_WORK
 # A first-use draw must be submitted even when the profile is cold. Preserve
 # cached pipelines and parallel pre-launch warmup. Never replay a lost draw.
@@ -245,7 +246,7 @@ export GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-1024}"
 [ -r "$runtime/parallel/libgow3gpu.so" ] || { echo 'Missing graphics runtime' >&2; exit 2; }
 export LD_LIBRARY_PATH="$runtime/parallel:$LD_LIBRARY_PATH"
 echo "GOW2018 readback: mode=$GOW3_READBACKS linearImages=$GOW3_READBACK_LINEAR asyncFault=$GOW2018_ASYNC_FAULT prefetch=$GOW2018_PREFETCH balanced=$GOW2018_BALANCED lightMask=$GOW2018_LIGHT_MASK hdrPipeline=$GOW2018_HDR_PIPELINE"
-echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R123-r73"
+echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R135-r73 ubo=$GOW3_UBO ib=$GOW2018_IB"
 echo "GOW2018 CPU memory fault window: ${GOW3_FAULT_WINDOW} KiB (scene-calibrated; override for A/B)"
 echo "GOW61 CPU counters: trace=$GOW61_TRACE (set GOW61_TRACE=1 to collect per-draw push/descriptor counts)"
 export GOW2018_FILTER_GEOMETRY=1 GOW3_DEFERRED_READBACK=1 GOW2018_WAIT_SITES=1
@@ -378,12 +379,18 @@ echo "GOW2018 CPU thread trace: ${GOW3_THREAD_TRACE} (250 ms /proc sampling; pro
 # R123: the probe above must not select or publish an optimized generation.
 unset GOW123_ROOT GOW123_RESTORE
 generation=
+companion135=0
 if [ "$turnip" = custom ] && [ "${level:-0}" = 0 ] &&
    [ "${selection:-720p}" = 720p ] && [ "$profile59" = 1 ] &&
-   [ "${driver_key:-}" = 0ca356ef3430fd368e886b039832e97c68aebbd5b52cabbebb714fa4eaaaa412 ] &&
    [ "${identity#custom-$driver_key-}" != "$identity" ]; then
     library123=${identity#custom-$driver_key-}
-    if [ "${library123%% *}" = 766422e40800bc53ba0e63b451fa63387fa63b04ed60d37329c1e4504a864885 ]; then
+    # Match the install ZIP and the actual library together. Never adopt
+    # offline search for an unknown binary or during recovery.
+    case "$driver_key:${library123%% *}" in
+        0ca356ef3430fd368e886b039832e97c68aebbd5b52cabbebb714fa4eaaaa412:766422e40800bc53ba0e63b451fa63387fa63b04ed60d37329c1e4504a864885) companion135=73 ;;
+        1eca44a476b99fac62eaa96a7122479d845922bed57c23509fa0521e4c81b1ed:8253395062fa4af49591a5deaa4a89359ec68cb614dfcc901c7e25136773004f) companion135=135 ;;
+    esac
+    if [ "$companion135" != 0 ]; then
         exec 9>>"$root106/r73.lock"
         generation=$("$python" "$base/scripts/gow_r73.py" "$action" "$game" "$root106" <&9) || exit 5
     fi
@@ -399,6 +406,10 @@ if [ -n "$generation" ]; then
     if [ "$action" = precompile ]; then
         unset GOW60_DISABLE_PORTABLE GOW61_DISABLE_SEARCH GOW62_DISABLE_WORK
         export GOW3_DRIVER_CACHE_LOAD=0
+        if [ "$companion135" = 135 ]; then
+            export GOW2018_IR3_83=1
+            echo "GOW135 Turnip IR3_83 offline=1 ubo=${GOW3_UBO:-2}"
+        fi
         echo "GOW123 R73 offline search=enabled serial=1 generation=${generation##*/}"
     else
         export GOW123_RESTORE=1 GOW3_DRIVER_CACHE_LOAD=1

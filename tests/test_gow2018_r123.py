@@ -81,6 +81,25 @@ class R73(unittest.TestCase):
         (cache.recipes(d)/'b.key').write_bytes(b'new')
         self.assertTrue((cache.recipes(self.stage())/'b.key').is_file())
 
+    def test_companion135(self):
+        package = '1eca44a476b99fac62eaa96a7122479d845922bed57c23509fa0521e4c81b1ed'
+        library = '8253395062fa4af49591a5deaa4a89359ec68cb614dfcc901c7e25136773004f'
+        profile = dict(driver_key=package, identity=f'custom-{package}-{library}  path-gow131-ubo2',
+                       GOW2018_IR3_83='stale')
+        offline = self.launch(**profile)
+        self.assertEqual(offline['GOW2018_IR3_83'], '1')
+        self.assertEqual(offline['GOW3_GPU_COMPILER_WORKERS'], '1')
+        self.assertFalse(any(k in offline for k in FLAGS))
+        self.assertNotIn('GOW2018_IR3_83', self.launch(GOW2018_IR3_83='stale'))
+        for change in (dict(level='1'),dict(level='2'),dict(selection='540p'),
+                       dict(identity=f'custom-{package}-{LIB}  path'),dict(profile59='0')):
+            env = self.launch(**(profile | change))
+            self.assertNotIn('GOW2018_IR3_83',env)
+            self.assertNotIn('GOW123_ROOT',env)
+        game = self.launch('game', **profile)
+        self.assertNotIn('GOW2018_IR3_83',game)
+        self.assertTrue(all(game[k]=='1' for k in FLAGS))
+
     def test_fallback(self):
         for opts in [dict(identity='wrong'),dict(driver_key='other'),dict(level='1'),
                      dict(level='2'),dict(selection='fsr'),dict(turnip='system'),dict(profile59='0')]:
