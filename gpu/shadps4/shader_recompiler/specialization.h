@@ -92,6 +92,84 @@ struct StageSpecialization {
     boost::container::small_vector<SamplerSpecialization, 16> samplers;
     Backend::Bindings start{};
 
+    // Use identical field projections for creation and hit testing. Read the
+    // current sharp on every lookup, even when its address has not changed.
+    static void BufferFields120(BufferSpecialization& spec, const auto& desc, AmdGpu::Buffer sharp) {
+        spec.stride = sharp.GetStride();
+        spec.is_formatted = desc.is_formatted;
+        spec.swizzle_enable = sharp.swizzle_enable;
+        spec.add_tid_enable = sharp.add_tid_enable;
+        if (spec.is_formatted) {
+            spec.data_format = static_cast<u32>(sharp.GetDataFmt());
+            spec.num_format = static_cast<u32>(sharp.GetNumberFmt());
+            spec.dst_select = sharp.DstSelect();
+            spec.num_conversion = sharp.GetNumberConversion();
+        }
+        if (spec.swizzle_enable) {
+            spec.index_stride = sharp.index_stride;
+            spec.element_size = sharp.element_size;
+        }
+    }
+    static void ImageFields120(ImageSpecialization& spec, const auto& desc, AmdGpu::Image sharp,
+                               const Info& current) {
+        spec.type = sharp.GetViewType(desc.is_array);
+        spec.is_integer = AmdGpu::IsInteger(sharp.GetNumberFmt());
+        spec.is_storage = desc.is_written;
+        spec.is_cube = sharp.IsCube();
+        if (spec.is_storage) {
+            spec.dst_select = sharp.DstSelect();
+        } else {
+            spec.is_srgb = sharp.GetNumberFmt() == AmdGpu::NumberFormat::Srgb;
+        }
+        spec.num_conversion = sharp.GetNumberConversion();
+        spec.num_bindings = desc.NumBindings(current);
+    }
+    static void SamplerFields120(SamplerSpecialization& spec, AmdGpu::Sampler sharp) {
+        spec.force_unnormalized = sharp.force_unnormalized;
+        spec.force_degamma = sharp.force_degamma;
+    }
+
+    // Only accept the very same program with the same bound slots. The
+    // normal search handles changes in presence and its asymmetric rules
+    // for unbound descriptors, including the no-bindings case.
+    bool MatchesBound120(const Info& current, const RuntimeInfo& rt,
+                         const Backend::Bindings& bindings) const {
+        if (info != &current || (current.sw_stage != SwStage::Fragment &&
+                                 current.sw_stage != SwStage::Compute) ||
+            current.has_fetch_shader || fetch_shader_data || !vs_attribs.empty() ||
+            !current.fmasks.empty() || !fmasks.empty() || runtime_info != rt || start != bindings ||
+            buffers.size() != current.buffers.size() || images.size() != current.images.size() ||
+            samplers.size() != current.samplers.size() ||
+            buffers.size() + images.size() > MaxStageResources) {
+            return false;
+        }
+        for (size_t i = 0; i < buffers.size(); ++i) {
+            const auto& desc = current.buffers[i];
+            const auto sharp = desc.GetSharp(current);
+            if (bool(sharp) != bitset[i]) return false;
+            if (!sharp) continue;
+            BufferSpecialization value{};
+            BufferFields120(value, desc, sharp);
+            if (value != buffers[i]) return false;
+        }
+        for (size_t i = 0; i < images.size(); ++i) {
+            const auto& desc = current.images[i];
+            const auto sharp = desc.GetSharp(current);
+            if (bool(sharp) != bitset[buffers.size() + i]) return false;
+            if (!sharp) continue;
+            ImageSpecialization value{};
+            ImageFields120(value, desc, sharp, current);
+            if (value != images[i]) return false;
+        }
+        for (size_t i = 0; i < samplers.size(); ++i) {
+            const auto sharp = current.samplers[i].GetSharp(current);
+            SamplerSpecialization value{};
+            if (sharp) SamplerFields120(value, sharp);
+            if (value != samplers[i]) return false;
+        }
+        return true;
+    }
+
     StageSpecialization() = default;
     StageSpecialization(const Info& info_, RuntimeInfo runtime_info_, const Profile& profile_,
                         Backend::Bindings start_)
@@ -115,47 +193,20 @@ struct StageSpecialization {
                          });
         }
         u32 binding{};
-        ForEachSharp(binding, buffers, info->buffers,
-                     [](auto& spec, const auto& desc, AmdGpu::Buffer sharp) {
-                         spec.stride = sharp.GetStride();
-                         spec.is_formatted = desc.is_formatted;
-                         spec.swizzle_enable = sharp.swizzle_enable;
-                         spec.add_tid_enable = sharp.add_tid_enable;
-                         if (spec.is_formatted) {
-                             spec.data_format = static_cast<u32>(sharp.GetDataFmt());
-                             spec.num_format = static_cast<u32>(sharp.GetNumberFmt());
-                             spec.dst_select = sharp.DstSelect();
-                             spec.num_conversion = sharp.GetNumberConversion();
-                         }
-                         if (spec.swizzle_enable) {
-                             spec.index_stride = sharp.index_stride;
-                             spec.element_size = sharp.element_size;
-                         }
-                     });
-        ForEachSharp(binding, images, info->images,
-                     [&](auto& spec, const auto& desc, AmdGpu::Image sharp) {
-                         spec.type = sharp.GetViewType(desc.is_array);
-                         spec.is_integer = AmdGpu::IsInteger(sharp.GetNumberFmt());
-                         spec.is_storage = desc.is_written;
-                         spec.is_cube = sharp.IsCube();
-                         if (spec.is_storage) {
-                             spec.dst_select = sharp.DstSelect();
-                         } else {
-                             spec.is_srgb = sharp.GetNumberFmt() == AmdGpu::NumberFormat::Srgb;
-                         }
-                         spec.num_conversion = sharp.GetNumberConversion();
-                         spec.num_bindings = desc.NumBindings(*info);
-                     });
+        ForEachSharp(binding, buffers, info->buffers, [](auto& spec, const auto& desc, auto sharp) {
+            BufferFields120(spec,desc,sharp);
+        });
+        ForEachSharp(binding, images, info->images, [this](auto& spec, const auto& desc, auto sharp) {
+            ImageFields120(spec,desc,sharp,*info);
+        });
         ForEachSharp(binding, fmasks, info->fmasks,
                      [](auto& spec, const auto& desc, AmdGpu::Image sharp) {
                          spec.width = sharp.width;
                          spec.height = sharp.height;
                      });
-        ForEachSharp(samplers, info->samplers,
-                     [](auto& spec, const auto& desc, AmdGpu::Sampler sharp) {
-                         spec.force_unnormalized = sharp.force_unnormalized;
-                         spec.force_degamma = sharp.force_degamma;
-                     });
+        ForEachSharp(samplers, info->samplers, [](auto& spec, const auto&, auto sharp) {
+            SamplerFields120(spec,sharp);
+        });
 
         // Initialize runtime_info fields that rely on analysis in tessellation passes
         if (info->sw_stage == SwStage::TessellationControl ||

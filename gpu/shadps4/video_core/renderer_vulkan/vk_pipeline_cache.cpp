@@ -1460,6 +1460,25 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
     info.pgm_base = params.Base(); // Needs to be actualized for inline cbuffer address fixup
     info.user_data = params.user_data;
     info.RefreshFlatBuf();
+    // RefreshFlatBuf must run even on hits. Restrict this to the command
+    // thread's synchronous lookup and retry unstable permutations sparingly.
+    static const bool direct120 = std::getenv("GOW2018_REQUIRE_PIPELINES") &&
+                                  !std::getenv("GOW120_FULL_LOOKUP");
+    if (direct120 && !compile_async && program->last_used < program->modules.size() &&
+        (info.sw_stage == Shader::SwStage::Fragment || info.sw_stage == Shader::SwStage::Compute)) {
+        const auto& last = program->modules[program->last_used];
+        if (program->direct_cooldown) {
+            --program->direct_cooldown;
+        } else if (last.module && last.spec.MatchesBound120(info, runtime_info, binding)) {
+            program->direct_misses = 0;
+            info.AddBindings(binding);
+            return std::make_tuple(&info, last.module, last.spec.fetch_shader_data,
+                                   HashCombine(params.hash, program->last_used));
+        } else if (++program->direct_misses == 2) {
+            program->direct_misses = 0;
+            program->direct_cooldown = 16;
+        }
+    }
     auto spec = Shader::StageSpecialization(info, runtime_info, profile, binding);
 
     size_t perm_idx = program->modules.size();

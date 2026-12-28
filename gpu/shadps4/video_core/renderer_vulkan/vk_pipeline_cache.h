@@ -60,6 +60,8 @@ struct Program {
     std::unique_ptr<Shader::Info> info_template;
     std::shared_ptr<AsyncShaderCompilation> pending;
     bool compilation_failed = false;
+    u8 direct_misses{};
+    u8 direct_cooldown{};
     std::vector<Shader::StageSpecialization> failed_permutations;
 
     Program() = default;

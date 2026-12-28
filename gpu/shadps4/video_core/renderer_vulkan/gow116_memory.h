@@ -28,6 +28,36 @@ inline thread_local std::uint64_t allocated_bytes = 0;
 // Limit idle churn on mobile when there is headroom. Preserve the existing
 // tick policy when close to pressure. This never delays critical collection.
 struct Recent {
+    // A submission is not a frame. Bound ordinary cleanup in wall time,
+    // independently of how many times the renderer flushes its queue.
+    unsigned used{};
+    std::uint64_t last_slice{};
+    std::uint64_t history[65]{};
+    std::uint64_t bucket{};
+
+    unsigned quota() const { return used >= 5 ? 0 : 5 - used; }
+    void record() { if (used < 5) ++used; }
+
+    // Sample the eight-second retention horizon every 125 ms. The
+    // pressure and critical paths still use the original tick limits.
+    std::uint64_t smooth(std::uint64_t slice, std::uint64_t tick,
+                         std::uint64_t usage, std::uint64_t pressure) {
+        if (slice != last_slice) {
+            used = 0;
+            last_slice = slice;
+        }
+        const auto now = slice / 8;
+        if (now != bucket) {
+            const auto gap = now - bucket;
+            for (unsigned i = 0; i < 65 && i < gap; ++i)
+                history[(now - i) % 65] = tick;
+            bucket = now;
+        }
+        if (usage >= pressure - pressure / 16) return tick;
+        return now < 64 ? 0 : history[(now - 64) % 65];
+    }
+
+    // R118/R119 fallback for side-by-side tests.
     std::uint64_t ticks[9]{};
     std::uint64_t previous{};
     std::uint64_t cutoff(std::uint64_t now, std::uint64_t tick, std::uint64_t limit,

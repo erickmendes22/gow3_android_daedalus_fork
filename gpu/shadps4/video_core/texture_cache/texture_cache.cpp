@@ -1679,10 +1679,17 @@ void TextureCache::GarbageCollectImages() {
         if (tight != was) Gow118::trim.store(tight, std::memory_order_relaxed);
     }
     static const bool keep116 = std::getenv("GOW109_SURFACES") && !std::getenv("GOW116_TICK_GC");
-    const u64 idle116 = keep116 ? recent116.cutoff(
-        std::chrono::duration_cast<std::chrono::seconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count(),
-        gc_tick, gc_tick, total_used_memory, pressure_gc_memory) : gc_tick;
+    static const bool smooth120 = keep116 && !std::getenv("GOW120_LEGACY_GC");
+    u64 idle116 = gc_tick;
+    if (keep116) {
+        const auto elapsed = std::chrono::steady_clock::now().time_since_epoch();
+        using Slice = std::chrono::duration<u64, std::ratio<1, 64>>;
+        idle116 = smooth120
+            ? recent116.smooth(std::chrono::duration_cast<Slice>(elapsed).count(), gc_tick,
+                               total_used_memory, pressure_gc_memory)
+            : recent116.cutoff(std::chrono::duration_cast<std::chrono::seconds>(elapsed).count(),
+                               gc_tick, gc_tick, total_used_memory, pressure_gc_memory);
+    }
     if (total_used_memory < trigger_gc_memory) {
         return;
     }
@@ -1691,6 +1698,7 @@ void TextureCache::GarbageCollectImages() {
     bool aggresive = false;
     u64 ticks_to_destroy = 0;
     size_t num_deletions = 0;
+    size_t probes = 0;
 
     const auto configure = [&](bool allow_aggressive) {
         pressured = total_used_memory >= pressure_gc_memory;
@@ -1702,12 +1710,20 @@ void TextureCache::GarbageCollectImages() {
                                   : (aggresive ? 160 : pressured ? 80 : 16);
         ticks_to_destroy = std::min(ticks_to_destroy, gc_tick);
         num_deletions = aggresive ? 40 : pressured ? 20 : mobile ? 4 : 10;
+        if (smooth120 && !pressured) num_deletions = recent116.quota();
+        // A pending write or a tiled readback at the front of the LRU
+        // consumes a probe, never a deletion. Bound the extra work.
+        probes = num_deletions;
+        if (smooth120 && (total_used_memory >= pressure_gc_memory - pressure_gc_memory / 16 ||
+                          (gc_tick & 3u) == 0)) {
+            probes += 40;
+        }
     };
     const auto clean_up = [&](ImageId image_id) {
-        if (num_deletions == 0) {
+        if (num_deletions == 0 || probes == 0) {
             return true;
         }
-        --num_deletions;
+        --probes;
         auto& image = slot_images[image_id];
         ResolveReadbacks(image.info.guest_address, image.info.guest_size, true,
                          ReadbackSource::CacheCleanup);
@@ -1746,6 +1762,8 @@ void TextureCache::GarbageCollectImages() {
             DownloadImageMemory(image_id, true);
             ++gc_downloads;
         }
+        --num_deletions;
+        if (smooth120) recent116.record();
         ++gc_evictions;
         FreeImage(image_id);
         if (total_used_memory < critical_gc_memory) {
