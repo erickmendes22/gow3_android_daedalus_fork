@@ -258,9 +258,15 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
     const auto now = std::chrono::steady_clock::now();
     const float dt = std::chrono::duration<float,std::milli>(now-last_frame).count();
     last_frame = now;
-    for (auto* im : {c,d,m})
+    // Fused decode already consumed the guest color. Reconstruction reads
+    // the private RGB image, so only the fallback still needs a color read.
+    const auto readInput126 = [&](auto* im) {
         runtime.Transit(im, vk::ImageLayout::eGeneral, vk::PipelineStageFlagBits2::eComputeShader,
                         vk::AccessFlagBits2::eShaderRead);
+    };
+    if (!decoded110) readInput126(c);
+    readInput126(d);
+    readInput126(m);
     runtime.FlushBarriers();
     auto cmd = scheduler.CommandBuffer();
     const auto transition109 = [&](vk::Image image, vk::ImageLayout from, vk::ImageLayout to,
@@ -325,9 +331,17 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
                          w,h,true,"input",frame_id+1,true);
         rgbLayout = src;
     }
-    const std::array transitions109{
+    std::array transitions109{
         transition109(rgb,rgbLayout,general,vk::AccessFlagBits2::eShaderRead),
         transition109(output,undefined,general,vk::AccessFlagBits2::eShaderWrite)};
+    // Private decode output has one writer and one reader, both compute.
+    // Capture inserts a transfer and retains the conservative scopes.
+    if (rgbLayout == general) {
+        auto& ready = transitions109[0];
+        ready.srcStageMask = vk::PipelineStageFlagBits2::eComputeShader;
+        ready.srcAccessMask = vk::AccessFlagBits2::eShaderWrite;
+        ready.dstStageMask = vk::PipelineStageFlagBits2::eComputeShader;
+    }
     cmd.pipelineBarrier2({.imageMemoryBarrierCount=2,.pImageMemoryBarriers=transitions109.data()});
     const auto read = [&](VideoCore::Image* im, vk::ImageAspectFlagBits aspect) {
         return Describe(im->GetImage(),im->info.pixel_format,w,h,im->usage_flags,aspect,

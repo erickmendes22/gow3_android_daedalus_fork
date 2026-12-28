@@ -269,6 +269,68 @@ def shading_change(w):
         raise ValueError('unexpected shading-change loop count')
     return (*w[:3], bound, w[4], *(a for x in out for a in (len(x)<<16 | x[0], *x[1:])))
 
+def axis126(w):
+    """Share integer clamps only. Preserve every fetch and floating operation."""
+    r = list(decode(w))
+    defs = {x[2]:x for x in r if x[0] in (12,43,44,80,81,128)}
+    fetches = [x for x in r if x[0] == 95][1:17]
+    axes, coords, candidates = {}, {}, set()
+    if len(fetches) != 16:
+        raise ValueError('history footprint')
+    block = {}
+    label = None
+    for x in r:
+        if x[0] == 248:
+            label = x[1]
+        if x[0] in (12,80,81,128):
+            block[x[2]] = label
+    for fetch in fetches:
+        coord = defs[fetch[4]]
+        assert coord[0] == 80 and len(coord) == 5
+        parts = []
+        for axis, ref in enumerate(coord[3:]):
+            hi = defs[ref]
+            lo = defs[hi[6]]
+            extract = defs[lo[5]]
+            assert hi[0] == lo[0] == 12 and hi[4] == 42 and lo[4] == 39
+            assert extract[0] == 81 and extract[4:] == (axis,)
+            base = extract[3]
+            add = defs.get(base)
+            offset = 0
+            if add and add[0] == 128:
+                delta = defs[add[4]]
+                assert delta[0] == 44
+                const = defs[delta[3 + axis]]
+                assert const[0] == 43 and len(const) == 4
+                base, offset = add[3], const[3]
+            key = (block[ref],hi[1],hi[3:6],lo[1],lo[3:5],lo[6],base,axis,offset)
+            shared = axes.setdefault(key,ref)
+            parts.append(shared)
+            if shared != ref:
+                candidates.update((ref,lo[2],extract[2]))
+                if add and add[0] == 128:
+                    candidates.add(add[2])
+        coords[coord[2]] = (*coord[:3],*parts)
+    if len(axes) != 8 or len(coords) != 16:
+        raise ValueError('unexpected history clamp topology')
+    out = [coords.get(x[2],x) if x[0] == 80 else x for x in r]
+    # Count even literal operands and decorations as uses. Only remove
+    # dead, side-effect-free definitions. Never rewrite arbitrary ID words.
+    from collections import Counter
+    uses = Counter(a for x in out for a in x[1:])
+    keep = []
+    for x in reversed(out):
+        if x[0] in (12,81,128) and x[2] in candidates and uses[x[2]] == 1:
+            uses.subtract(x[1:])
+        else:
+            keep.append(x)
+    out = keep[::-1]
+    pos = {x[2]:i for i,x in enumerate(out) if x[0] in (12,80)}
+    for c in coords.values():
+        assert all(pos[v] < pos[c[2]] and block[v] == block[c[2]] for v in c[3:])
+    return (*w[:5], *(a for x in out for a in (len(x)<<16 | x[0], *x[1:])))
+
+
 def transform(w):
     if len(w) == 28059:
         return shading_change(w), 4
@@ -289,9 +351,7 @@ def generate(data,validate):
     if bytes.fromhex(SPD_HASH) not in shaders or hashlib.sha256(b''.join(sorted(set(shaders) - {bytes.fromhex(SPD_HASH)}))).hexdigest() != 'fdc396c42eaf84bfa031e67c5058d53a831d7e8abb9e367f08fb2df851c7797f':
         raise ValueError('unrecognized FSR SDK shader set')
     chunks,rows = {},[]
-    for digest in sorted(shaders):
-        old = unpack(shaders[digest])
-        new,mode = transform(old)
+    def add(old,new,mode):
         validate(pack(new))
         begin = next(i for i in range(5,len(old)) if old[i]!=new[i])
         tail = next(i for i in range(1,len(old)) if old[-i]!=new[-i])-1
@@ -299,6 +359,12 @@ def generate(data,validate):
         assert old[:3]+(new[3],)+old[4:begin]+chunk+old[len(old)-tail:] == new
         index = chunks.setdefault(chunk,len(chunks))
         rows.append(f'{{{signature(old)}ULL,{len(old)},{new[3]},{begin},{tail},delta{index},{len(chunk)},{mode}}},')
+    for digest in sorted(shaders):
+        old = unpack(shaders[digest])
+        new, mode = transform(old)
+        if mode in (1,2):
+            add(old,axis126(old),5)
+        add(old,new,mode)
     lines = ['#define GOW113_READY 1']
     for words,i in chunks.items():
         lines.append(f'inline constexpr uint32_t delta{i}[] = {{')
