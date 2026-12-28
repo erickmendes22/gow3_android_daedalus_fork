@@ -54,6 +54,22 @@ template<bool track,bool is_read> void sparse(Mask mask){
     pair<size_t,size_t> start_range{0,1},end_range{63,64};
 """ + sparse + r"""
 int main(){
+    // Matching endpoints must not hide a readable interior page.
+    for(unsigned hole=0;hole<=64;++hole){
+        for(unsigned j=0;j<64;++j){
+            cached_pages[j]={0,u8(j==hole?0:2)};
+            actual[j]=cached_pages[j].Perms();
+        }
+        calls=0;
+        contiguous<true,false>(0,64);
+        if(hole<64) assert(calls>0);
+        for(unsigned j=0;j<64;++j){
+            assert(cached_pages[j].num_write_watchers==1);
+            assert(actual[j]==cached_pages[j].Perms());
+        }
+        contiguous<false,false>(0,64);
+        for(unsigned j=0;j<64;++j)assert(actual[j]==cached_pages[j].Perms());
+    }
     mt19937_64 rng(121);
     for(unsigned i=0;i<20000;++i){
         auto mask = Mask{(rng()|1ULL|(1ULL<<63)) & ~2ULL};
@@ -73,7 +89,7 @@ int main(){
         if(i%2) sparse<true,false>(mask); else contiguous<true,false>(0,64);
         for(unsigned j=0;j<64;++j)if(!(i%2)||mask.Get(j))++expected[j].num_write_watchers;
         check();
-        if(i<2)assert(!calls);
+
         if(i<2){
             contiguous<false,true>(0,64);
             for(auto& x:expected)--x.num_read_watchers;

@@ -1,4 +1,4 @@
-"""Compare the production watcher loops, with and without pending readbacks."""
+"""Replay the retired readback experiment against R120, without enabling it."""
 from pathlib import Path
 import subprocess as sp,tempfile
 root=Path(__file__).resolve().parents[2]
@@ -39,7 +39,9 @@ void Protect(u64 addr,u64 len,Core::MemoryPermission p){
 """
 path=core/'page_manager.cpp'
 old=sp.check_output(['git','show',baseline+':'+str(path)],cwd=root,text=True)
-source+='namespace old_impl {\n'+loop(old)+'}\nnamespace next_impl {\n'+loop((root/path).read_text())+'}\n'
+experimental=old.replace("if ((new_count == 0 && !track) || (new_count == 1 && track)) {",
+                         "if ((is_read || perms != Core::MemoryPermission::None) && ((new_count == 0 && !track) || (new_count == 1 && track))) {")
+source+='namespace old_impl {\n'+loop(old)+'}\nnamespace next_impl {\n'+loop(experimental)+'}\n'
 source+=r"""
 template<bool candidate>void sample(unsigned readers,unsigned round){
  for(unsigned i=0;i<N;++i)cached_pages[i]={0,u8(i<readers)};
