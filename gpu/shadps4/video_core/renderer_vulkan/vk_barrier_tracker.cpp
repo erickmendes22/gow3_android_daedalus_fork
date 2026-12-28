@@ -83,37 +83,26 @@ void BarrierTracker::InsertRange(const AddressRange& range, Access access_type) 
 
 void BarrierTracker::Clear() {
     root_mask_valid = 0;
-    while (root_mask_subtree) {
-        // Free subtrees if any, but keep the root node intact
-        const u32 root_index = std::countr_zero(root_mask_subtree) + 1;
-        auto& root = nodes[root_index];
-        if (root.header) {
-            FreeNode(root.Child(0));
-            FreeNode(root.Child(1));
-            root.header = 0;
-        }
-        root_mask_subtree &= root_mask_subtree - 1;
-    }
+    // All roots are now invalid. InsertNode resets each root on its
+    // first use. Retain the backing storage and recycle non-roots in order.
+    next_node = 1 + 2 * HashTableSize;
+    free.clear();
 }
 
 u32 BarrierTracker::AllocateNode() {
     if (!free.empty()) {
-        const u32 node_index = free.back();
+        const u32 index = free.back();
         free.pop_back();
-
-        // Free any subtree that the node might still have
-        auto& node = nodes[node_index];
-        FreeNode(node.Child(0));
-        FreeNode(node.Child(1));
-
-        node.header = 0;
-        return node_index;
-    } else {
-        // Allocate entirely new node in the array
-        const u32 node_index = nodes.size();
-        nodes.emplace_back();
-        return node_index;
+        nodes[index].header = 0;
+        return index;
     }
+    const u32 index = next_node++;
+    if (index == nodes.size()) {
+        nodes.emplace_back();
+    } else {
+        nodes[index].header = 0;
+    }
+    return index;
 }
 
 void BarrierTracker::FreeNode(u32 node) {
@@ -187,7 +176,6 @@ u32 BarrierTracker::InsertNode(const AddressRange& range, u32 root_index) {
         RebalancePostInsert(node_index, root_index);
     }
 
-    root_mask_subtree |= root_bit;
     return 0;
 }
 
@@ -261,7 +249,6 @@ void BarrierTracker::RemoveNode(u32 node_index, u32 root_index) {
     } else {
         // Removing root with no children, mark tree as invalid
         const u64 root_bit = 1ULL << (root_index - 1u);
-        root_mask_subtree &= ~root_bit;
         root_mask_valid &= ~root_bit;
     }
 }

@@ -129,7 +129,7 @@ private:
 
 private:
     u64 root_mask_valid{};
-    u64 root_mask_subtree{};
+    u32 next_node{1};
     std::vector<BarrierTreeNode> nodes;
     std::vector<u32> free;
 };
