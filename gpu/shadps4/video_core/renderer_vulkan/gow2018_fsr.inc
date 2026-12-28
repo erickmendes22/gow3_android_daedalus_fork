@@ -34,7 +34,7 @@ void TemporalUpscaler::GowVelocity(std::span<const VideoCore::ImageId> images) {
 
 bool TemporalUpscaler::GowSpatial110(std::span<const VideoCore::ImageId> images,
                                       u32 x,u32 y,u32 z) {
-    if (!gow_spatial110 || !context || !resources_ready || gow_decoded110 ||
+    if (!gow_spatial110 || (!gsr129 && !context) || !resources_ready || gow_decoded110 ||
         !Gow2018::fuse110(gow_profile,gow_order.next,gow_order.geometry,gow_order.composite,
                           gow_history.last,gow_history.ready,x,y,z) ||
         !gow_uv.id || !gow_depth.id || images.size()!=5 ||
@@ -202,13 +202,13 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
     if (!gow_history.inputs(c,d,m,c == &dst,source,flip)) {
         static unsigned misses{};
         if (++misses <= 3 || misses%300 == 0)
-            std::fprintf(stderr,"GOW2018 FSR fallback color=%d depth=%d velocity=%d ordered=%d\n",
-                         !!c,!!d,!!m,flip == source);
+            std::fprintf(stderr,"GOW2018 %s fallback color=%d depth=%d velocity=%d ordered=%d\n",
+                         std::getenv("GOW2018_GSR2") ? "GSR2" : "FSR",!!c,!!d,!!m,flip == source);
         return;
     }
     const auto [w,h,ow,oh] = gow_profile;
     scheduler.EndRendering();
-    if (!EnsureResources(w,h,ow,oh,false) || !context) {
+    if (!EnsureResources(w,h,ow,oh,false) || (!gsr129 && !context)) {
         failed = true;
         return;
     }
@@ -294,7 +294,8 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
     auto mark109 = [&](u64 id,const char* label) {
         if (timing) timing->Mark(0xF509000000000000ull + id,[label]{return std::string(label);});
     };
-    mark109(1,decoded110 ? "FSR109 input transition" : "FSR109 decode");
+    if (gsr129) mark109(128,decoded110 ? "GSR2 input transition" : "GSR2 decode");
+    else mark109(1,decoded110 ? "FSR109 input transition" : "FSR109 decode");
     const auto general = vk::ImageLayout::eGeneral;
     const auto undefined = vk::ImageLayout::eUndefined;
     const auto display = vk::Image(out.image);
@@ -379,7 +380,7 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
     info.enableSharpening = VK_TRUE;
     info.reset = (gow_used_uv != uv || gow_history.restart(flip,dt)) ? VK_TRUE : VK_FALSE;
     info.frameId = frame_id++;
-    if (Capture106::temporal.load(std::memory_order_relaxed))
+    if (!gsr129 && Capture106::temporal.load(std::memory_order_relaxed))
         std::fprintf(stderr,"GOW107 FSR seq=%llu phase=%u jitter=%.4f,%.4f motion=%s scale=%.1f,%.1f dt=%.2f reset=%d\n",
             (unsigned long long)info.frameId+1,unsigned(n),Halton(n,2)-0.5f,Halton(n,3)-0.5f,
             uv ? "TAA-UV" : "MRT4",scale[0],scale[1],dt,int(info.reset));
@@ -388,6 +389,7 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
     create.maxRenderSize = {w,h};
     create.maxOutputSize = {ow,oh};
     if (!gow_history.dispatch([&] {
+            if (gsr129) return true;
             auto issues = ffxVkPortableValidateUpscaleDispatchInfo(&create,&info);
             // A portable backend can reject a format the Vulkan driver accepts.
             // Only retry before recording, never replay a partially recorded job.
@@ -405,6 +407,9 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
             if (issues) PrintIssues("GOW2018 FSR",issues);
             return !issues;
         }, [&] {
+            if (gsr129) {
+#include "gow129_record.inc"
+            }
             mark109(2,"FSR109 reconstruction");
             gowJobs109 = timing;
             const auto status = ffxVkPortableUpscaleContextRecordDispatch(context,&info);
@@ -412,13 +417,14 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
             return status == FFX_VK_PORTABLE_OK;
         })) {
         if (timing) timing->Resume(previous);
-        std::fprintf(stderr,"GOW2018 FSR dispatch failed, restoring guest presentation\n");
+        std::fprintf(stderr,"GOW2018 temporal dispatch failed, restoring guest presentation\n");
         failed = true;
         return;
     }
     if (packed112) {
         out.capture106 = 0;
-        mark109(5,"FSR109 RCAS10 to HUD");
+        if (gsr129) mark109(131,"GSR2 output to HUD");
+        else mark109(5,"FSR109 RCAS10 to HUD");
         barrier(display,general,general,vk::AccessFlagBits2::eColorAttachmentRead |
             vk::AccessFlagBits2::eColorAttachmentWrite | vk::AccessFlagBits2::eShaderRead);
     } else {
@@ -427,7 +433,7 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
         // color for the guest HUD and the presenter's existing sRGB decode.
         barrier(output,general,vk::ImageLayout::eTransferSrcOptimal,vk::AccessFlagBits2::eTransferRead);
         out.capture106 = Capture106::Save(instance,scheduler,cmd,output,vk::ImageLayout::eTransferSrcOptimal,
-            vk::Format::eR16G16B16A16Sfloat,ow,oh,true,"fsr31",info.frameId+1) ? info.frameId+1 : 0;
+            vk::Format::eR16G16B16A16Sfloat,ow,oh,true,gsr129 ? "gsr2" : "fsr31",info.frameId+1) ? info.frameId+1 : 0;
         mark109(4,"FSR109 FP16 to display");
         barrier(display,undefined,vk::ImageLayout::eTransferDstOptimal,vk::AccessFlagBits2::eTransferWrite);
         vk::ImageBlit region{};
@@ -439,7 +445,7 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
                 vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eColorAttachmentWrite |
                 vk::AccessFlagBits2::eShaderRead);
     }
-    if (frame_id <= 2 || frame_id%300 == 0 || capture112)
+    if (!gsr129 && (frame_id <= 2 || frame_id%300 == 0 || capture112))
         std::fprintf(stderr,"GOW112 FSR direct10=%d capture=%d fused=%d seq=%llu\n",
             int(packed112),int(capture112),int(decoded110),(unsigned long long)frame_id);
     if (timing) timing->Resume(previous);
@@ -447,7 +453,7 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
     gow_hud = address;
     gow_used_uv = uv;
     gow_history.accept(flip,gow_profile);
-    if (frame_id <= 2 || frame_id%300 == 0)
+    if (!gsr129 && (frame_id <= 2 || frame_id%300 == 0))
         std::fprintf(stderr,"GOW2018 FSR dispatch=%llu reset=%d motion=%s input=%ux%u output=%ux%u\n",
                      (unsigned long long)frame_id,int(info.reset),uv ? "TAA-UV" : "MRT4",w,h,ow,oh);
 }

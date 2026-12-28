@@ -267,4 +267,8 @@
     <string name="gow_fsr720p">720p · FSR 3.1 Desempenho (640×360)</string>
     <string name="gow_fsr1080q">1080p · FSR 3.1 Qualidade (1280×720)</string>
     <string name="gow_fsr1080p">1080p · FSR 3.1 Desempenho (960×540)</string>
+    <string name="gow_gsr720q">720p · GSR2 Ultra Qualidade (960×540)</string>
+    <string name="gow_gsr720b">720p · GSR2 Qualidade (854×480)</string>
+    <string name="gow_gsr720e">720p · GSR2 Equilibrado (754×424)</string>
+    <string name="gow_gsr720p">720p · GSR2 Desempenho (640×360)</string>
 </resources>

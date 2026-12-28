@@ -104,7 +104,7 @@
 +            cmd.pipelineBarrier2({.imageMemoryBarrierCount=2,.pImageMemoryBarriers=blit122.data()});
 +        }
          out.capture106 = Capture106::Save(instance,scheduler,cmd,output,vk::ImageLayout::eTransferSrcOptimal,
-             vk::Format::eR16G16B16A16Sfloat,ow,oh,true,"fsr31",info.frameId+1) ? info.frameId+1 : 0;
+             vk::Format::eR16G16B16A16Sfloat,ow,oh,true,gsr129 ? "gsr2" : "fsr31",info.frameId+1) ? info.frameId+1 : 0;
          mark109(4,"FSR109 FP16 to display");
 -        barrier(display,undefined,vk::ImageLayout::eTransferDstOptimal,vk::AccessFlagBits2::eTransferWrite);
 +        if (capture112) {

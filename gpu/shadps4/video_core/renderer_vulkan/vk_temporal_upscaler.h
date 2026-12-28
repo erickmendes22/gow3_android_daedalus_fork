@@ -215,6 +215,18 @@ private:
 
     bool direct112 = false;
     bool EnsureOutput112(u32 w, u32 h);
+    struct Gsr129 {
+        std::array<VideoCore::UniqueImage,4> image;
+        std::array<vk::UniqueImageView,4> view;
+        std::array<vk::UniqueSampler,2> sampler;
+        vk::UniqueDescriptorSetLayout set;
+        vk::UniquePipelineLayout layout;
+        std::array<vk::UniquePipeline,2> pipe;
+        u32 previous{};
+        bool started{};
+    };
+    std::unique_ptr<Gsr129> gsr129;
+    bool InitGsr129(u32 w,u32 h,u32 ow,u32 oh);
     VideoCore::UniqueImage gow_rgb;
     vk::UniqueImageView gow_rgb_view;
     vk::UniqueDescriptorSetLayout gow_decode_set;
@@ -286,6 +298,7 @@ private:
         u32 width = 0, height = 0;
         bool valid = false;
         bool storage112 = false;
+        vk::UniqueImageView storageView129;
         u64 capture106{};
     };
     std::mutex display_mutex;

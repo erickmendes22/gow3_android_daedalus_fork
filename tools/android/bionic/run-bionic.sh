@@ -21,8 +21,19 @@ chip=$("$runtime/bin/kgsl-chip-id" 2>/dev/null || true)
 export GOW3_ANDROID_PORT=1 GOW109_SURFACES=1 GOW109_CACHE=1
 # One immutable selection for both cache warmup and game startup.
 resolution=$(setting render_resolution)
-unset GOW2018_FSR GOW3_RENDER_RES GOW3_OUTPUT_RES GOW2018_FSR_PRESET
+unset GOW129_VIEWPORT GOW2018_GSR2 GOW2018_FSR GOW3_RENDER_RES GOW3_OUTPUT_RES GOW2018_FSR_PRESET
+# Settings predating named presets may still contain pixel dimensions.
+case "$resolution" in
+    854x480|480p) resolution=fsr720b ;;
+    752x424|754x424|424p) resolution=fsr720e ;;
+esac
 selection=$resolution
+case "$selection" in
+    gsr720q|gsr720b|gsr720e|gsr720p)
+        export GOW2018_GSR2=1
+        resolution="fsr${selection#gsr}" ;;
+esac
+profile129=$resolution
 export GOW3_UPSCALER=none GOW3_FSR1=0 GOW3_RCAS=0
 case "$resolution" in
     fsr720q)  resolution=540p; export GOW2018_FSR=1 GOW3_RENDER_RES=960x540 ;;
@@ -35,13 +46,21 @@ esac
 if [ "${GOW2018_FSR:-0}" = 1 ]; then
     # The GOW2018 path consumes guest velocity, not the legacy camera estimator.
     export GOW2018_FSR_PRESET="$selection" GOW3_UPSCALER=fsr3
-    case "$selection" in
+    case "$profile129" in
         fsr720q|fsr720b|fsr720e|fsr720p) export GOW3_SCREEN_W=1280 GOW3_SCREEN_H=720 ;;
         *) export GOW3_SCREEN_W=1920 GOW3_SCREEN_H=1080 ;;
     esac
     export GOW3_OUTPUT_RES="${GOW3_SCREEN_W}x${GOW3_SCREEN_H}"
-    echo "GOW2018 FSR requested $GOW3_RENDER_RES -> $GOW3_OUTPUT_RES"
+    echo "GOW2018 temporal $selection requested $GOW3_RENDER_RES -> $GOW3_OUTPUT_RES"
 fi
+# Native modes have no GOW3_RENDER_RES. Give the guarded sky fix the
+# actual viewport without turning the temporal renderer on.
+case "$resolution" in
+    540p) export GOW129_VIEWPORT=960x540 ;;
+    480p) export GOW129_VIEWPORT=854x480 ;;
+    424p) export GOW129_VIEWPORT=754x424 ;;
+    360p) export GOW129_VIEWPORT=640x360 ;;
+esac
 unset GOW2018_UBWC54 GOW2018_TRAFFIC55 GOW2018_WORK55
 turnip=${GOW3_BIONIC_DRIVER:-auto}
 case "$turnip" in
@@ -143,6 +162,8 @@ if [ "$action" = game ] || [ "$action" = precompile ]; then
         identity=$(sha256sum "$GOW3_VULKAN_DRIVER") || exit 2
         identity="$turnip-${driver_key:-bundled}-$identity"
     fi
+    # Old native pipelines were compiled without the resolution-specific fixes.
+    case "$selection" in 360p|540p) identity="$identity-viewport129" ;; esac
     key=$(printf '%s\n' "$identity" "${selection:-720p}" "${resolution:-720p}" "${GOW3_OUTPUT_RES:-native}" "${level:-0}" | sha256sum)
     key=${key%% *}
     [ "${#key}" = 64 ] || exit 2
@@ -245,12 +266,12 @@ if [ "$action" = game ] || [ "$action" = precompile ]; then
     fi
     render57=$resolution
     unset GOW2018_TILES58 GOW95_SKY_720
-    if [ "${render57:-720p}" = 720p ] || [ "${GOW2018_FSR:-0}" = 1 ]; then
+    if [ "${render57:-720p}" = 720p ] || [ -n "${GOW129_VIEWPORT:-}" ]; then
         export GOW2018_TILES58=1
         export GOW95_SKY_720=1
     fi
     echo "GOW58 tiles=${GOW2018_TILES58:-0}"
-    if [ "${render57:-720p}" = 720p ] || [ "${GOW2018_FSR:-0}" = 1 ]; then
+    if [ "${render57:-720p}" = 720p ] || [ -n "${GOW129_VIEWPORT:-}" ]; then
         export GOW2018_LAYOUT57=1
     fi
     echo "GOW57 schedule=${GOW2018_SCHEDULE57:-0} layout=${GOW2018_LAYOUT57:-0}"

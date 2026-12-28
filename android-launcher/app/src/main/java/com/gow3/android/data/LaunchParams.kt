@@ -80,6 +80,10 @@ internal object LaunchParams {
                 LaunchOption("fsr720p", R.string.gow_fsr720p),
                 LaunchOption("fsr1080q", R.string.gow_fsr1080q),
                 LaunchOption("fsr1080p", R.string.gow_fsr1080p),
+                LaunchOption("gsr720q", R.string.gow_gsr720q),
+                LaunchOption("gsr720b", R.string.gow_gsr720b),
+                LaunchOption("gsr720e", R.string.gow_gsr720e),
+                LaunchOption("gsr720p", R.string.gow_gsr720p),
 
             ),
             defaultValue = "720p",
@@ -135,9 +139,9 @@ internal object LaunchParams {
         // single canonical option without waiting for a game launch to migrate.
         return when (v) {
             "1280x720" -> "720p"
-            "854x480" -> "480p"
+            "854x480", "480p" -> "fsr720b"
             "960x540" -> "540p"
-            "752x424" -> "424p"
+            "752x424", "754x424", "424p" -> "fsr720e"
             "640x360" -> "360p"
             "426x240" -> "240p"
             "800p", "1600x900" -> "900p"

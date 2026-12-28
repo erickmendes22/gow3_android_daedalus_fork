@@ -6,6 +6,8 @@
 #include "video_core/renderer_vulkan/ui_composition.h"
 
 #include "gow2018_decode.h"
+#include "video_core/host_shaders/sgsr2_convert_comp.h"
+#include "video_core/host_shaders/sgsr2_upscale_comp.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -439,6 +441,8 @@ bool TemporalUpscaler::EnsureOutput112(u32 ow, u32 oh) {
     return bool(output_image);
 }
 
+#include "gow129_gsr.inc"
+
 bool TemporalUpscaler::EnsureResources(u32 w, u32 h, u32 ow, u32 oh, bool hdr) {
     // DLSS, like FSR 4, has its own context: no portable FSR 3 context is made.
     const bool use_fsr4 = UseFsr4() || UseDlss();
@@ -491,7 +495,13 @@ bool TemporalUpscaler::EnsureResources(u32 w, u32 h, u32 ow, u32 oh, bool hdr) {
     create_info.maxRenderSize = {w, h};
     create_info.maxOutputSize = {ow, oh};
     // FSR 4 has its own model context (vk_fsr4); the images below are shared.
-    if (!use_fsr4 && !use_taa) {
+    gsr129.reset();
+    if (gow_fsr && std::getenv("GOW2018_GSR2")) {
+        gow_history.drop();
+        if (!InitGsr129(w,h,ow,oh))
+            std::fprintf(stderr,"GOW129 GSR2 unavailable, selecting FSR 3.1\n");
+    }
+    if (!gsr129 && !use_fsr4 && !use_taa) {
         if (const u64 issues = ffxVkPortableValidateUpscaleCreateInfo(&create_info)) {
             PrintIssues("create info", issues);
             return false;
@@ -619,7 +629,7 @@ bool TemporalUpscaler::EnsureResources(u32 w, u32 h, u32 ow, u32 oh, bool hdr) {
         }
         resources_ready = true;
         resources_taa = resources_fsr4 = false;
-        return context != nullptr;
+        return gsr129 || context != nullptr;
     }
     output_view = Check(device.createImageViewUnique({
         .image = vk::Image(output_image),
@@ -2182,7 +2192,8 @@ bool TemporalUpscaler::DisplayOverride(VAddr address, Display& display) {
         it->second.valid = false;
         static u64 shown{};
         if (++shown <= 2 || shown%300 == 0)
-            std::fprintf(stderr,"GOW2018 FSR presenter=%llu output=%ux%u\n",
+            std::fprintf(stderr,gsr129 ? "GOW2018 GSR2 presenter=%llu output=%ux%u\n" :
+                                      "GOW2018 FSR presenter=%llu output=%ux%u\n",
                          (unsigned long long)shown,display.width,display.height);
         return true;
     }

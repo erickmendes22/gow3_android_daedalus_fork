@@ -395,7 +395,9 @@ inline bool sky95(std::vector<W>& code) {
     // Bound each fetch to the image. Reject foreground neighbours and
     // leave the sample alone if none carry a far-plane depth.
     unsigned w=1280,h=720;
-    if (const char* res=std::getenv("GOW3_RENDER_RES"); res && std::getenv("GOW2018_FSR")) {
+    const char* res=std::getenv("GOW129_VIEWPORT");
+    if (!res && std::getenv("GOW2018_FSR")) res=std::getenv("GOW3_RENDER_RES");
+    if (res) {
         if (std::sscanf(res,"%ux%u",&w,&h)!=2 || !((w==1280&&h==720)||(w==754&&h==424) || (w==854&&h==480)||
             (w==960&&h==540)||(w==640&&h==360))) return false;
     }

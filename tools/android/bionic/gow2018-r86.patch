@@ -184,7 +184,7 @@
      struct MetaDataInfo {
 --- a/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
 +++ b/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
-@@ -35,7 +35,15 @@
+@@ -35,7 +35,18 @@
          request.resources.levels != 1 || cached.resources.levels != 1 ||
          request.resources.layers != 1 || cached.resources.layers != 1 ||
          request.props.is_block || cached.props.is_block || request.props.is_depth || cached.props.is_depth ||
@@ -193,8 +193,11 @@
 +          ((std::getenv("GOW2018_FSR") || std::getenv("GOW109_SURFACES")) && ((request.size.width == 960 && request.size.height == 540) ||
 +           (request.size.width == 754 && request.size.height == 424) || (request.size.width == 854 && request.size.height == 480) ||
 +           (request.size.width == 480 && request.size.height == 270) || (request.size.width == 377 && request.size.height == 212) || (request.size.width == 427 && request.size.height == 240) ||
-+           (request.size.width == 320 && request.size.height == 180) || (request.size.width == 120 && request.size.height == 68) ||
-+           (request.size.width == 95 && request.size.height == 53) || (request.size.width == 107 && request.size.height == 60) || (request.size.width == 80 && request.size.height == 45))) ||
++           (request.size.width == 320 && request.size.height == 180) ||
++           ((request.size.width == 213 || request.size.width == 214) && request.size.height == 120) ||
++           ((request.size.width == 188 || request.size.width == 189) && request.size.height == 106) ||
++           (request.size.width == 240 && request.size.height == 135) || (request.size.width == 120 && (request.size.height == 67 || request.size.height == 68)) ||
++           ((request.size.width == 94 || request.size.width == 95) && request.size.height == 53) || ((request.size.width == 106 || request.size.width == 107) && request.size.height == 60) || (request.size.width == 80 && request.size.height == 45))) ||
 +          (request.size.width == 512 && request.size.height == 288) ||
 +          (request.size.width == 128 && request.size.height == 72) ||
 +          (request.size.width == 1280 && request.size.height == 720) ||
