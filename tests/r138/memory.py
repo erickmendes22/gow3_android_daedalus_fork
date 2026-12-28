@@ -59,13 +59,14 @@ for total, override, expected in [
     ('7600000','','8'), ('9437184','','8'), ('9437185','','12'),
     ('11600000','','12'), ('13631488','','12'), ('13631489','','stock'),
     ('0','','stock'), ('','','stock'), ('bad','','stock'),
-    ('7600000','stock','stock'), ('16000000','8','8'), ('7600000','12','12')
+    ('7600000','stock','8'), ('16000000','8','stock'), ('7600000','12','8'),
+    ('11600000','8','12')
 ]:
     (out/'meminfo').write_text(f'MemTotal: {total} kB\nSwapTotal: 8000000 kB\n')
-    code = 'setting(){ echo auto; }\n'+selection.replace('/proc/meminfo','./meminfo')+'echo "$GOW138_RAM_PROFILE"'
+    code = 'setting(){ echo 12; }\n'+selection.replace('/proc/meminfo','./meminfo')+'echo "$GOW138_RAM_PROFILE"'
     result = sp.check_output(['sh','-eu','-c',code],cwd=out,text=True,
                              env=dict(os.environ,GOW138_RAM_PROFILE=override)).splitlines()[-1]
     assert result==expected,(total,override,result)
     args={'8':'512 128 2','12':'768 256 4','stock':'0 512 6'}[expected]
     sp.run([out/'ram',*args.split()],env=dict(os.environ,GOW138_RAM_PROFILE=result),check=True)
-print('12 selections, staging hysteresis, driver pressure and worker caps passed')
+print('13 automatic selections, staging hysteresis, driver pressure and worker caps passed')
