@@ -149,7 +149,10 @@ struct PageManager::Impl {
             }
 
             // Only start a new range if the page must be (un)protected
-            if ((new_count == 0 && !track) || (new_count == 1 && track)) {
+            // A pending readback already blocks writes. Its final release
+            // restores permissions from the updated write watcher count.
+            if ((is_read || state.num_read_watchers == 0) &&
+                ((new_count == 0 && !track) || (new_count == 1 && track))) {
                 if (range_bytes == 0) {
                     // Start a new potential range
                     range_begin = page;
@@ -219,7 +222,10 @@ struct PageManager::Impl {
             }
 
             // If the page must be (un)protected
-            if ((new_count == 0 && !track) || (new_count == 1 && track)) {
+            // A pending readback already blocks writes. Its final release
+            // restores permissions from the updated write watcher count.
+            if ((is_read || state.num_read_watchers == 0) &&
+                ((new_count == 0 && !track) || (new_count == 1 && track))) {
                 if (range_bytes == 0) {
                     // Start a new potential range
                     range_begin = base_page + page;

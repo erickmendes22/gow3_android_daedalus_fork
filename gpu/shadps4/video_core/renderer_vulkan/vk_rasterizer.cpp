@@ -775,13 +775,18 @@ void Rasterizer::DrainDrawPipe(u32 reason, u32 line, const char* function) {
     if (!draw_pipe || !OnStageA()) {
         return;
     }
+    static const bool park126 = [] {
+        const char* value = std::getenv("GOW126_PARK_IB");
+        return value && value[0] == '1' && !value[1];
+    }();
+    const bool indirect = park126 && reason == static_cast<u32>(AmdGpu::PM4ItOpcode::IndirectBuffer);
     static const bool stats = std::getenv("GOW3_FRAME_STATS") != nullptr;
     if (!stats) {
-        draw_pipe->Drain(reason);
+        draw_pipe->Drain(reason, indirect);
         return;
     }
     const u64 before = draw_pipe->drain_cycles;
-    draw_pipe->Drain(reason);
+    draw_pipe->Drain(reason, indirect);
     if (const u64 waited = draw_pipe->drain_cycles - before) {
         drain_sites[function][line] += waited;
     }

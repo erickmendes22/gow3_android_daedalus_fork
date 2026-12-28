@@ -79,8 +79,18 @@ public:
     }
 
     /// Stage A: hands the packet from Begin() to stage B.
+    template<bool compact = true>
     void Commit(u32 payload_size) {
-        reinterpret_cast<Header*>(ring.get() + head % Capacity)->payload = payload_size;
+        auto* header = reinterpret_cast<Header*>(ring.get() + head % Capacity);
+        // PostDraw reserves an upper bound before discovering shared user data.
+        // Publish only aligned bytes written. Sentinel commits retain their slot.
+        if constexpr (compact) {
+            if (payload_size <= pending_size - sizeof(Header)) {
+                pending_size = Align(payload_size + sizeof(Header));
+                header->size = pending_size;
+            }
+        }
+        header->payload = payload_size;
         head += pending_size;
         published.store(head, std::memory_order_seq_cst);
         ++packets;
@@ -104,7 +114,7 @@ public:
     std::array<u64, NumReasons> cycles_by_reason{};
 
     /// Stage A: waits until stage B has run every committed packet.
-    void Drain(u32 reason = ReasonRasterizer) {
+    void Drain(u32 reason = ReasonRasterizer, bool indirect = false) {
         if (consumed.load(std::memory_order_acquire) == head) {
             return;
         }

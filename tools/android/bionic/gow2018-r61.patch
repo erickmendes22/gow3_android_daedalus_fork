@@ -329,7 +329,7 @@ new file mode 100644
 index 0000000..c112e85
 --- /dev/null
 +++ b/gpu/shadps4/video_core/renderer_vulkan/gow61_desc.h
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,87 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +#pragma once
 +#include <array>
@@ -372,6 +372,16 @@ index 0000000..c112e85
 +        if(!valid||!count||count!=defs.size()){clear();return {};}
 +        Delta d;
 +        d.mask=0;d.comparable=compatible;
++        // A different layout requires every write. Avoid walking bindings
++        // whose equality cannot affect the mask.
++        if (!compatible) {
++            d.mask = count == 64 ? ~uint64_t{} : (uint64_t{1} << count) - 1;
++            std::copy_n(trial.begin(),words,key.begin());
++            std::copy_n(end.begin(),count+1,old_end.begin());
++            std::copy(defs.begin(),defs.end(),old_layout.begin());
++            old_count=count;
++            return d;
++        }
 +        bool same_shape=compatible;
 +        unsigned changed_words=0;
 +        for(unsigned i=0;i<count;++i) {

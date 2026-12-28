@@ -2,10 +2,11 @@
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_draw_pipe.h
 @@ -115,6 +115,16 @@
          for (u32 spins = 0; consumed.load(std::memory_order_acquire) != head; ++spins) {
-             if (spins < 4096) {
+-            if (spins < 4096) {
++            if (spins < (indirect ? 256u : 4096u)) {
                  COMMON_CPU_RELAX();
-+            } else if (reason == ReasonRasterizer) {
-+                // Long OnSubmit drain. Append a private FIFO marker after the
++            } else if (indirect || reason == ReasonRasterizer) {
++                // OnSubmit or indirect buffer. Append a FIFO marker after the
 +                // last packet, so B only has to notify once per long drain.
 +                const auto seen = completion.load(std::memory_order_relaxed);
 +                Begin(0);

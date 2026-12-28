@@ -62,7 +62,7 @@ int main(){
         }
         calls=0;
         contiguous<true,false>(0,64);
-        if(hole<64) assert(calls>0);
+        assert(calls==(hole<64 ? 1u : 0u));
         for(unsigned j=0;j<64;++j){
             assert(cached_pages[j].num_write_watchers==1);
             assert(actual[j]==cached_pages[j].Perms());
@@ -91,6 +91,7 @@ int main(){
         check();
 
         if(i<2){
+            assert(calls==0);
             contiguous<false,true>(0,64);
             for(auto& x:expected)--x.num_read_watchers;
             check();
