@@ -28,21 +28,23 @@ Semaphore::Semaphore(const Instance& instance_) : instance{instance_} {
 
 Semaphore::~Semaphore() = default;
 
+// Both a counter query and a successful timeline wait prove a lower
+// bound. A racing publisher may already have observed a higher value.
+static void Publish130(std::atomic<u64>& completed, u64 value) {
+    u64 known = completed.load(std::memory_order_relaxed);
+    while (known < value &&
+           !completed.compare_exchange_weak(known, value, std::memory_order_release,
+                                             std::memory_order_relaxed)) {}
+}
+
 void Semaphore::Refresh() {
-    u64 this_tick{};
-    u64 counter{};
-    do {
-        this_tick = gpu_tick.load(std::memory_order_acquire);
-        auto [counter_result, cntr] = instance.GetDevice().getSemaphoreCounterValue(*semaphore);
-        ASSERT_MSG(counter_result == vk::Result::eSuccess,
-                   "Failed to get master semaphore value: {} completed={} next={}",
-                   vk::to_string(counter_result), this_tick, CurrentTick());
-        counter = cntr;
-        if (counter < this_tick) {
-            return;
-        }
-    } while (!gpu_tick.compare_exchange_weak(this_tick, counter, std::memory_order_release,
-                                             std::memory_order_relaxed));
+    auto [result, counter] = instance.GetDevice().getSemaphoreCounterValue(*semaphore);
+    if (result != vk::Result::eSuccess) {
+        ASSERT_MSG(false, "Failed to get master semaphore value: {} completed={} next={}",
+                   vk::to_string(result), KnownGpuTick(), CurrentTick());
+        return;
+    }
+    Publish130(gpu_tick, counter);
 }
 
 void Semaphore::Wait(u64 tick) {
@@ -72,7 +74,7 @@ void Semaphore::Wait(u64 tick) {
                    vk::to_string(result), tick, gpu_tick.load(), CurrentTick());
         return;
     }
-    Refresh();
+    Publish130(gpu_tick, tick);
 }
 
 } // namespace Vulkan

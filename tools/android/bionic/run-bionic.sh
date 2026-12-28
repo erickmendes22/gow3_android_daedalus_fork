@@ -153,6 +153,13 @@ if { [ "$action" = game ] || [ "$action" = precompile ]; } && [ "$turnip" = cust
 fi
 export GOW3_ANDROID_INPUT=1 GOW3_PAD_FILE="$base/android-pad.state" GOW3_PAD_QUIET=1
 export GOW3_IME_FILE="$base/ime.request" GOW3_AUDIO_FIFO="$base/audio.fifo"
+# Enable only on supported Turnip devices in PipelineCache. Keep the same
+# recipe path under a distinct cache key for game and offline preparation.
+case "$(setting gow2018_ubo)" in
+    0) export GOW3_UBO=0 ;;
+    1) export GOW3_UBO=1 ;;
+    *) export GOW3_UBO=2 ;;
+esac
 # R106: all persistent GPU data, including native and offline preparation.
 if [ "$action" = game ] || [ "$action" = precompile ]; then
     if [ "$turnip" = system ]; then
@@ -164,6 +171,7 @@ if [ "$action" = game ] || [ "$action" = precompile ]; then
     fi
     # Old native pipelines were compiled without the resolution-specific fixes.
     case "$selection" in 360p|540p) identity="$identity-viewport129" ;; esac
+    identity="$identity-gow130-ubo${GOW3_UBO:-2}"
     key=$(printf '%s\n' "$identity" "${selection:-720p}" "${resolution:-720p}" "${GOW3_OUTPUT_RES:-native}" "${level:-0}" | sha256sum)
     key=${key%% *}
     [ "${#key}" = 64 ] || exit 2

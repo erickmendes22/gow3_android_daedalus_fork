@@ -1,0 +1,523 @@
+diff --git a/gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.cpp b/gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.cpp
+index 494e967..50b3e9a 100644
+--- a/gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.cpp
++++ b/gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.cpp
+@@ -811,9 +811,13 @@ void EmitContext::DefinePushDataBlock() {
+ }
+
+ EmitContext::BufferSpv EmitContext::DefineBuffer(bool is_written, bool is_coherent, u32 elem_shift,
+-                                                 BufferType buffer_type, Id data_type) {
+-    // Define array type.
+-    const Id record_array_type{TypeRuntimeArray(data_type)};
++                                                 BufferType buffer_type, Id data_type,
++                                                 u32 uniform_bytes) {
++    // Uniform buffers use fixed-length arrays with standard uniform-buffer layout.
++    const bool uniform = uniform_bytes != 0;
++    const Id record_array_type{
++        uniform ? TypeArray(data_type, ConstU32(uniform_bytes >> elem_shift))
++                : TypeRuntimeArray(data_type)};
+     // Define block struct type. Don't perform decorations twice on the same Id.
+     const Id struct_type{TypeStruct(record_array_type)};
+     if (std::ranges::find(buf_type_ids, record_array_type.value, &Id::value) ==
+@@ -825,15 +829,16 @@ EmitContext::BufferSpv EmitContext::DefineBuffer(bool is_written, bool is_cohere
+         buf_type_ids.push_back(record_array_type);
+     }
+     // Define buffer binding interface.
+-    constexpr auto storage_class = spv::StorageClass::StorageBuffer;
++    const auto storage_class =
++        uniform ? spv::StorageClass::Uniform : spv::StorageClass::StorageBuffer;
+     const Id struct_pointer_type{TypePointer(storage_class, struct_type)};
+     const Id pointer_type = TypePointer(storage_class, data_type);
+     const Id id{AddGlobalVariable(struct_pointer_type, storage_class)};
+     Decorate(id, spv::Decoration::Binding, binding.unified);
+     Decorate(id, spv::Decoration::DescriptorSet, 0U);
+-    if (!is_written) {
++    if (!uniform && !is_written) {
+         Decorate(id, spv::Decoration::NonWritable);
+-    } else if (is_coherent) {
++    } else if (is_written && is_coherent) {
+         // The guest V# MTYPE marks this buffer as shared between invocations;
+         // Coherent forbids caching its accesses in registers across barriers.
+         Decorate(id, spv::Decoration::Coherent);
+@@ -858,7 +863,8 @@ EmitContext::BufferSpv EmitContext::DefineBuffer(bool is_written, bool is_cohere
+         Name(id, "ssbo_shmem");
+         break;
+     default:
+-        Name(id, fmt::format("ssbo_{}", binding.buffer));
++        Name(id, uniform ? fmt::format("ubo_{}", binding.buffer)
++                         : fmt::format("ssbo_{}", binding.buffer));
+         break;
+     }
+     interfaces.push_back(id);
+@@ -883,6 +889,9 @@ void EmitContext::DefineBuffers() {
+         }
+
+         // Define aliases depending on the shader usage.
++        const u8 uniform_log2 = UniformBufferSizeLog2(
++            profile, info, desc, buf_sharp, static_cast<u32>(buffers.size()));
++        const u32 uniform = uniform_log2 ? 1u << uniform_log2 : 0;
+         auto& spv_buffer = buffers.emplace_back(binding.buffer++, desc.buffer_type);
+         if (True(desc.used_types & IR::Type::U64)) {
+             spv_buffer.Alias(PointerType::U64) =
+@@ -890,11 +899,13 @@ void EmitContext::DefineBuffers() {
+         }
+         if (True(desc.used_types & IR::Type::U32)) {
+             spv_buffer.Alias(PointerType::U32) =
+-                DefineBuffer(desc.is_written, is_coherent, 2, desc.buffer_type, U32[1]);
++                DefineBuffer(desc.is_written, is_coherent, 2, desc.buffer_type, U32[1],
++                             uniform);
+         }
+         if (True(desc.used_types & IR::Type::F32)) {
+             spv_buffer.Alias(PointerType::F32) =
+-                DefineBuffer(desc.is_written, is_coherent, 2, desc.buffer_type, F32[1]);
++                DefineBuffer(desc.is_written, is_coherent, 2, desc.buffer_type, F32[1],
++                             uniform);
+         }
+         if (True(desc.used_types & IR::Type::U16)) {
+             spv_buffer.Alias(PointerType::U16) =
+diff --git a/gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.h b/gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.h
+index a4da2b5..6b98f09 100644
+--- a/gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.h
++++ b/gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.h
+@@ -424,7 +424,7 @@ private:
+                                     bool output, bool loaded = false, bool array = false);
+
+     BufferSpv DefineBuffer(bool is_written, bool is_coherent, u32 elem_shift,
+-                           BufferType buffer_type, Id data_type);
++                           BufferType buffer_type, Id data_type, u32 uniform_bytes = 0);
+
+     Id DefineFloat32ToUfloatM5(u32 mantissa_bits, std::string_view name);
+     Id DefineUfloatM5ToFloat32(u32 mantissa_bits, std::string_view name);
+diff --git a/gpu/shadps4/shader_recompiler/info.h b/gpu/shadps4/shader_recompiler/info.h
+index 6b9b819..85bb34b 100644
+--- a/gpu/shadps4/shader_recompiler/info.h
++++ b/gpu/shadps4/shader_recompiler/info.h
+@@ -16,6 +16,7 @@
+ #include "shader_recompiler/ir/reg.h"
+ #include "shader_recompiler/ir/type.h"
+ #include "shader_recompiler/params.h"
++#include "shader_recompiler/profile.h"
+ #include "shader_recompiler/resource.h"
+ #include "shader_recompiler/runtime_info.h"
+
+@@ -266,4 +267,35 @@ struct Info : InfoPersistent {
+ };
+ DECLARE_ENUM_FLAG_OPERATORS(Info::ReadConstType);
+
++// Adapted from Alpish08/gow3_android_daedalus_fork 8290c9f and 728e8b5,
++// and erickmendes22/gow3_android_daedalus_fork b93225e. No MSAA changes.
++// Match the SPIR-V, permutation, descriptor layout and R120 fast lookup.
++inline u8 UniformBufferSizeLog2(const Profile& profile, const Info& info,
++                               const BufferResource& desc, AmdGpu::Buffer sharp, u32 index) {
++    const bool stage_enabled = (profile.uniform_buffer_level >= 1 && info.sw_stage == SwStage::Vertex) ||
++                               (profile.uniform_buffer_level >= 2 && info.sw_stage == SwStage::Fragment);
++    constexpr auto allowed = IR::Type::U32 | IR::Type::F32;
++    if (!stage_enabled || index >= profile.uniform_buffer_slots || !sharp || !sharp.base_address ||
++        desc.buffer_type != BufferType::Guest || desc.is_written || desc.is_formatted ||
++        desc.used_types == IR::Type::Void || True(desc.used_types & ~allowed)) {
++        return 0;
++    }
++    // Keep the exact modules used by the sky recovery and fixed MRT rewrites.
++    switch (info.pgm_hash) {
++    case 0xa78f6982: case 0x29d05fd1:
++    case 0xc313f335: case 0xaeb06794: case 0xe0e41f5d:
++    case 0x22304504: case 0x4d59bde3: case 0xf2da155f:
++        return 0;
++    }
++    // Two fixed declarations bound permutation growth. Only the actual
++    // guest subrange, including the alignment prefix, is exposed to Vulkan.
++    const u64 size = sharp.GetSize();
++    const u32 alignment = profile.uniform_buffer_alignment;
++    if (!size || size > 65536 || !alignment || alignment > 256) return 0;
++    const u64 required = size + alignment - 1;
++    const u8 exponent = required <= 4096 ? 12 : 16;
++    const u32 bytes = 1u << exponent;
++    return required <= bytes && bytes <= profile.uniform_buffer_max_range ? exponent : 0;
++}
++
+ } // namespace Shader
+diff --git a/gpu/shadps4/shader_recompiler/profile.h b/gpu/shadps4/shader_recompiler/profile.h
+index 9d64a35..0d62180 100644
+--- a/gpu/shadps4/shader_recompiler/profile.h
++++ b/gpu/shadps4/shader_recompiler/profile.h
+@@ -14,6 +14,10 @@ struct Profile {
+     u32 supported_spirv{0x00010000};
+     u32 subgroup_size{};
+     u32 sparse_page_shift{};
++    u32 uniform_buffer_max_range{};
++    u32 uniform_buffer_alignment{};
++    u32 uniform_buffer_slots{};
++    u8 uniform_buffer_level{};
+     bool support_int8{};
+     bool support_int16{};
+     bool support_int64{};
+diff --git a/gpu/shadps4/shader_recompiler/specialization.h b/gpu/shadps4/shader_recompiler/specialization.h
+index 0769a45..eab6652 100644
+--- a/gpu/shadps4/shader_recompiler/specialization.h
++++ b/gpu/shadps4/shader_recompiler/specialization.h
+@@ -30,11 +30,13 @@ struct BufferSpecialization {
+     u32 num_format : 4;
+     u32 index_stride : 2;
+     u32 element_size : 2;
++    u8 uniform_buffer_size_log2{};
+     AmdGpu::CompMapping dst_select{};
+     AmdGpu::NumberConversion num_conversion{};
+
+     bool operator==(const BufferSpecialization& other) const {
+-        return stride == other.stride && is_formatted == other.is_formatted &&
++        return uniform_buffer_size_log2 == other.uniform_buffer_size_log2 &&
++               stride == other.stride && is_formatted == other.is_formatted &&
+                swizzle_enable == other.swizzle_enable && add_tid_enable == other.add_tid_enable &&
+                (!is_formatted ||
+                 (data_format == other.data_format && num_format == other.num_format &&
+@@ -133,7 +135,7 @@ struct StageSpecialization {
+     // normal search handles changes in presence and its asymmetric rules
+     // for unbound descriptors, including the no-bindings case.
+     bool MatchesBound120(const Info& current, const RuntimeInfo& rt,
+-                         const Backend::Bindings& bindings) const {
++                         const Backend::Bindings& bindings, const Profile& profile) const {
+         if (info != &current || (current.sw_stage != SwStage::Fragment &&
+                                  current.sw_stage != SwStage::Compute) ||
+             current.has_fetch_shader || fetch_shader_data || !vs_attribs.empty() ||
+@@ -150,6 +152,7 @@ struct StageSpecialization {
+             if (!sharp) continue;
+             BufferSpecialization value{};
+             BufferFields120(value, desc, sharp);
++            value.uniform_buffer_size_log2 = UniformBufferSizeLog2(profile, current, desc, sharp, i);
+             if (value != buffers[i]) return false;
+         }
+         for (size_t i = 0; i < images.size(); ++i) {
+@@ -193,8 +196,9 @@ struct StageSpecialization {
+                          });
+         }
+         u32 binding{};
+-        ForEachSharp(binding, buffers, info->buffers, [](auto& spec, const auto& desc, auto sharp) {
++        ForEachSharp(binding, buffers, info->buffers, [&](auto& spec, const auto& desc, auto sharp) {
+             BufferFields120(spec,desc,sharp);
++            spec.uniform_buffer_size_log2 = UniformBufferSizeLog2(profile_, *info, desc, sharp, binding - 1);
+         });
+         ForEachSharp(binding, images, info->images, [this](auto& spec, const auto& desc, auto sharp) {
+             ImageFields120(spec,desc,sharp,*info);
+@@ -280,6 +284,9 @@ struct StageSpecialization {
+
+         u32 binding{};
+         for (u32 i = 0; i < buffers.size(); i++) {
++            if (buffers[i].uniform_buffer_size_log2 != other.buffers[i].uniform_buffer_size_log2) {
++                return false;
++            }
+             if (other.bitset[binding++] && buffers[i] != other.buffers[i]) {
+                 return false;
+             }
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+index 6b9039d..2cdcdf4 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+@@ -60,7 +60,23 @@ GraphicsPipeline::GraphicsPipeline(
+     const auto started = Clock::now();
+     const vk::Device device = instance.GetDevice();
+     std::ranges::copy(infos, stages.begin());
+-    BuildDescSetLayout(preloading);
++    if (!preloading && profile.uniform_buffer_level) {
++        for (const auto* stage : stages) {
++            if (!stage) {
++                continue;
++            }
++            auto& mask = sdata.uniform_buffer_masks[u32(stage->sw_stage)];
++            const u32 slots = std::min<u32>(profile.uniform_buffer_slots, stage->buffers.size());
++            for (u32 i = 0; i < slots; ++i) {
++                const auto& desc = stage->buffers[i];
++                if (Shader::UniformBufferSizeLog2(profile, *stage, desc, desc.GetSharp(*stage), i)) {
++                    mask |= u16{1} << i;
++                }
++            }
++        }
++    }
++    uniform_buffer_masks = sdata.uniform_buffer_masks;
++    BuildDescSetLayout();
+     const auto debug_str = GetDebugString();
+
+     const vk::PushConstantRange push_constants = {
+@@ -632,7 +648,7 @@ template void GraphicsPipeline::GetVertexInputs(
+     VertexInputs<vk::VertexInputBindingDivisorDescriptionEXT>& divisors,
+     VertexInputs<AmdGpu::Buffer>& guest_buffers, u32 step_rate_0, u32 step_rate_1) const;
+
+-void GraphicsPipeline::BuildDescSetLayout(bool preloading) {
++void GraphicsPipeline::BuildDescSetLayout() {
+     boost::container::small_vector<vk::DescriptorSetLayoutBinding, 32> bindings;
+     u32 binding{};
+
+@@ -641,13 +657,13 @@ void GraphicsPipeline::BuildDescSetLayout(bool preloading) {
+             continue;
+         }
+         const auto stage_bit = LogicalStageToStageBit[u32(stage->sw_stage)];
+-        for (const auto& buffer : stage->buffers) {
+-            const auto sharp =
+-                preloading ? AmdGpu::Buffer{}
+-                           : buffer.GetSharp(*stage); // See for the comment in compute PL creation
++        const auto uniform_mask = UniformBufferMask(stage->sw_stage);
++        for (size_t i = 0; i < stage->buffers.size(); ++i) {
++            const bool uniform = i < 16 && ((uniform_mask >> i) & 1);
+             bindings.push_back({
+                 .binding = binding++,
+-                .descriptorType = vk::DescriptorType::eStorageBuffer,
++                .descriptorType = uniform ? vk::DescriptorType::eUniformBuffer
++                                          : vk::DescriptorType::eStorageBuffer,
+                 .descriptorCount = 1,
+                 .stageFlags = stage_bit,
+             });
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h
+index 229aabc..698b7bf 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h
+@@ -81,6 +81,7 @@ public:
+         std::vector<u32> tcs{};
+         std::vector<u32> tes{};
+         std::vector<u32> fragment{};
++        std::array<u16, MaxShaderStages> uniform_buffer_masks{};
+
+         void Serialize(Serialization::Archive& ar) const;
+         bool Deserialize(Serialization::Archive& ar);
+@@ -109,6 +110,10 @@ public:
+         return key;
+     }
+
++    u16 UniformBufferMask(Shader::SwStage stage) const {
++        return uniform_buffer_masks[u32(stage)];
++    }
++
+     /// gow3: second draw squaring a self-scaled MIN/MAX blend, or null (vk_blend_rewrite.h).
+     vk::Pipeline Single59() const noexcept { return *single59; }
+
+@@ -124,10 +129,11 @@ public:
+                          u32 step_rate_1) const;
+
+ private:
+-    void BuildDescSetLayout(bool preloading);
++    void BuildDescSetLayout();
+
+ private:
+     GraphicsPipelineKey key;
++    std::array<u16, MaxShaderStages> uniform_buffer_masks{};
+     std::optional<const Shader::Gcn::FetchShaderData> fetch_shader{};
+     vk::UniquePipeline square_pipeline, single59;
+ };
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_instance.h b/gpu/shadps4/video_core/renderer_vulkan/vk_instance.h
+index f14e493..7e4d68d 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_instance.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_instance.h
+@@ -3,6 +3,7 @@
+
+ #pragma once
+
++#include <algorithm>
+ #include <span>
+ #include <unordered_map>
+
+@@ -385,6 +386,19 @@ public:
+         return properties.limits.minUniformBufferOffsetAlignment;
+     }
+
++    bool HasStandardUniformBufferLayout() const {
++        return vk12_features.uniformBufferStandardLayout;
++    }
++
++    u32 MaxUniformBufferRange() const {
++        return properties.limits.maxUniformBufferRange;
++    }
++
++    u32 MaxGraphicsUniformBufferSlots() const {
++        return std::min({12u, properties.limits.maxPerStageDescriptorUniformBuffers,
++                         properties.limits.maxDescriptorSetUniformBuffers / 2});
++    }
++
+     /// Returns the minimum required alignment for storage buffers
+     vk::DeviceSize StorageMinAlignment() const {
+         return properties.limits.minStorageBufferOffsetAlignment;
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+index 4116025..e1874f7 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+@@ -477,6 +477,20 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
+       desc_heap{instance, scheduler.GetWorkSemaphore(), DescriptorHeapSizes} {
+     sel.regs = &liverpool->regs;
+     const auto& vk12_props = instance.GetVk12Properties();
++    u8 uniform_buffer_level = 0;
++#ifdef __ANDROID__
++    if (instance.GetDriverID() == vk::DriverId::eMesaTurnip &&
++        instance.HasStandardUniformBufferLayout() &&
++        instance.MaxGraphicsUniformBufferSlots() && instance.MaxUniformBufferRange() >= 4096 &&
++        std::max(instance.UniformMinAlignment(), instance.StorageMinAlignment()) <= 256) {
++        const char* level = std::getenv("GOW3_UBO");
++        if (level && level[0] >= '0' && level[0] <= '2' && level[1] == '\0') {
++            uniform_buffer_level = static_cast<u8>(level[0] - '0');
++        }
++    }
++    std::printf("GOW130 Turnip uniform buffers: level=%u (0=off, 1=vertex, 2=vertex+fragment)\n",
++                unsigned(uniform_buffer_level));
++#endif
+     profile = Shader::Profile{
+         .max_viewport_width = instance.GetMaxViewportWidth(),
+         .max_viewport_height = instance.GetMaxViewportHeight(),
+@@ -484,6 +498,15 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
+         .supported_spirv = SpirvVersion1_6,
+         .subgroup_size = instance.SubgroupSize(),
+         .sparse_page_shift = sparse_page_shift,
++        .uniform_buffer_max_range = uniform_buffer_level
++                                        ? std::min(instance.MaxUniformBufferRange(), 65536u)
++                                        : 0,
++        .uniform_buffer_alignment = uniform_buffer_level
++                                        ? static_cast<u32>(std::max(instance.UniformMinAlignment(),
++                                                                    instance.StorageMinAlignment()))
++                                        : 0,
++        .uniform_buffer_slots = uniform_buffer_level ? instance.MaxGraphicsUniformBufferSlots() : 0,
++        .uniform_buffer_level = uniform_buffer_level,
+         .support_int8 = instance.IsShaderInt8Supported(),
+         .support_int16 = instance.IsShaderInt16Supported(),
+         .support_int64 = instance.IsShaderInt64Supported(),
+@@ -1522,7 +1545,7 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage
+         const auto& last = program->modules[program->last_used];
+         if (program->direct_cooldown) {
+             --program->direct_cooldown;
+-        } else if (last.module && last.spec.MatchesBound120(info, runtime_info, binding)) {
++        } else if (last.module && last.spec.MatchesBound120(info, runtime_info, binding, profile)) {
+             program->direct_misses = 0;
+             info.AddBindings(binding);
+             return std::make_tuple(&info, last.module, last.spec.fetch_shader_data,
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
+index 8cabf22..7c17470 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
+@@ -40,12 +40,12 @@ namespace Serialization {
+ /* You should increment versions below once corresponding serialization scheme is changed. */
+ // Cached SPIR-V and descriptor layouts depend on the active Vulkan paths.
+ static u32 GowShaderVersion() {
+-    return (EmulatorSettings.gow_image_tables ? 124u + 4u * EmulatorSettings.gow_compute_tables : 120u) +
++    return (EmulatorSettings.gow_image_tables ? 144u + 4u * EmulatorSettings.gow_compute_tables : 140u) +
+            u32(EmulatorSettings.IsDirectMemoryAccessEnabled()) +
+            2u * u32(Shader::gow_r64_image_atomics);
+ }
+-static constexpr u32 ShaderMetaVersion = 10u; // gow3: ImageResource::needs_native
+-static constexpr u32 PipelineKeyVersion = 11u; // gow3: Info layout (ImageResource::needs_native)
++static constexpr u32 ShaderMetaVersion = 11u; // R130 buffer specialization
++static constexpr u32 PipelineKeyVersion = 12u; // R130 graphics UBO masks
+ } // namespace Serialization
+
+ #include "gow59_vertex.h"
+@@ -761,6 +761,7 @@ void GraphicsPipeline::SerializationSupport::Serialize(Serialization::Archive& a
+     sdata.Write(multisampling);
+     sdata.Write(tcs);
+     sdata.Write(tes);
++    sdata.Write(uniform_buffer_masks.data(), sizeof(uniform_buffer_masks));
+ }
+
+ bool GraphicsPipeline::SerializationSupport::Deserialize(Serialization::Archive& ar) {
+@@ -772,6 +773,7 @@ bool GraphicsPipeline::SerializationSupport::Deserialize(Serialization::Archive&
+     sdata.Read(multisampling);
+     sdata.Read(tcs);
+     sdata.Read(tes);
++    sdata.Read(uniform_buffer_masks.data(), sizeof(uniform_buffer_masks));
+     return true;
+ }
+
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+index 22ebd5b..ac3b15d 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -2416,6 +2416,11 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
+     // Bind resource buffers and textures.
+     Shader::Backend::Bindings binding{};
+     push_data = MakeUserData(Regs());
++    const auto uniform_mask = [pipeline](const Shader::Info& stage) -> u16 {
++        return pipeline->IsCompute()
++                   ? 0
++                   : static_cast<const GraphicsPipeline*>(pipeline)->UniformBufferMask(stage.sw_stage);
++    };
+     if (!HelperEligible(pipeline)) {
+         ++helper_serial;
+         for (const auto* stage : pipeline->GetStages()) {
+@@ -2426,7 +2431,7 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
+                               stage->samplers.size());
+             stage->PushUd(binding, push_data);
+             const PreparedStage* prepared = FindPreparedStage(*stage);
+-            BindBuffers(*stage, prepared, binding, push_data, set_write_index);
++            BindBuffers(*stage, prepared, uniform_mask(*stage), binding, push_data, set_write_index);
+             BindTextures(*stage, prepared, binding, set_write_index, needs_barrier);
+             uses_dma |= stage->uses_dma;
+         }
+@@ -2470,7 +2475,8 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
+         bind_helper.Fork(&RunTextureTask, this);
+         for (u32 i = 0; i < task.count; ++i) {
+             auto& stage = buffer_stages[i];
+-            BindBuffers(*stage.info, stage.prepared, stage.binding, push_data, stage.write_index);
++            BindBuffers(*stage.info, stage.prepared, uniform_mask(*stage.info),
++                        stage.binding, push_data, stage.write_index);
+         }
+         if (draw_inputs.pending && !Gow3Toggle::Disabled(Gow3Toggle::EarlyDrawInputs)) {
+             ResolveVertexBuffers(draw_inputs.pipeline, draw_inputs.prepared);
+@@ -2806,7 +2812,8 @@ void Rasterizer::ResetBindings(bool is_compute) {
+         const auto write_flag =
+             is_written ? vk::AccessFlagBits2::eShaderWrite : vk::AccessFlagBits2::eNone;
+         runtime.AccessBuffer(buffer, offset, size, dst_stage,
+-                             vk::AccessFlagBits2::eShaderRead | write_flag);
++                             vk::AccessFlagBits2::eShaderRead |
++                                 vk::AccessFlagBits2::eUniformRead | write_flag);
+     }
+     bound_images.clear();
+     bound_buffers.clear();
+@@ -2961,12 +2968,21 @@ bool Rasterizer::IsComputeImageClear(const Pipeline* pipeline) {
+     return true;
+ }
+
+-void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* prepared,
++void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* prepared, u16 uniform_mask,
+                              Shader::Backend::Bindings& binding,
+                              Shader::PushData& push_data, u32& write_index) {
+     const u64 alignment = instance.StorageMinAlignment();
++    if (uniform_mask) {
++        static thread_local u64 bound130[2]{};
++        auto& count = bound130[stage.sw_stage == Shader::SwStage::Fragment];
++        if (++count == 1 || count % 131072 == 0)
++            std::fprintf(stderr, "GOW130 UBO stage=%s mask=%04x binds=%llu\n",
++                         stage.sw_stage == Shader::SwStage::Fragment ? "FS" : "VS",
++                         unsigned(uniform_mask), (unsigned long long)count);
++    }
+     for (u32 buffer_index = 0; buffer_index < stage.buffers.size(); ++buffer_index) {
+         const auto& desc = stage.buffers[buffer_index];
++        const bool uniform = buffer_index < 16 && ((uniform_mask >> buffer_index) & 1u);
+         const RingBinding* ring = num_ring_stages ? FindRingBinding(stage, buffer_index) : nullptr;
+         if (ring) {
+             // Copied by the GPU command thread into the constant ring (read-only).
+@@ -3106,7 +3122,9 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
+                 if (buffer_cache.LightingMask() &&
+                     buffer_cache.LightingSlot(stage.pgm_hash, buffer_index, desc.is_written))
+                     buffer_cache.TagLighting(stage.pgm_hash, vsharp.base_address, size);
+-                const u64 offset_aligned = Common::AlignDown(offset, alignment);
++                const u64 descriptor_alignment =
++                    uniform ? std::max<u64>(alignment, instance.UniformMinAlignment()) : alignment;
++                const u64 offset_aligned = Common::AlignDown(offset, descriptor_alignment);
+                 const u64 adjust = offset - offset_aligned;
+                 if (adjust % 4 != 0) {
+                     LOG_WARNING(Render_Vulkan, "Buffer binding in shader {:#x} isn't dword aligned",
+@@ -3128,7 +3146,8 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
+         set_write.dstBinding = binding.unified++;
+         set_write.dstArrayElement = 0;
+         set_write.descriptorCount = 1;
+-        set_write.descriptorType = vk::DescriptorType::eStorageBuffer;
++        set_write.descriptorType = uniform ? vk::DescriptorType::eUniformBuffer
++                                           : vk::DescriptorType::eStorageBuffer;
+         set_write.pBufferInfo = &buffer_infos.back();
+         ++binding.buffer;
+     }
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
+index 1c77fa3..33d899d 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
+@@ -266,7 +266,7 @@ private:
+     AmdGpu::CbDbExtent CbExtent(u32 index) const;
+     AmdGpu::CbDbExtent DbExtent() const;
+
+-    void BindBuffers(const Shader::Info& stage, const PreparedStage* prepared,
++    void BindBuffers(const Shader::Info& stage, const PreparedStage* prepared, u16 uniform_mask,
+                      Shader::Backend::Bindings& binding,
+                      Shader::PushData& push_data, u32& write_index);
+     /// `on_helper`: run by the texture binding helper; out-of-date images are not refreshed.

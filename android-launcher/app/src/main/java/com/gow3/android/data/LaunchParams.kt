@@ -101,6 +101,15 @@ internal object LaunchParams {
             defaultValue = "0", descriptionRes = R.string.param_desc_anisotropy,
         ),
         LaunchParam(
+            key = "gow2018_ubo", labelRes = R.string.gow_ubo,
+            groupRes = R.string.param_group_performance,
+            options = listOf(
+                LaunchOption("0", R.string.param_option_off),
+                LaunchOption("1", R.string.gow_ubo_vertex),
+                LaunchOption("2", R.string.gow_ubo_both)),
+            defaultValue = "2", descriptionRes = R.string.gow_ubo_desc,
+        ),
+        LaunchParam(
             key = "fps_limit", labelRes = R.string.param_fps_limit, groupRes = R.string.param_group_performance,
             options = listOf(
                 LaunchOption("30", R.string.param_option_30),

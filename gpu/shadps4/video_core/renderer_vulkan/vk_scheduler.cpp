@@ -295,14 +295,22 @@ void Scheduler::KickRecording(bool force) {
     if (full_chunks.empty() && CurrentChunk().Empty()) {
         return;
     }
-    // Acquire the replacement before handing over the current chunk. This mirrors Bloodborne's
-    // issue #100 fix: record_chunk remains valid throughout the handover, including if another
-    // recording path is entered while the queue lock is held.
-    std::unique_ptr<RecordChunk> next_record =
-        CurrentChunk().Empty() ? nullptr : AcquireChunk();
+    // UB2: reuse the publication lock on the common path. Allocate only
+    // outside the queue lock. kick_mutex still protects the current chunk.
     bool wake;
     {
-        std::scoped_lock lk{recorder_mutex};
+        std::unique_lock lk{recorder_mutex};
+        std::unique_ptr<RecordChunk> next_record;
+        if (!CurrentChunk().Empty()) {
+            if (!free_chunks.empty()) {
+                next_record = std::move(free_chunks.back());
+                free_chunks.pop_back();
+            } else {
+                lk.unlock();
+                next_record = std::make_unique<RecordChunk>();
+                lk.lock();
+            }
+        }
         for (auto& chunk : full_chunks) {
             recorder_queue.push_back(std::move(chunk));
         }

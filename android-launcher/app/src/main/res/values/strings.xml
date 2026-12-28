@@ -271,4 +271,8 @@
     <string name="gow_gsr720b">720p · GSR2 Qualidade (854×480)</string>
     <string name="gow_gsr720e">720p · GSR2 Equilibrado (754×424)</string>
     <string name="gow_gsr720p">720p · GSR2 Desempenho (640×360)</string>
+    <string name="gow_ubo">UBO (Turnip)</string>
+    <string name="gow_ubo_vertex">Vértices</string>
+    <string name="gow_ubo_both">Vértices e fragmentos</string>
+    <string name="gow_ubo_desc">Usa buffers uniformes em shaders compatíveis. Cada modo tem cache próprio. Reinicie o jogo ao trocar.</string>
 </resources>

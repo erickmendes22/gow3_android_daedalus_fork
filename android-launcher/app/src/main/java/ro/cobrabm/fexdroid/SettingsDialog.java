@@ -212,6 +212,8 @@ final class SettingsDialog {
         }
         Options options=new Options();
         options.group("Render resolution","render_resolution",RESOLUTION_NAMES,RESOLUTION_VALUES,2);
+        options.group("UBO (Turnip)","gow2018_ubo",
+            new String[]{"Off","Vertex","Vertex + fragment"},new String[]{"0","1","2"},2);
         options.group("FPS limit","fps_limit",FPS_NAMES,FPS_VALUES,1);
         options.flag("Show FPS","show_fps",false);
         options.group("Shadows","gow2018_shadows",new String[]{"All shadows","Sun only","Off"},
