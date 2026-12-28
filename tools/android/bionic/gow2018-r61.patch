@@ -12,7 +12,7 @@ index 4e6ab38..d482d6d 100644
 +            clear();return {0,n};
 +        }
 +        std::size_t first=0,last_word=n;
-+        if(size==n && last==layout) {
++        if(size==n) { // GraphicsPipeline always uses the same single PushData range.
 +            const auto* p=static_cast<const unsigned char*>(src);
 +            while(first<n && std::memcmp(p+first,bytes+first,4)==0)first+=4;
 +            while(last_word>first && std::memcmp(p+last_word-4,bytes+last_word-4,4)==0)last_word-=4;
@@ -55,7 +55,7 @@ index 58249c4..d2ad66b 100644
 -    // Same graphics stage mask, range, layout and exact object representation.
 -    // The descriptor update below still runs for every draw.
 -    bool skip59=scheduler.Repeated59(layout,&push_data,sizeof(push_data),IsCompute());
-+    // One contiguous changed word range: no extra push calls. Same layout and
++    // One contiguous changed word range: no extra push calls. Compatible range and
 +    // scope only, and full updates on every compute/disabled profiling arm.
 +    auto push61=scheduler.PushRange61(layout,&push_data,sizeof(push_data),IsCompute());
      if (auto* p=GpuProfiler::Get(); p && p->Records(&scheduler) && p->Sampling() && !IsCompute()) {
@@ -205,15 +205,15 @@ index 58249c4..d2ad66b 100644
 +        apply61=apply61 && row.pushOn;
 +        row.descSaved+=apply61 && delta61.comparable && delta61.omitted==set_writes.size();
 +    }
-+    boost::container::small_vector<vk::WriteDescriptorSet,16> changed61;
++    // Push-only path. BindResources owns this scratch list until the next draw.
 +    std::span<const vk::WriteDescriptorSet> active_writes{set_writes};
 +    unsigned omitted61=0;
 +    if(apply61 && delta61.comparable && delta61.omitted) {
-+        changed61.reserve(set_writes.size()-delta61.omitted);
++        unsigned kept=0;
 +        for(unsigned i=0;i<set_writes.size();++i)
-+            if(delta61.mask & (uint64_t{1}<<i))changed61.push_back(set_writes[i]);
++            if(delta61.mask & (uint64_t{1}<<i)){ if(kept!=i)set_writes[kept]=set_writes[i]; ++kept; }
 +        omitted61=delta61.omitted;
-+        active_writes={changed61.data(),changed61.size()};
++        active_writes={set_writes.data(),kept};
 +    }
 +    if (!IsCompute()) {
 +        static thread_local uint64_t calls=0,partial=0,fullskip=0,omitted=0,writes=0,possible=0,cache_words_saved=0;
@@ -329,7 +329,7 @@ new file mode 100644
 index 0000000..c112e85
 --- /dev/null
 +++ b/gpu/shadps4/video_core/renderer_vulkan/gow61_desc.h
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,77 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +#pragma once
 +#include <array>
@@ -377,22 +377,27 @@ index 0000000..c112e85
 +        for(unsigned i=0;i<count;++i) {
 +            const unsigned n=end[i+1]-end[i], old_n=old_end[i+1]-old_end[i];
 +            same_shape &= n==old_n;
-+            const bool same=compatible&&n==old_n&&
-+                std::memcmp(trial.data()+end[i],key.data()+old_end[i],n*sizeof(uint64_t))==0;
++            bool same=false;
++            if (compatible && n==old_n) {
++                auto* dst=key.data()+old_end[i];
++                const auto* src=trial.data()+end[i];
++                // Bindings occupy disjoint slices. If a later shape differs,
++                // the full replacement below overrides all partial updates.
++                auto update=[&](unsigned len) {
++                    same=std::memcmp(src,dst,len*sizeof(uint64_t))==0;
++                    if (!same && same_shape) std::memcpy(dst,src,len*sizeof(uint64_t));
++                };
++                switch(n) {
++                case 1: update(1); break;
++                case 2: update(2); break;
++                case 3: update(3); break;
++                default: update(n); break;
++                }
++            }
 +            if(same)++d.omitted;else {d.mask|=uint64_t{1}<<i;changed_words+=n;}
 +        }
 +        d.saved_words=compatible&&same_shape?words-changed_words:0;
-+        if(compatible&&same_shape) {
-+            // The common case changes only a few bindings. Preserve unchanged
-+            // key ranges in place instead of copying the complete descriptor
-+            // payload on every draw.
-+            for(unsigned i=0;i<count;++i) {
-+                if(d.mask&(uint64_t{1}<<i)) {
-+                    const unsigned n=end[i+1]-end[i];
-+                    std::copy_n(trial.begin()+end[i],n,key.begin()+old_end[i]);
-+                }
-+            }
-+        } else {
++        if(!same_shape) {
 +            std::copy_n(trial.begin(),words,key.begin());
 +            std::copy_n(end.begin(),count+1,old_end.begin());
 +            std::copy(defs.begin(),defs.end(),old_layout.begin());
