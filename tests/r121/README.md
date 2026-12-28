@@ -36,3 +36,15 @@ The registry bitmap is maintained in all crossover batches. The last CSV
 column gives the bit mask (1 for lookup, 2 for partitioning, 4 for MRT).
 Compare similar byte counts separately. The crossover reuses state between
 batches and does not replace the identical-seed independent replays.
+
+Set R121_PHASES=1 for a separate instrumented run. Six additional columns
+in microseconds follow the mode: enqueue, GC, resource queries, protection
+loop, MRT and residual wait for recording after copies. Their sum plus column
+9 (copy wait) equals submit wall time within rounding. Enqueue and copy wait
+can overlap workers, and the caller may itself execute copy tasks. Neither
+is a worker CPU measurement. The protection fixture repeatedly changes the
+same 152 host pages. Its 143 iterations on large batches are a synthetic
+workload, not a trace of Android page ranges. Never sum worker or writer
+times into submission. Use python3 tests/r121/tails.py OUT_DIR to compare
+volumes separately. Cross modes have unequal counts. Keep the output outside
+OUT_DIR. Do not compare instrumented runs with uninstrumented controls.

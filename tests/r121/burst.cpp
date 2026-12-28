@@ -25,6 +25,7 @@ static void pin(int c){cpu_set_t m;CPU_ZERO(&m);CPU_SET(c,&m);assert(!sched_seta
 double us(Clock::time_point t){return chrono::duration<double,micro>(Clock::now()-t).count();}
 int main(int argc,char**argv){
  setenv("GOW109_SURFACES","1",1);int seed=atoi(argv[1]);
+ const bool phases = getenv("R121_PHASES") != nullptr;
  const bool crossover=atoi(argv[2])==-1;
  int mode=atoi(argv[2]);
  bool defer=mode&4;
@@ -90,8 +91,13 @@ int main(int argc,char**argv){
  count_fault=0;assert(mprotect(source,89*mb,PROT_READ)==0);
  start.arrive_and_wait();auto t=Clock::now();auto begin=cpu_us();
  cache.upload(copies,st,&ar,splitcopy);
- collect();auto freed=a.gc_evictions-pre;result=w.check<FAST>(qs);assert(!result);
+ const auto enqueued = phases ? us(t) : 0.;
+ collect();auto freed=a.gc_evictions-pre;
+ const auto collected = phases ? us(t) : 0.;
+ result=w.check<FAST>(qs);assert(!result);
+ const auto queried = phases ? us(t) : 0.;
  for(unsigned j=0;j<(bytes>20*mb?143:24);j++)run<FAST>(152);
+ const auto protected_at = phases ? us(t) : 0.;
  auto prior=scans;
  for(const auto& state:states){
     if(defer){
@@ -108,7 +114,12 @@ int main(int argc,char**argv){
  assert(scans-prior==(defer?256:512));
  auto before=us(t);Gow3Copy::WaitAsync();auto copied=us(t);recorded.acquire();auto total=us(t);auto cost=cpu_us()-begin;written.acquire();
  assert(count_fault==89 && !memcmp(dst.data(),src.data(),bytes));
- printf("%d,%d,%zu,%lu,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%.3f,%u,%u,%d\n",seed,frame,bytes,freed,hits,before,tdraw,tfault,copied-before,total-before,total,rate,locked,cost,scans-prior,checks,mode);
+ printf("%d,%d,%zu,%lu,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%.3f,%u,%u,%d",seed,frame,bytes,freed,hits,before,tdraw,tfault,copied-before,total-before,total,rate,locked,cost,scans-prior,checks,mode);
+ if (phases) {
+    printf(",%.3f,%.3f,%.3f,%.3f,%.3f,%.3f", enqueued, collected-enqueued,
+           queried-collected, protected_at-queried, before-protected_at, total-copied);
+ }
+ putchar('\n');
  }
  quit=true;start.arrive_and_wait();for(auto&t:pool)t.join();
 }
