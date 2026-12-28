@@ -1,0 +1,561 @@
+diff --git a/gpu/shadps4/video_core/amdgpu/gow138_wait.h b/gpu/shadps4/video_core/amdgpu/gow138_wait.h
+index 95fcf3b..f1f2e7e 100644
+--- a/gpu/shadps4/video_core/amdgpu/gow138_wait.h
++++ b/gpu/shadps4/video_core/amdgpu/gow138_wait.h
+@@ -27,6 +27,7 @@ struct Poll138 {
+         auto& p = probes[q];
+         if (!p.blocked) return false;
+         if (!p.blocked(p.context)) {
++            Reset();
+             p = {};
+             return false;
+         }
+@@ -37,14 +38,18 @@ struct Poll138 {
+     bool sleeping{};
+     bool retry{};
+     std::uint64_t observed{}, mask{}, parks{}, retries{};
++    // The first park keeps R139 latency. Only tighten the spin budget after
++    // a complete unsuccessful round and a timed wait on the same fronts.
++    bool adapt140 = !std::getenv("GOW140_NO_ADAPT");
++    bool stalled140{};
+     unsigned streak{};
+-    void Reset() { observed=0; streak=0; }
++    void Reset() { observed=0; streak=0; stalled140=false; }
+     template<class Mutex, class CV, class Changed>
+     void After(unsigned q, std::uint64_t ready, Mutex& mutex, CV& cv, Changed changed) {
+         if (!retry || !ready || mask!=ready) { Reset(); mask=ready; return; }
+         ++retries;
+         observed |= std::uint64_t{1} << q;
+-        if (++streak < 512 || (observed & ready)!=ready) return;
++        if (++streak < (stalled140 ? 96u : 512u) || (observed & ready)!=ready) return;
+         Reset();
+         std::unique_lock lock{mutex};
+         if (!changed()) {
+@@ -53,6 +58,7 @@ struct Poll138 {
+             sleeping = true;
+             cv.wait_for(lock, std::chrono::microseconds(20), changed);
+             sleeping = false;
++            stalled140 = adapt140 && !changed();
+         }
+     }
+ };
+@@ -67,4 +73,22 @@ bool Batch138(const Fences& pending, unsigned queue, std::uint64_t addr, unsigne
+     }
+     return true;
+ }
++template<class Fences>
++std::uint64_t Prefix140(const Fences& pending, unsigned queue,
++                        std::uint64_t address, std::uint64_t head) {
++    if (pending.empty() || pending.size()>4 || pending.back().position!=head ||
++        (address & 3)) return 0;
++    std::uint64_t result=0, previous=0;
++    for (const auto& f : pending) {
++        if (!f.release || f.source_queue!=queue || f.position<=previous || f.interrupt140 ||
++            (previous && previous!=f.before140) ||
++            (f.num_bytes!=4 && f.num_bytes!=8)) return 0;
++        previous=f.position;
++        if (address>=f.address && address-f.address<f.num_bytes) {
++            if (result || address-f.address>f.num_bytes-4) return 0;
++            result=f.position;
++        } else if (address<f.address && f.address-address<4) return 0;
++    }
++    return result<head ? result : 0;
++}
+ } // namespace AmdGpu
+diff --git a/gpu/shadps4/video_core/amdgpu/liverpool.cpp b/gpu/shadps4/video_core/amdgpu/liverpool.cpp
+index 597ee1c..ac8f0f3 100644
+--- a/gpu/shadps4/video_core/amdgpu/liverpool.cpp
++++ b/gpu/shadps4/video_core/amdgpu/liverpool.cpp
+@@ -222,7 +222,7 @@ void Liverpool::Process(std::stop_token stoken) {
+                                    ready_queues.Mask()!=ready || stoken.stop_requested();
+                         });
+                     }
+-                    if (num_commands) ProcessCommands();
++                    if (num_commands) { poll138.Reset(); ProcessCommands(); }
+                     const auto now = ready_queues.Mask();
+                     if (now != ready) {
+                         ready = now;
+@@ -2059,7 +2059,18 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+                 }
+                 u32 pending{};
+                 if (PendingFenceValue(wait_reg_mem->Address<VAddr>(), pending)) {
+-                    rasterizer->DrainDrawPipe(static_cast<u32>(opcode));
++                    static const bool prefix140 = std::getenv("GOW140_PREFIX");
++                    const auto target = prefix140 && labels && !Gow3Toggle::Disabled(Gow3Toggle::PendingFenceWaits) &&
++                        wait_reg_mem->header.predicate.Value() == PM4Predicate::PredDisable &&
++                        wait_reg_mem->swap.Value() == 0 && wait_reg_mem->mask &&
++                        wait_reg_mem->function.Value() == PM4CmdWaitRegMem::Function::Equal
++                        ? Prefix140(pending_fences, static_cast<u32>(vqid),
++                                    wait_reg_mem->Address<VAddr>(), rasterizer->DrawPipeHead())
++                        : 0;
++                    // Only the ordered prefix can be observed here. Never forward a
++                    // value: the original masked Test below must still succeed.
++                    if (!target || !rasterizer->TryPrefix140(target))
++                        rasterizer->DrainDrawPipe(static_cast<u32>(opcode));
+                 }
+             }
+             bool retry138 = false;
+@@ -2090,6 +2101,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+                 const ComputeLabel label{packet.Address<VAddr>(),
+                     wide ? packet.DataQWord() : u64(packet.DataDWord()), wide ? 8u : 4u,
+                     queue.pipe_id, packet.int_sel.Value() != InterruptSelect::None};
++                const auto before140 = rasterizer->DrawPipeHead();
+                 if (rasterizer->RunInOrder(&WriteComputeLabel, &label, sizeof(label),
+                                            Gow3Toggle::PipelinedMemoryWrites)) {
+                     while (!pending_fences.empty() &&
+@@ -2097,7 +2109,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+                         pending_fences.pop_front();
+                     }
+                     pending_fences.push_back({label.address, label.value, label.bytes,
+-                                              rasterizer->DrawPipeHead(), true, static_cast<u32>(vqid)});
++                                              rasterizer->DrawPipeHead(), true, static_cast<u32>(vqid), before140, label.signal});
+                     rasterizer->NotePendingGpuWrite(label.address, label.bytes);
+                     GowGraphicsLog::queuedLabels.fetch_add(1, std::memory_order_relaxed);
+                 }
+diff --git a/gpu/shadps4/video_core/amdgpu/liverpool.h b/gpu/shadps4/video_core/amdgpu/liverpool.h
+index 7b97b0a..62e3ffa 100644
+--- a/gpu/shadps4/video_core/amdgpu/liverpool.h
++++ b/gpu/shadps4/video_core/amdgpu/liverpool.h
+@@ -85,6 +85,8 @@ struct Liverpool {
+         u64 position;
+         bool release{};
+         u32 source_queue{};
++        u64 before140{};
++        bool interrupt140{};
+     };
+     std::deque<PendingFence> pending_fences;
+     void NotePendingFences(const auto& event);
+diff --git a/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp b/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
+index ae3e3e7..d9c85e9 100644
+--- a/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
++++ b/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
+@@ -1,6 +1,7 @@
+ // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+
++#include "video_core/gow140_trace.h"
+ #include <chrono>
+ #include "gow55_epoch.h"
+ #include <thread>
+@@ -423,9 +424,12 @@ void BufferCache::InvalidateMemory(VAddr device_addr, u64 size, bool assume_lock
+     // Don't extend across a boundary on a straddling store. The window
+     // divides a 4 MiB tracker region, so the fused change uses one lock.
+     const bool fuse = extend && device_addr % TRACKER_BYTES_PER_PAGE + size <= TRACKER_BYTES_PER_PAGE;
++    const bool sample140 = fault && !(Gow140::counter.fetch_add(1, std::memory_order_relaxed) & 31u);
++    if (sample140) Gow140::samples.fetch_add(1, std::memory_order_relaxed);
+     bool flushed = false;
+     memory_tracker->InvalidateRegion(device_addr, size, [&,this] {
+         flushed = true;
++        const auto read140 = sample140 ? Gow140::Now() : 0;
+         if (lighting) {
+             const auto begin = std::chrono::steady_clock::now();
+             ReadMemory(device_addr, size, true, assume_locks, fault);
+@@ -435,10 +439,16 @@ void BufferCache::InvalidateMemory(VAddr device_addr, u64 size, bool assume_lock
+         } else {
+             ReadMemory(device_addr, size, true, assume_locks, fault);
+         }
+-    }, fuse ? window : 0, lighting);
++        if (sample140) {
++            Gow140::read_ns.fetch_add(Gow140::Now()-read140, std::memory_order_relaxed);
++            Gow140::flushes.fetch_add(1, std::memory_order_relaxed);
++        }
++    }, fuse ? window : 0, lighting, sample140);
+     if (extend && (!fuse || flushed)) {
+         GowGraphicsLog::extend54.fetch_add(1, std::memory_order_relaxed);
++        const auto ext140 = sample140 ? Gow140::Now() : 0;
+         memory_tracker->ExtendWriteFault(Common::AlignDown(device_addr, window), window);
++        if (sample140) Gow140::extend_ns.fetch_add(Gow140::Now()-ext140, std::memory_order_relaxed);
+     } else if (fuse) {
+         GowGraphicsLog::fusedFaults.fetch_add(1, std::memory_order_relaxed);
+     }
+@@ -1143,7 +1153,7 @@ const Buffer* BufferCache::GetArena(u64 first_block, u64 last_block) {
+             .resourceOffset = (start - base_block) << block_shift,
+             .size = (end - start) << block_shift,
+             .memory = backing.memory,
+-            .memoryOffset = backing.offset + ((start - backing.start) << block_shift),
++            .memoryOffset = (backing.offset + (start - backing.start)) << block_shift,
+         });
+     });
+
+@@ -1173,7 +1183,12 @@ void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_
+     }
+     Gow3Stats::Timer timer{Gow3Stats::t_resident};
+
++    // Sparse arenas are also addressed via the BDA page table.
++    const vk::MemoryAllocateFlagsInfo address_flags{
++        .flags = vk::MemoryAllocateFlagBits::eDeviceAddress,
++    };
+     const vk::MemoryAllocateInfo alloc_info = {
++        .pNext = &address_flags,
+         .allocationSize = resident_blocks << block_shift,
+         .memoryTypeIndex = arena_memory_type_index,
+     };
+@@ -1192,7 +1207,7 @@ void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_
+         backing.start = range.start;
+         backing.end = range.end;
+         backing.memory = device_memory;
+-        backing.offset = memory_offset;
++        backing.offset = memory_offset >> block_shift;
+         resident_ranges.Add(backing);
+
+         LOG_INFO(Render, "Making range start={}, end={} resident", backing.start, backing.end);
+@@ -1461,13 +1476,33 @@ void BufferCache::SubmitPendingArenaBinds(Vulkan::SubmitInfo& info) {
+         .pSignalSemaphores = &signal_sema,
+     };
+
+-    auto submit_result = instance.GetSparseQueue().bindSparse(sparse_info);
+-    if (submit_result != vk::Result::eSuccess) {
+-        std::fprintf(stderr, "GOW106 sparse submit failed result=%d prior=%llu tick=%llu arenas=%zu\n",
+-            int(submit_result), (unsigned long long)info.prior_draw_tick,
+-            (unsigned long long)signal_tick, buffer_binds.size());
+-        std::abort(); // Never enqueue a wait on an unsignalled timeline.
++    const auto queue = instance.GetSparseQueue();
++    Gow140::Entry entry{"sparse", reinterpret_cast<uintptr_t>(static_cast<VkQueue>(queue)),
++                        info.prior_draw_tick, signal_tick, scheduler.GetWorkSemaphore()->KnownGpuTick()};
++    for (const auto& arena : pending_binds) {
++        for (const auto& bind : arena.binds) {
++            const auto begin = arena.arena->cpu_addr + bind.resourceOffset;
++            if (!entry.count || begin < entry.first) entry.first = begin;
++            if (begin + bind.size > entry.last) entry.last = begin + bind.size;
++            if (!entry.count) entry.allocation = (uintptr_t)static_cast<VkDeviceMemory>(bind.memory);
++            ++entry.count;
++            entry.bytes += bind.size;
++            if (!bind.size || bind.resourceOffset > arena.arena->size_bytes ||
++                bind.size > arena.arena->size_bytes - bind.resourceOffset ||
++                ((bind.memoryOffset | bind.resourceOffset | bind.size) & (block_size - 1))) {
++                Gow140::Stop("invalid sparse range", -1, signal_tick, entry.known);
++            }
++        }
+     }
++    Gow140::Checked(entry, [&] {
++        auto submit_result = queue.bindSparse(sparse_info);
++        if (submit_result != vk::Result::eSuccess) {
++            std::fprintf(stderr, "GOW106 sparse submit failed result=%d prior=%llu tick=%llu arenas=%zu\n",
++                int(submit_result), (unsigned long long)info.prior_draw_tick,
++                (unsigned long long)signal_tick, buffer_binds.size());
++        }
++        return submit_result;
++    });
+     info.AddWait(signal_sema, signal_tick);
+
+     pending_binds.clear();
+diff --git a/gpu/shadps4/video_core/buffer_cache/buffer_cache.h b/gpu/shadps4/video_core/buffer_cache/buffer_cache.h
+index dc83b2d..6d2e8ec 100644
+--- a/gpu/shadps4/video_core/buffer_cache/buffer_cache.h
++++ b/gpu/shadps4/video_core/buffer_cache/buffer_cache.h
+@@ -206,7 +206,7 @@ private:
+
+     struct Backing : public Interval {
+         vk::DeviceMemory memory;
+-        u64 offset;
++        u64 offset; // In sparse blocks, like Interval::start and end.
+         constexpr bool CanMergeWith(const Backing& other) const noexcept {
+             return memory == other.memory && offset + (end - start) == other.offset;
+         }
+diff --git a/gpu/shadps4/video_core/buffer_cache/memory_tracker.h b/gpu/shadps4/video_core/buffer_cache/memory_tracker.h
+index 1774e4a..e58b331 100644
+--- a/gpu/shadps4/video_core/buffer_cache/memory_tracker.h
++++ b/gpu/shadps4/video_core/buffer_cache/memory_tracker.h
+@@ -3,6 +3,7 @@
+
+ #pragma once
+
++#include "video_core/gow140_trace.h"
+ #include <algorithm>
+ #include <deque>
+ #include <mutex>
+@@ -140,15 +141,18 @@ public:
+     }
+
+     /// Removes all protection from a page and ensures GPU data has been flushed if requested
+-    void InvalidateRegion(VAddr cpu_addr, u64 size, auto&& on_flush, u64 window = 0, bool lighting = false) noexcept {
++    void InvalidateRegion(VAddr cpu_addr, u64 size, auto&& on_flush, u64 window = 0, bool lighting = false, bool sample140 = false) noexcept {
+         IteratePages<false>(
+-            cpu_addr, size, [&on_flush, window, lighting](RegionManager* manager, u64 offset, size_t size) {
++            cpu_addr, size, [&on_flush, window, lighting, sample140](RegionManager* manager, u64 offset, size_t size) {
+                 const bool should_flush = [&] {
+                     // Perform both the GPU modification check and CPU state change with the lock
+                     // in case we are racing with GPU thread trying to mark the page as GPU
+                     // modified. If we need to flush the flush function is going to perform CPU
+                     // state change.
++                    const auto start140 = sample140 ? Gow140::Now() : 0;
+                     std::scoped_lock lk{manager->lock};
++                    const auto acquired140 = sample140 ? Gow140::Now() : 0;
++                    if (sample140) Gow140::lock_ns.fetch_add(acquired140-start140, std::memory_order_relaxed);
+                     const auto page = offset / TRACKER_BYTES_PER_PAGE;
+                     if ((EmulatorSettings.GetReadbacksMode() != GpuReadbacksMode::Disabled ||
+                          (lighting && manager->light.AnyInRange(page, page + 1))) &&
+@@ -156,7 +160,8 @@ public:
+                         return true;
+                     }
+                     manager->template ChangeRegionState<Type::CPU, true>(
+-                        manager->GetCpuAddr() + offset, size, window);
++                        manager->GetCpuAddr() + offset, size, window, sample140);
++                    if (sample140) Gow140::change_ns.fetch_add(Gow140::Now()-acquired140, std::memory_order_relaxed);
+                     return false;
+                 }();
+                 if (should_flush) {
+diff --git a/gpu/shadps4/video_core/buffer_cache/region_manager.h b/gpu/shadps4/video_core/buffer_cache/region_manager.h
+index f34b5a0..ced10a7 100644
+--- a/gpu/shadps4/video_core/buffer_cache/region_manager.h
++++ b/gpu/shadps4/video_core/buffer_cache/region_manager.h
+@@ -3,6 +3,7 @@
+
+ #pragma once
+
++#include "video_core/gow140_trace.h"
+ #include <array>
+ #include "gow57_stream.h"
+ #include <chrono>
+@@ -86,7 +87,7 @@ public:
+      * @param size          Size in bytes to mark or unmark as modified
+      */
+     template <Type type, bool enable>
+-    void ChangeRegionState(u64 dirty_addr, u64 size, u64 window = 0) noexcept(type == Type::GPU) {
++    void ChangeRegionState(u64 dirty_addr, u64 size, u64 window = 0, bool sample140 = false) noexcept(type == Type::GPU) {
+         RENDERER_TRACE;
+         const size_t offset = dirty_addr - cpu_addr;
+         const size_t start_page = SanitizeAddress(offset) / TRACKER_BYTES_PER_PAGE;
+@@ -143,7 +144,9 @@ public:
+                     }
+                 }
+             }
++            const auto protect140 = sample140 ? Gow140::Now() : 0;
+             UpdateProtection<!enable, false>();
++            if (sample140) Gow140::protect_ns.fetch_add(Gow140::Now()-protect140, std::memory_order_relaxed);
+         } else if (EmulatorSettings.GetReadbacksMode() == GpuReadbacksMode::Precise) {
+             UpdateProtection<enable, true>();
+         }
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_draw_pipe.h b/gpu/shadps4/video_core/renderer_vulkan/vk_draw_pipe.h
+index 97d6236..c586edb 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_draw_pipe.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_draw_pipe.h
+@@ -116,6 +116,20 @@ public:
+     // Keep very short label waits local. Beyond this budget the existing
+     // FIFO completion marker wakes GpuComm without a timeout or early return.
+     static constexpr unsigned RegisterSpinUs139 = 6;
++    // Bound prefix spinning; a slow or stalled recorder still takes Drain's
++    // marker path. Never release pending write tracking for the unconsumed tail.
++    bool TryPrefix140(u64 pos) {
++        ++prefix_attempts;
++        for (unsigned i=0;i<32;++i) {
++            if (Reached(pos)) { ++prefix_hits; return true; }
++            COMMON_CPU_RELAX();
++        }
++        return false;
++    }
++    u64 prefix_attempts{}, prefix_hits{};
++    static unsigned Budget140(bool release, bool shorter) {
++        return release ? (shorter ? 6u : 18u) : (shorter ? 2u : RegisterSpinUs139);
++    }
+
+     /// Stage A: waits until stage B has run every committed packet.
+     void Drain(u32 reason = ReasonRasterizer, bool indirect = false, unsigned budget_us = 0) {
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+index e45bb34..b821bdb 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -1,6 +1,7 @@
+ // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+
++#include "video_core/gow140_trace.h"
+ #include "gow109_draw.h"
+ #include "gow125_packet.h"
+ #include "gow88_output.h"
+@@ -800,9 +801,11 @@ void Rasterizer::DrainDrawPipe(u32 reason, u32 line, const char* function) {
+     const u64 committed = draw_pipe->Head();
+     const u64 before = draw_pipe->drain_cycles;
+     static const bool allow_park138 = !std::getenv("GOW138_NO_PARK");
++    static const bool short_rel = std::getenv("GOW140_SHORT_RELEASE");
++    static const bool short_reg = std::getenv("GOW140_SHORT_REGISTER");
+     const unsigned budget = !allow_park138 ? 0u :
+-                            reason == static_cast<u32>(AmdGpu::PM4ItOpcode::ReleaseMem) ? 18u :
+-                            reason == static_cast<u32>(AmdGpu::PM4ItOpcode::WaitRegMem) ? DrawPipe::RegisterSpinUs139 : 0u;
++                            reason == static_cast<u32>(AmdGpu::PM4ItOpcode::ReleaseMem) ? DrawPipe::Budget140(true, short_rel) :
++                            reason == static_cast<u32>(AmdGpu::PM4ItOpcode::WaitRegMem) ? DrawPipe::Budget140(false, short_reg) : 0u;
+     draw_pipe->Drain(reason, indirect, budget);
+     RetireWrites132(committed);
+     if (const u64 waited = draw_pipe->drain_cycles - before; stats && waited) {
+@@ -1287,6 +1290,10 @@ void Rasterizer::PrintPipeStats() {
+                 100.0 * (busy - last_busy) / cycles);
+     std::printf("GOW83 long drains parked=%llu\n", (unsigned long long)draw_pipe->parked);
+     draw_pipe->parked = 0;
++    Gow140::Report();
++    std::printf("GOW140 prefix=%llu attempts=%llu\n", (unsigned long long)draw_pipe->prefix_hits,
++                (unsigned long long)draw_pipe->prefix_attempts);
++    draw_pipe->prefix_hits = draw_pipe->prefix_attempts = 0;
+     std::printf("  drains by reason/s:");
+     for (u32 r = 0; r < DrawPipe::NumReasons; ++r) {
+         if (const u64 n = draw_pipe->drains_by_reason[r]) {
+@@ -3499,6 +3506,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
+                 !(upscaler->Enabled() && upscaler->RedirectsSampled(image_id))) {
+                 if (const auto proxy = scene_targets->SampleProxy(image, desc.view_info)) {
+                     image.usage.texture = 1u;
++                    if (Gow140::active.pending) Gow140::active.Observe((uintptr_t)static_cast<VkImageView>(proxy->view), "proxy");
+                     image_infos.emplace_back(VK_NULL_HANDLE, proxy->view, proxy->layout);
+                     if (set_ok && binding_index < resolved.size()) {
+                         resolved[binding_index] = {image_id, proxy->view, image.backing,
+@@ -3548,6 +3556,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
+                 // gow3: the display pass reads the upscaled frame (scaled presets).
+                 upscaler->RedirectSampled(image_id, image_view.info, view, layout);
+             }
++            if (Gow140::active.pending) Gow140::active.Observe((uintptr_t)static_cast<VkImageView>(view), is_storage ? "storage" : "sample");
+             image_infos.emplace_back(VK_NULL_HANDLE, view, layout);
+             if (set_ok && binding_index < resolved.size()) {
+                 resolved[binding_index] = {image_id, *image_view.image_view, image.backing,
+@@ -3737,6 +3746,7 @@ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedSt
+                                     : vk::ImageLayout::eShaderReadOnlyOptimal;
+         barrier |= runtime.Transit(&image, new_layout, vk::PipelineStageFlagBits2::eAllCommands,
+                                    vk::AccessFlagBits2::eShaderRead, entry.range);
++        if (Gow140::active.pending) Gow140::active.Observe((uintptr_t)static_cast<VkImageView>(entry.view), "cached");
+         image_infos.emplace_back(VK_NULL_HANDLE, entry.view, image.backing->state.layout);
+     }
+     (void)first_image_idx;
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
+index a4b230f..9ad9c9d 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
+@@ -119,6 +119,10 @@ public:
+     [[nodiscard]] u64 DrawPipeHead() const {
+         return draw_pipe ? draw_pipe->Head() : 0;
+     }
++    [[nodiscard]] bool TryPrefix140(u64 position) const {
++        if (!draw_pipe || !OnStageA()) return false;
++        return draw_pipe->TryPrefix140(position);
++    }
+     [[nodiscard]] bool DrawPipeReached(u64 position) const {
+         return !draw_pipe || draw_pipe->Reached(position);
+     }
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
+index ae0103a..2f593b6 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
+@@ -1,6 +1,7 @@
+ // SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+
++#include "video_core/gow140_trace.h"
+ #include <thread>
+ #include <algorithm>
+ #include <cstdio>
+@@ -132,6 +133,31 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
+                                   .memoryBarrierCount=1, .pMemoryBarriers=&barrier});
+         });
+     }
++    // Observe attachment load/clear and subsequent attachment reuse, without
++    // assuming that absence of reuse implies no intervening shader or alias reads.
++    if (Gow140::active.pending) {
++        for (unsigned i=0;i<render_state.num_color_attachments;++i) {
++            const auto& cb=render_state.color_attachments[i];
++            Gow140::active.Observe((uintptr_t)static_cast<VkImageView>(cb.image_view),
++                                   cb.is_clear ? "clear" : "load");
++        }
++    }
++    if (render_state.num_color_attachments == 5 && GpuProfiler::Get() &&
++        GpuProfiler::Get()->Records(this) && GpuProfiler::Get()->Sampling()) {
++        static thread_local unsigned sample140{};
++        if ((sample140++ & 127u) == 0) {
++            unsigned clear = 0;
++            for (unsigned i=0;i<5;++i) clear |= !!render_state.color_attachments[i].is_clear << i;
++            const auto view = [&](unsigned i) {
++                return (unsigned long long)(uintptr_t)static_cast<VkImageView>(render_state.color_attachments[i].image_view);
++            };
++            Gow140::active = {{view(0),view(1),view(2),view(3),view(4)},work_semaphore.CurrentTick(),31};
++            std::fprintf(stderr,"GOW140 five tick=%llu extent=%ux%u layers=%u clear=%x store=1f views=%llx,%llx,%llx,%llx,%llx\n",
++                (unsigned long long)work_semaphore.CurrentTick(), unsigned(render_state.width),
++                unsigned(render_state.height),unsigned(render_state.num_layers),clear,
++                view(0),view(1),view(2),view(3),view(4));
++        }
++    }
+     std::array<vk::RenderingAttachmentInfo, 8> color_attachments;
+     for (u32 i = 0; i < render_state.num_color_attachments; ++i) {
+         const auto& cb = render_state.color_attachments[i];
+@@ -606,13 +632,23 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
+
+     ImGui::Core::TextureManager::Submit();
+     const auto ready = sample_submit ? SubmitClock::now() : submit_start;
+-    auto submit_result = instance.GetGraphicsQueue().submit(submit_info, info.fence);
++    const auto queue140 = instance.GetGraphicsQueue();
++    Gow140::Entry trace140{"draw", reinterpret_cast<uintptr_t>(static_cast<VkQueue>(queue140)),
++                           signal_value - 1, signal_value, work_semaphore.KnownGpuTick()};
++    trace140.count = info.num_wait_semas;
++    if (sample_submit) {
++        using Ns = std::chrono::nanoseconds;
++        trace140.recorded = std::chrono::duration_cast<Ns>(recorded.time_since_epoch()).count();
++        trace140.copied = std::chrono::duration_cast<Ns>(copied.time_since_epoch()).count();
++    }
++    Gow140::Checked(trace140, [&] {
++        return queue140.submit(submit_info, info.fence);
++    });
+     if (sample_submit) {
+         const auto us = [](auto dt) { return std::chrono::duration<double,std::micro>(dt).count(); };
+         GpuProfiler::Get()->NoteSubmit(us(recorded - submit_start), us(copied - recorded),
+                                        us(ready - copied), us(SubmitClock::now() - ready));
+     }
+-    ASSERT_MSG(submit_result != vk::Result::eErrorDeviceLost, "Device lost during submit");
+
+     // On Android, completion is cached and advanced by the bounded wait
+     // above, explicit guest readback waits, or the deferred-ops poller (which
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
+index 31561cf..ab98af1 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
+@@ -3,6 +3,7 @@
+
+ #pragma once
+
++#include "video_core/gow140_trace.h"
+ #include <atomic>
+ #include <chrono>
+ #include <cstdio>
+@@ -98,11 +99,15 @@ struct SubmitInfo {
+     u64 prior_draw_tick{};
+
+     void AddWait(vk::Semaphore semaphore, u64 tick = 1) {
++        if (num_wait_semas >= wait_semas.size())
++            Gow140::Stop("wait array full", -1, tick, 0);
+         wait_semas[num_wait_semas] = semaphore;
+         wait_ticks[num_wait_semas++] = tick;
+     }
+
+     void AddSignal(vk::Semaphore semaphore, u64 tick = 1) {
++        if (num_signal_semas >= signal_semas.size())
++            Gow140::Stop("signal array full", -1, tick, 0);
+         signal_semas[num_signal_semas] = semaphore;
+         signal_ticks[num_signal_semas++] = tick;
+     }
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_semaphore.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_semaphore.cpp
+index d504bd6..02dcde8 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_semaphore.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_semaphore.cpp
+@@ -1,6 +1,7 @@
+ // SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+
++#include "video_core/gow140_trace.h"
+ #include <limits>
+ #include "video_core/renderer_vulkan/vk_instance.h"
+ #include "video_core/renderer_vulkan/vk_semaphore.h"
+@@ -40,9 +41,7 @@ static void Publish130(std::atomic<u64>& completed, u64 value) {
+ void Semaphore::Refresh() {
+     auto [result, counter] = instance.GetDevice().getSemaphoreCounterValue(*semaphore);
+     if (result != vk::Result::eSuccess) {
+-        ASSERT_MSG(false, "Failed to get master semaphore value: {} completed={} next={}",
+-                   vk::to_string(result), KnownGpuTick(), CurrentTick());
+-        return;
++        Gow140::Stop("counter", int(result), CurrentTick(), KnownGpuTick());
+     }
+     Publish130(gpu_tick, counter);
+ }
+@@ -70,9 +69,7 @@ void Semaphore::Wait(u64 tick) {
+         if (result == vk::Result::eSuccess) break;
+         if (result == vk::Result::eTimeout) continue;
+         // Device loss is terminal. Never spin or report unfinished work as retired.
+-        ASSERT_MSG(false, "Timeline wait failed: {} target={} completed={} next={}",
+-                   vk::to_string(result), tick, gpu_tick.load(), CurrentTick());
+-        return;
++        Gow140::Stop("wait", int(result), tick, KnownGpuTick());
+     }
+     Publish130(gpu_tick, tick);
+ }
