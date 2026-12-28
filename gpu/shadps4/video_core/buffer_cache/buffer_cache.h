@@ -10,6 +10,7 @@
 #include <boost/container/small_vector.hpp>
 
 #include "common/interval_set.h"
+#include "video_core/buffer_cache/gow119_resident.h"
 #include "common/types.h"
 #include "video_core/buffer_cache/buffer.h"
 #include "video_core/buffer_cache/fault_manager.h"
@@ -197,6 +198,7 @@ private:
         }
     };
     IntervalList<Backing> resident_ranges;
+    Gow119::Resident resident119;
 
     u32 arena_memory_type_index{};
     u32 block_size{};

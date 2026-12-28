@@ -16,6 +16,7 @@
 #include "core/signals.h"
 #include "video_core/page_manager.h"
 #include "video_core/page_state.h"
+#include "video_core/gow119_pages.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 
 #ifndef _WIN64
@@ -126,6 +127,12 @@ struct PageManager::Impl {
             }
         }
 
+        if constexpr (!is_read) {
+            if (Gow119::uniform<track>(&cached_pages[page], page_end - page)) {
+                Protect(aligned_addr, aligned_end - aligned_addr, cached_pages[page].Perms());
+                return;
+            }
+        }
         for (; page != page_end; ++page) {
             PageState& state = cached_pages[page];
 
