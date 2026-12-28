@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
+#include <cstdlib>
+#include "gow121_pages.h"
 struct GowCheckpoint;
 
 #include <algorithm>
@@ -119,6 +121,10 @@ public:
     }
 
     /// Invalidates any image in the logical page range.
+    bool MayHaveImage121(VAddr addr, u64 size) const noexcept {
+        return !filter121 || pages121.possible(addr, size);
+    }
+
     void InvalidateMemory(VAddr addr, size_t size, bool remap = false);
 
     /// gow3 (#138): guest memory written through the backing view (readbacks, buffer
@@ -534,6 +540,9 @@ private:
     ReadbackSourceStats readback_sources;
     void RetireReadbacks();
     PageTable page_table;
+    static_assert(Traits::AddressSpaceBits == 40 && Traits::PageBits == 20);
+    const bool filter121 = std::getenv("GOW109_SURFACES") && !std::getenv("GOW121_LEGACY_FAULT");
+    Gow121::Pages pages121;
     std::mutex mutex;
     /// gow3 (#138): under `mutex`. GPU-modified images hold the written data themselves.
     void ApplyBackingWrites();

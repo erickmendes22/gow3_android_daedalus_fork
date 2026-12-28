@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstdlib>
+#include "gow124_upload.h"
 #include <magic_enum/magic_enum.hpp>
 #include "gow3_copy.h"
 #include "video_core/gow_graphics_log.h"
@@ -639,7 +640,10 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBufferRanges(
             copies.emplace_back(bytes, address, length);
             bytes += length;
         }, [&] { staging = UploadCopies(arena, copies, bytes); });
-    if (staging) runtime.CopyBuffer(staging, arena, copies);
+    if (staging) {
+        Gow124::Compact(copies);
+        runtime.CopyBuffer(staging, arena, copies);
+    }
     if (is_written) {
         for (auto [offset, length] : *normalized) {
             gpu_modified_ranges.Add(device_addr + offset, length);
@@ -842,6 +846,7 @@ bool BufferCache::SynchronizeMemory(const Buffer* arena, VAddr device_addr, u32 
         [&] { src_buffer = UploadCopies(arena, copies, total_size_bytes); });
 
     if (src_buffer) {
+        Gow124::Compact(copies);
         runtime.CopyBuffer(src_buffer, arena, copies);
     }
     if (is_texel_buffer && !is_written) {
@@ -881,6 +886,35 @@ const Buffer* BufferCache::UploadCopies(const Buffer* arena, std::span<vk::Buffe
         return staging.buffer;
     }
     if (!Gow3Toggle::Disabled(Gow3Toggle::DeferredUploads)) {
+        // Large streaming requests can contain several 4 MiB tracker regions.
+        // Keep guest reads within each validated region and never cross a hole.
+        static const bool split121 = std::getenv("GOW109_SURFACES") &&
+                                     !std::getenv("GOW121_LEGACY_UPLOAD");
+        if (split121 && total_size_bytes >= 8_MB && total_size_bytes <= 16_MB &&
+            copies.size() >= 2 &&
+            Gow3Copy::Enabled() &&
+            std::any_of(copies.begin(), copies.end(), [](const auto& c) { return c.size > 1_MB; }) &&
+            std::all_of(copies.begin(), copies.end(), [](const auto& c) {
+                return c.size >= 1_MB;
+            })) {
+            constexpr u64 chunk = 1_MB;
+            for (auto& copy : copies) {
+                for (u64 at = 0; at < copy.size; at += chunk) {
+                    const Gow3Copy::Item item{
+                        .run = &RunGuestCopy,
+                        .context = this,
+                        .source = copy.dstOffset + at,
+                        .destination = reinterpret_cast<u64>(staging.mapped + copy.srcOffset + at),
+                        .size = std::min<u64>(chunk, copy.size - at),
+                        .extra = reinterpret_cast<u64>(staging.buffer),
+                    };
+                    Gow3Copy::Async([item] { item.run(item); });
+                }
+                copy.srcOffset += staging.offset;
+                copy.dstOffset -= arena->cpu_addr;
+            }
+            return staging.buffer;
+        }
         struct HostCopy {
             VAddr source;
             u8* destination;
