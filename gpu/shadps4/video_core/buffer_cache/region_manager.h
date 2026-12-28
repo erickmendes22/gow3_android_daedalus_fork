@@ -246,15 +246,20 @@ private:
     static constexpr auto HotPeriod = std::chrono::seconds(20);
 
     void CountWriteFaults(size_t start_page, size_t end_page) {
-        const bool hot_enabled = HotPagesEnabled();
+        if (!HotPagesEnabled()) {
+            // The tracker already holds the region lock. Publish one exact
+            // delta instead of an atomic increment for each protected page.
+            const size_t faults = end_page == start_page + 1
+                ? size_t(!writeable.Get(start_page))
+                : writeable.CountClear122(start_page, end_page);
+            if (faults) Gow3Stats::tracker_faults.fetch_add(faults, std::memory_order_relaxed);
+            return;
+        }
         for (size_t page = start_page; page < end_page; ++page) {
             if (writeable.Get(page)) {
                 continue; // not protected: no fault
             }
             Gow3Stats::tracker_faults.fetch_add(1, std::memory_order_relaxed);
-            if (!hot_enabled) {
-                continue;
-            }
             if (write_faults[page] < HotFaults) {
                 ++write_faults[page];
                 continue;

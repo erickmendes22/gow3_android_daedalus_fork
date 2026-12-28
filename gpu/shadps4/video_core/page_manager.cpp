@@ -149,7 +149,10 @@ struct PageManager::Impl {
             }
 
             // Only start a new range if the page must be (un)protected
-            if ((new_count == 0 && !track) || (new_count == 1 && track)) {
+            // A pending readback keeps both permissions revoked. Still count
+            // writers so the last reader restores the correct permission.
+            if ((is_read || perms != Core::MemoryPermission::None) &&
+                ((new_count == 0 && !track) || (new_count == 1 && track))) {
                 if (range_bytes == 0) {
                     // Start a new potential range
                     range_begin = page;
@@ -219,7 +222,10 @@ struct PageManager::Impl {
             }
 
             // If the page must be (un)protected
-            if ((new_count == 0 && !track) || (new_count == 1 && track)) {
+            // A pending readback keeps both permissions revoked. Still count
+            // writers so the last reader restores the correct permission.
+            if ((is_read || perms != Core::MemoryPermission::None) &&
+                ((new_count == 0 && !track) || (new_count == 1 && track))) {
                 if (range_bytes == 0) {
                     // Start a new potential range
                     range_begin = base_page + page;

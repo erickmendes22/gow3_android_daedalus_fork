@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include "common/types.h"
 
@@ -205,6 +206,20 @@ public:
 
     inline constexpr bool Any() const {
         return !None();
+    }
+
+    inline constexpr size_t CountClear122(size_t start, size_t end) const {
+        if (start >= end || end > N) return 0;
+        const size_t last = (end - 1) / BITS_PER_WORD;
+        size_t i = start / BITS_PER_WORD;
+        u64 mask = ~u64{0} << (start % BITS_PER_WORD);
+        size_t count = 0;
+        for (; i < last; ++i) {
+            count += std::popcount(~data[i] & mask);
+            mask = ~u64{0};
+        }
+        mask &= ~u64{0} >> ((N - end) % BITS_PER_WORD);
+        return count + std::popcount(~data[last] & mask);
     }
 
     inline constexpr bool AnyInRange(size_t start, size_t end) const {
