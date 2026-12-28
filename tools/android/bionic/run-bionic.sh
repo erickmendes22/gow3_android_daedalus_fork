@@ -89,6 +89,8 @@ profile59=0
 # Only run before the game, never on the launcher's Vulkan capability probe.
 if { [ "$action" = game ] || [ "$action" = precompile ]; } && [ "$turnip" = custom ]; then
     driver_dir=${custom%/*}
+    # Actions bundles have an extra install/ between the ZIP digest and library.
+    if [ "${driver_dir##*/}" = install ]; then driver_dir=${driver_dir%/*}; fi
     driver_key=${driver_dir##*/}
     if grep -aFq 'GOW59F compiler total=' "$custom" &&
        grep -aFq 'GOW59D_MRT5 passes=' "$custom" &&
@@ -246,7 +248,7 @@ export GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-1024}"
 [ -r "$runtime/parallel/libgow3gpu.so" ] || { echo 'Missing graphics runtime' >&2; exit 2; }
 export LD_LIBRARY_PATH="$runtime/parallel:$LD_LIBRARY_PATH"
 echo "GOW2018 readback: mode=$GOW3_READBACKS linearImages=$GOW3_READBACK_LINEAR asyncFault=$GOW2018_ASYNC_FAULT prefetch=$GOW2018_PREFETCH balanced=$GOW2018_BALANCED lightMask=$GOW2018_LIGHT_MASK hdrPipeline=$GOW2018_HDR_PIPELINE"
-echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R137-r73 ubo=$GOW3_UBO ib=$GOW2018_IB"
+echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R138-r73 ubo=$GOW3_UBO ib=$GOW2018_IB"
 echo "GOW2018 CPU memory fault window: ${GOW3_FAULT_WINDOW} KiB (scene-calibrated; override for A/B)"
 echo "GOW61 CPU counters: trace=$GOW61_TRACE (set GOW61_TRACE=1 to collect per-draw push/descriptor counts)"
 export GOW2018_FILTER_GEOMETRY=1 GOW3_DEFERRED_READBACK=1 GOW2018_WAIT_SITES=1
@@ -403,16 +405,19 @@ if [ "$turnip" = custom ] && [ "${level:-0}" = 0 ] &&
     case "$driver_key:${library123%% *}" in
         0ca356ef3430fd368e886b039832e97c68aebbd5b52cabbebb714fa4eaaaa412:766422e40800bc53ba0e63b451fa63387fa63b04ed60d37329c1e4504a864885) companion135=73 ;;
         1eca44a476b99fac62eaa96a7122479d845922bed57c23509fa0521e4c81b1ed:8253395062fa4af49591a5deaa4a89359ec68cb614dfcc901c7e25136773004f) companion135=135 ;;
+        bf50eb4269a6a2d08f301a90ce988382068e801fd50e65ff49068e7ded982fe0:8253395062fa4af49591a5deaa4a89359ec68cb614dfcc901c7e25136773004f) companion135=135 ;;
     esac
-    if [ "$companion135" = 135 ] && [ "$action" = game ]; then
-        export GOW137_ORDERED=1
-    fi
     case "${selection:-720p}" in
         720p) ;;
         gsr720q|gsr720b|gsr720e|gsr720p) [ "$companion135" = 135 ] || companion135=0 ;;
         *) companion135=0 ;;
     esac
-    if [ "$companion135" = 135 ]; then export GOW137_INCREMENTAL=1; fi
+    if [ "$companion135" = 135 ]; then
+        export GOW137_INCREMENTAL=1
+        export GOW3_PIPELINE_BINARIES=0 GOW3_PIPELINE_BINARY_GLOBAL_KEY=0
+        if [ "$action" = game ]; then export GOW137_ORDERED=1; fi
+        echo "GOW138 verified R73-135 action=$action ordered=${GOW137_ORDERED:-0}"
+    fi
     if [ "$companion135" != 0 ]; then
         exec 9>>"$root106/r73.lock"
         generation=$("$python" "$base/scripts/gow_r73.py" "$action" "$game" "$root106" <&9) || exit 5
