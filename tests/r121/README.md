@@ -48,3 +48,16 @@ workload, not a trace of Android page ranges. Never sum worker or writer
 times into submission. Use python3 tests/r121/tails.py OUT_DIR to compare
 volumes separately. Cross modes have unequal counts. Keep the output outside
 OUT_DIR. Do not compare instrumented runs with uninstrumented controls.
+
+Run python3 tests/r121/overlap.py with c3e49fc in local history for an
+isolated, randomized four-way comparison on CPU 6. The columns are round,
+pages with pending readbacks, registrations per bucket, mode, Protect calls,
+atomic sets and elapsed microseconds. Mode bit 0 selects the watcher change.
+Bit 1 selects the registry change. Each sample registers 152 buckets and
+executes 24 pairs of watcher transitions. No pending readbacks and one
+registration per bucket are the negative controls. Registration uses a
+preallocated vector fixture. mprotect runs on real Linux pages. This does
+not simulate Vulkan, guest remapping, UFFD, or Android timing. The standard
+burst replay has no pending readers or duplicate registrations. It cannot
+measure the benefits of these changes. The full replay is a regression
+control only. Keep timing output private.

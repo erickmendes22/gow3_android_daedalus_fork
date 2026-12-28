@@ -1514,8 +1514,11 @@ void TextureCache::RegisterImage(ImageId image_id) {
 
     ForEachPage(image.info.guest_address, image.info.guest_size,
                 [this, image_id](u64 page) {
-                    if (filter121) pages121.inserting(page);
-                    page_table[page].push_back(image_id);
+                    auto& ids = page_table[page];
+                    // Writers hold the registry lock. Publish before the first
+                    // insertion, paired with the last removal in UnregisterImage.
+                    if (filter121 && ids.empty()) pages121.inserting(page);
+                    ids.push_back(image_id);
                 });
 }
 
