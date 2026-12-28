@@ -429,6 +429,48 @@ index 0769a45a..4f47fc51 100644
              if (other.bitset[binding++] && buffers[i] != other.buffers[i]) {
                  return false;
              }
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_constant_ring.h b/gpu/shadps4/video_core/renderer_vulkan/vk_constant_ring.h
+index aa51bd59..47e3f845 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_constant_ring.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_constant_ring.h
+@@ -40,7 +40,7 @@ public:
+         }
+         const auto in_use = [&] { return at + size > Capacity && at + size - Capacity > retired; };
+         if (in_use()) {
+-            Retire();
++            Retire(at + size - Capacity);
+             if (in_use()) {
+                 return std::nullopt;
+             }
+@@ -88,13 +88,23 @@ private:
+         last_published = end;
+     }
+
+-    void Retire() {
+-        auto* semaphore = scheduler.GetWorkSemaphore();
+-        semaphore->Refresh();
++    void Retire(u64 required) {
+         u64 at = stamps_tail.load(std::memory_order_relaxed);
+         const u64 head = stamps_head.load(std::memory_order_acquire);
+-        while (at < head && semaphore->IsFree(stamps[at % stamps.size()].tick)) {
+-            retired = stamps[at % stamps.size()].end;
++        if (at == head) return;
++        auto* semaphore = scheduler.GetWorkSemaphore();
++        // A previously observed completion is sufficient. When the oldest
++        // outstanding stamp blocks reuse, query the device at most once.
++        bool refreshed = false;
++        while (at < head) {
++            const auto& stamp = stamps[at % stamps.size()];
++            if (!semaphore->IsFree(stamp.tick)) {
++                if (refreshed || retired >= required) break;
++                semaphore->Refresh();
++                refreshed = true;
++                if (!semaphore->IsFree(stamp.tick)) break;
++            }
++            retired = stamp.end;
+             ++at;
+         }
+         stamps_tail.store(at, std::memory_order_release);
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
 index 6b9039d6..2cdcdf42 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
