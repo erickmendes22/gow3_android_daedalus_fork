@@ -177,6 +177,9 @@ void Liverpool::Process(std::stop_token stoken) {
     gpu_tid = gettid();
 #endif
 
+    std::array<Task::Handle, NumTotalQueues> active{};
+    u64 resumes127{}, fronts127{}, queues127{};
+    u32 submits127{};
     while (!stoken.stop_requested()) {
         {
             const auto idle_start = std::chrono::steady_clock::now();
@@ -199,25 +202,28 @@ void Liverpool::Process(std::stop_token stoken) {
         while (num_submits || num_commands) {
             ProcessCommands();
 
-            curr_qid = (curr_qid + 1) % num_mapped_queues;
-
+            const int next = ready_queues.Next(curr_qid);
+            if (next < 0) continue;
+            curr_qid = next;
             auto& queue = mapped_queues[curr_qid];
-
-            Task::Handle task{};
-            {
+            // Only this consumer can remove the front. A yield keeps the
+            // handle alive and producers can only append behind it.
+            ++resumes127;
+            queues127 |= u64{1} << next;
+            auto& task = active[curr_qid];
+            if (!task) {
+                ++fronts127;
                 std::scoped_lock lock{queue.m_access};
-                if (queue.submits.empty()) {
-                    continue;
-                }
                 task = queue.submits.front();
             }
             task.resume();
 
             if (task.done()) {
                 task.destroy();
-
+                task = {};
                 std::scoped_lock lock{queue.m_access};
                 queue.submits.pop();
+                if (queue.submits.empty()) ready_queues.Retire(curr_qid);
 
                 --num_submits;
                 std::scoped_lock lock2{submit_mutex};
@@ -226,6 +232,16 @@ void Liverpool::Process(std::stop_token stoken) {
         }
 
         if (submit_done) {
+            if (Gow3Stats::enabled && ++submits127 == 300) {
+                std::fprintf(stderr, "GOW127 GpuComm batches=300 resumes=%llu first=%llu "
+                             "reused=%llu queues=0x%llx\n",
+                             static_cast<unsigned long long>(resumes127),
+                             static_cast<unsigned long long>(fronts127),
+                             static_cast<unsigned long long>(resumes127 - fronts127),
+                             static_cast<unsigned long long>(queues127));
+                submits127 = 0;
+                resumes127 = fronts127 = queues127 = 0;
+            }
             VideoCore::EndCapture();
             if (rasterizer) {
                 rasterizer->OnSubmit();
@@ -1370,7 +1386,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 // instead and allow other tasks to run.
                 const u64* wait_addr = wait_reg_mem->Address<u64*>();
                 if (vo_port->IsVoLabel(wait_addr) &&
-                    num_submits == mapped_queues[GfxQueueId].submits.size()) {
+                    ready_queues.Only(GfxQueueId)) {
                     if (rasterizer) {
                         rasterizer->DrainDrawPipe(static_cast<u32>(opcode));
                     }
@@ -1865,9 +1881,9 @@ void Liverpool::SubmitGfx(std::span<const u32> dcb, std::span<const u32> ccb) {
     // the GPU thread needs to pick up work.
     auto* draw_prep = rasterizer ? &rasterizer->GetDrawPreparation() : nullptr;
     auto prep_submission = draw_prep ? draw_prep->Build(dcb) : nullptr;
+    std::scoped_lock queue_lock{queue.m_access};
     {
         // Numbering, enqueueing and queueing under one lock keep the three orders identical.
-        std::scoped_lock lock{queue.m_access};
         u64 seq = NoSeq;
         if (draw_prep) {
             seq = gfx_submit_seq++;
@@ -1879,6 +1895,7 @@ void Liverpool::SubmitGfx(std::span<const u32> dcb, std::span<const u32> ccb) {
 
     std::scoped_lock lk{submit_mutex};
     ++num_submits;
+    ready_queues.Publish(GfxQueueId);
     work_retired = false;
     submit_cv.notify_one();
 }
@@ -1889,14 +1906,12 @@ void Liverpool::SubmitAsc(u32 gnm_vqid, std::span<const u32> acb) {
 
     const auto vqid = gnm_vqid - 1;
     const auto& task = ProcessCompute(acb, vqid);
-    {
-        std::scoped_lock lock{queue.m_access};
-        queue.submits.emplace(task.handle);
-    }
+    std::scoped_lock queue_lock{queue.m_access};
+    queue.submits.emplace(task.handle);
 
     std::scoped_lock lk{submit_mutex};
-    num_mapped_queues = std::max(num_mapped_queues, gnm_vqid + 1);
     ++num_submits;
+    ready_queues.Publish(gnm_vqid);
     work_retired = false;
     submit_cv.notify_one();
 }

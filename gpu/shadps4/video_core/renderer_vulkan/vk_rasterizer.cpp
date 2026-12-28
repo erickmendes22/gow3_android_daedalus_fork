@@ -810,20 +810,39 @@ void Rasterizer::NotePendingGpuWrite(VAddr address, u64 size) {
     if (!draw_pipe || !size) {
         return;
     }
-    // Draws write the same buffers over and over: an entry for the range only moves on.
-    const u64 position = draw_pipe->Head();
-    const VAddr end = address + size;
+    TrackWrite127(address, size, draw_pipe->Head());
+}
+
+// Only the producer examines these tokens. The consumer publishes completed
+// packet boundaries, so the first byte after Head() belongs to the next packet.
+// Begin can first publish padding. Move its tokens past that padding before
+// the next producer lookup, even if the consumer has already wrapped.
+void Rasterizer::RebaseWrites127(u64 before, u64 after) {
     for (auto& write : pending_writes) {
-        if (address <= write.end && write.begin <= end) {
-            write.begin = std::min(write.begin, address);
-            write.end = std::max(write.end, end);
-            write.position = position;
-            pending_min = std::min(pending_min, address);
-            pending_max = std::max(pending_max, end);
-            return;
-        }
+        if (write.position == before + 1) write.position = after + 1;
     }
-    pending_writes.push_back({address, end, position});
+}
+
+void Rasterizer::TrackWrite127(VAddr address, u64 size, u64 position) {
+    if (!size) return;
+    const VAddr end = address + size;
+    // Sorted disjoint half-open intervals. Keep adjacent buffers independent.
+    auto it = std::upper_bound(pending_writes.begin(), pending_writes.end(), address,
+        [](VAddr a, const PendingWrite& w) { return a < w.end; });
+    if (it == pending_writes.end() || it->begin >= end) {
+        pending_writes.insert(it, {address, end, position});
+    } else {
+        it->begin = std::min(it->begin, address);
+        it->end = std::max(it->end, end);
+        it->position = std::max(it->position, position);
+        auto next = it + 1;
+        while (next != pending_writes.end() && next->begin < it->end) {
+            it->end = std::max(it->end, next->end);
+            it->position = std::max(it->position, next->position);
+            ++next;
+        }
+        if (next != it + 1) pending_writes.erase(it + 1, next);
+    }
     pending_min = std::min(pending_min, address);
     pending_max = std::max(pending_max, end);
 }
@@ -845,10 +864,10 @@ bool Rasterizer::PendingWriteOverlaps(VAddr address, u64 size) {
         }
     }
     const VAddr end = address + size;
-    for (const auto& write : pending_writes) {
-        if (address < write.end && write.begin < end && !draw_pipe->Reached(write.position)) {
-            return true;
-        }
+    auto it = std::upper_bound(pending_writes.begin(), pending_writes.end(), address,
+        [](VAddr a, const PendingWrite& w) { return a < w.end; });
+    for (; it != pending_writes.end() && it->begin < end; ++it) {
+        if (!draw_pipe->Reached(it->position)) return true;
     }
     return false;
 }
@@ -900,13 +919,13 @@ void Rasterizer::CollectRingBindings(const Shader::Info& stage, const PreparedDr
         }
         const u64 size = memory->ClampRangeSize(address, vsharp.GetSize());
         if (desc.is_written) {
-            NotePendingGpuWrite(address, size);
+            TrackWrite127(address, size, draw_pipe->Head() + 1);
             continue;
         }
         // The stream path of BufferCache::ObtainBuffer, taken here: small, read-only, not
         // written by the GPU (now or by work still queued for the recording thread).
         if (size == 0 || size > VideoCore::BufferCache::STREAM_THRESHOLD ||
-            buffer_cache.IsRegionGpuModified(address, size) || PendingWriteOverlaps(address, size)) {
+            PendingWriteOverlaps(address, size) || buffer_cache.IsRegionGpuModified(address, size)) {
             continue;
         }
         copy(index, nullptr, address, size);
@@ -963,7 +982,11 @@ void Rasterizer::PostDraw(const Pipeline* pipeline, const PreparedDraw* used_pre
         size += sizeof(AmdGpu::Regs);
     }
 
+    const u64 before127 = draw_pipe->Head();
     u8* out = draw_pipe->Begin(size);
+    if (draw_pipe->Head() != before127) [[unlikely]] {
+        RebaseWrites127(before127, draw_pipe->Head());
+    }
     u8* const start = out;
     auto& packet = *reinterpret_cast<DrawPacket*>(out);
     packet.kind = cs         ? (indirect ? PacketKind::IndirectDispatch : PacketKind::Dispatch)

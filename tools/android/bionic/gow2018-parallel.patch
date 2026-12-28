@@ -209,7 +209,7 @@ diff --git a/gpu/shadps4/video_core/amdgpu/liverpool.cpp b/gpu/shadps4/video_cor
 +                    const auto* ib = reinterpret_cast<const PM4CmdIndirectBuffer*>(header);
 +                    const auto addr = reinterpret_cast<VAddr>(ib->Address<const u32>());
 +                    const u64 bytes = u64(ib->ib_size.Value()) * sizeof(u32);
-+                    if (rasterizer->CanReadCommands(addr, bytes)) {
++                    if (!is_indirect && rasterizer->CanReadCommands(addr, bytes)) {
 +                        GowGraphicsLog::ibSkipped.fetch_add(1, std::memory_order_relaxed);
 +                        break;
 +                    }
@@ -1236,7 +1236,7 @@ diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shad
          std::fprintf(stderr,"GOW2018 capture: started at flip %llu\n",(unsigned long long)start);
          std::fprintf(trace,"96x54 grid, native little-endian Vulkan texels, mip=0 layer=0. Event order is GPU command order.\n");
      }
-@@ -719,6 +721,14 @@
+@@ -719,6 +721,15 @@
      pending_max = std::max(pending_max, end);
  }
  
@@ -1244,6 +1244,7 @@ diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shad
 +    constexpr u64 limit = 1ULL << 39;
 +    if (!addr || (addr & 3) || !bytes || bytes > limit || addr > limit - bytes)
 +        return false;
++    if (!constant_ring || Gow3Toggle::Disabled(Gow3Toggle::ConstantRing)) return false;
 +    return !PendingWriteOverlaps(addr, bytes) &&
 +           !buffer_cache.IsRegionGpuModified(addr, bytes) && !scheduler.HasDeferredSignals();
 +}

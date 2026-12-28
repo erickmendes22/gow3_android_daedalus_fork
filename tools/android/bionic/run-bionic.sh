@@ -195,6 +195,10 @@ export GOW2018_LIGHT_MASK=1 GOW2018_HDR_PIPELINE=1 GOW2018_PREFETCH=0
 export GOW2018_CONST1K=0 GOW2018_UPLOAD=0 GOW2018_BATCH4=0 GOW2018_LABELS=0 GOW2018_IB=0 GOW2018_URGENT=0
 if [ "$action" = game ] && [ "$GOW2018_BALANCED" = 0 ]; then
     export GOW2018_LABELS=1
+    # Only top-level compute IBs with tracked, CPU-owned command memory.
+    if [ "${GOW127_NO_IB:-0}" != 1 ]; then
+        export GOW2018_IB=1
+    fi
 fi
 export GOW2018_INLINE_CONSTANTS=1 GOW3_DRAW_PIPE=1
 affinity_profile=1
