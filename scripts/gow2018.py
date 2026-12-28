@@ -66,6 +66,35 @@ def check_version(game, out):
 
 
 
+def menu_content139(folder):
+    """Inspect the effective view only. Missing optional indexes are not fatal."""
+    try:
+        names = {}
+        duplicates = set()
+        for entry in folder.iterdir():
+            key = entry.name.casefold()
+            if key in names:
+                duplicates.add(key)
+            names[key] = entry
+        def present(name):
+            entry = names.get(name)
+            return bool(entry and entry.is_file() and entry.stat().st_size)
+        expected = [f'patch.01.{rev}.{kind}' for kind in ('texpack', 'lodpack')
+                    for rev in ('01','02','03','10','11','12')]
+        observed = sorted({name.removesuffix('.toc') for name in names
+                           if name.startswith('patch.') and
+                           name.removesuffix('.toc').endswith(('.lodpack','.texpack'))})
+        incomplete = [name for name in observed if not (present(name) and present(name+'.toc'))]
+        absent = [name for name in expected if name not in observed]
+        print('GOW139 menu content knownLegacyUI=1 '
+              f'packPairs={len(observed)-len(incomplete)} '
+              f'incomplete={",".join(incomplete[:12]) or "none"} '
+              f'absentProbes={",".join(absent) or "none"} '
+              f'caseConflicts={len(duplicates)}', flush=True)
+    except OSError as error:
+        print(f'GOW139 menu content scan unavailable errno={error.errno}', flush=True)
+
+
 # EU 01.36 with the older UI script. Both Idle and UnIdle pass only the
 # boolean. Select channel zero only for the missing slot. Explicit numbers
 # and invalid values still go through the original Lua integer checker.
@@ -92,6 +121,7 @@ def ui138(game, title, version, digest, boot, start, elf):
     with path.open('rb') as f:
         if hashlib.file_digest(f,'sha256').hexdigest()!=UI138:
             return []
+    menu_content139(path.parent)
     base=0x68c010
     for image,off in ((boot,start),(elf,0x4000)):
         image.seek(off+base)
