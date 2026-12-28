@@ -21,7 +21,7 @@ def tap(label):
             shell('input','tap',str((x+u)//2),str((y+v)//2))
             time.sleep(2)
             continue
-        if label.startswith('EXPORT'):
+        if label.startswith(('FILES','EXPORT')):
             if any(n.get('package','').startswith('com.android.launcher') for n in nodes):
                 shell('am','start','-W','-n','com.daedalus.gow2018/com.gow3.android.MainActivity')
                 time.sleep(3)
@@ -73,9 +73,13 @@ try:
     tap('PATCHES')
     capture('patches')
     tap('SETTINGS|AJUSTES')
-    tap('720p')
+    tap(r'720p\s*▾')
     tap('540p')
     capture('selected')
+    shell('uiautomator','dump','/sdcard/window.xml')
+    root=ET.fromstring(shell('cat','/sdcard/window.xml'))
+    assert any(re.fullmatch(r'540p\s*▾',n.get('text','')) for n in root.iter('node')), '540p selection missing'
+    print('PASS: 540p selected in output resolution')
 finally:
     capture('last')
     print(shell('logcat','-d','AndroidRuntime:E','*:S')[-1800:])
