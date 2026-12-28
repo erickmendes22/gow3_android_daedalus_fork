@@ -1,0 +1,280 @@
+diff --git a/gpu/shadps4/video_core/amdgpu/gow138_wait.h b/gpu/shadps4/video_core/amdgpu/gow138_wait.h
+index 60abe9d..68e797b 100644
+--- a/gpu/shadps4/video_core/amdgpu/gow138_wait.h
++++ b/gpu/shadps4/video_core/amdgpu/gow138_wait.h
+@@ -112,4 +112,35 @@ struct Gate141 {
+         return true;
+     }
+ };
++// Stage A owns the list. Cross-queue labels can share the recorder only
++// as separate, non-aliasing tasks. Never speculate across a graphics fence.
++// All writes, downloads and interrupts still run once, in publication order.
++struct Flow142 {
++    std::uint64_t cross{}, extended{}, conflicts{}, turns{}, passed{}, blocked{}, resumed{};
++    template<class Fences>
++    bool Append(const Fences& p, unsigned q, std::uint64_t addr, unsigned bytes) {
++        constexpr auto limit = std::uint64_t{1} << 39;
++        if (p.empty() || p.size() >= 8 || (bytes != 4 && bytes != 8) ||
++            !addr || (addr & (bytes-1)) || addr > limit-bytes) return false;
++        bool foreign = false;
++        std::uint64_t last = 0;
++        for (const auto& f : p) {
++            if (!f.release || f.position <= last ||
++                (f.num_bytes != 4 && f.num_bytes != 8) || !f.address ||
++                (f.address & (f.num_bytes-1)) || f.address > limit-f.num_bytes ||
++                (addr < f.address+f.num_bytes && f.address < addr+bytes)) {
++                ++conflicts;
++                return false;
++            }
++            foreign |= f.source_queue != q;
++            last = f.position;
++        }
++        if (foreign) ++cross;
++        else ++extended;
++        return true;
++    }
++    static bool Peer(std::uint64_t mask, unsigned current) {
++        return current < 64 && (mask & ~(std::uint64_t{1} << current));
++    }
++};
+ } // namespace AmdGpu
+diff --git a/gpu/shadps4/video_core/amdgpu/liverpool.cpp b/gpu/shadps4/video_core/amdgpu/liverpool.cpp
+index 9b1581a..174879b 100644
+--- a/gpu/shadps4/video_core/amdgpu/liverpool.cpp
++++ b/gpu/shadps4/video_core/amdgpu/liverpool.cpp
+@@ -285,6 +285,13 @@ void Liverpool::Process(std::stop_token stoken) {
+                              (unsigned long long)gate141.full,(unsigned long long)gate141.foreign,
+                              (unsigned long long)gate141.overlap,(unsigned long long)gate141.retried,
+                              (unsigned long long)gate141.recovered);
++                std::fprintf(stderr,"GOW142 releaseCross=%llu releaseExtended=%llu conflicts=%llu "
++                                    "waitTurns=%llu waitPassed=%llu waitFallback=%llu resumePoll=%llu\n",
++                             (unsigned long long)flow142.cross, (unsigned long long)flow142.extended,
++                             (unsigned long long)flow142.conflicts, (unsigned long long)flow142.turns,
++                             (unsigned long long)flow142.passed, (unsigned long long)flow142.blocked,
++                             (unsigned long long)flow142.resumed);
++                flow142 = {};
+                 gate141 = {};
+                 poll138.avoided = 0;
+                 poll138.retries = poll138.parks = 0;
+@@ -1799,10 +1806,14 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+                 }
+                 static const bool batch138 = !std::getenv("GOW138_NO_BATCH");
+                 const auto& release = *reinterpret_cast<const PM4CmdReleaseMem*>(header);
+-                queued_label = (batch138 || pending_fences.empty()) && CanQueueLabel(release) &&
+-                    gate141.Accept(pending_fences, vqid, release.Address<VAddr>(),
+-                                   release.data_sel.Value() == DataSelect::Data64 ? 8u : 4u,
+-                                   [this](u64 pos) { return rasterizer->DrawPipeReached(pos); });
++                static const bool extend142 = !std::getenv("GOW142_NO_RELEASE");
++                if ((batch138 || pending_fences.empty()) && CanQueueLabel(release)) {
++                    const auto address = release.Address<VAddr>();
++                    const unsigned bytes = release.data_sel.Value() == DataSelect::Data64 ? 8u : 4u;
++                    queued_label = gate141.Accept(pending_fences, vqid, address, bytes,
++                        [this](u64 pos) { return rasterizer->DrawPipeReached(pos); }) ||
++                        (batch138 && extend142 && flow142.Append(pending_fences, vqid, address, bytes));
++                }
+             }
+         }
+         if (busy && !queued_label) {
+@@ -2079,24 +2090,60 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+                         rasterizer->DrainDrawPipe(static_cast<u32>(opcode));
+                 }
+             }
++            static const bool yield142 = !std::getenv("GOW142_NO_WAIT");
++            using Wait142 = PM4CmdWaitRegMem;
++            const auto independent142 = [&] {
++                return yield142 && labels && rasterizer && !Gow3Toggle::Disabled(Gow3Toggle::PendingFenceWaits) &&
++                    wait_reg_mem->mem_space.Value() == Wait142::MemSpace::Memory &&
++                    wait_reg_mem->engine.Value() == Wait142::Engine::Me &&
++                    wait_reg_mem->header.predicate.Value() == PM4Predicate::PredDisable &&
++                    wait_reg_mem->swap.Value() == 0 && wait_reg_mem->mask &&
++                    wait_reg_mem->function.Value() == Wait142::Function::Equal &&
++                    rasterizer->IndependentPoll142(wait_reg_mem->Address<VAddr>());
++            };
+             bool retry138 = false;
++            bool turned142 = false;
+             while (!wait_reg_mem->Test(regs.reg_array)) {
+                 if (rasterizer && !rasterizer->DrawPipeIdle()) {
++                    // An unmet external label can be produced by a peer. Give
++                    // it one turn before waiting for unrelated recorder work.
++                    // Revalidate pending writes after every context switch.
++                    if (!turned142 && Flow142::Peer(ready_queues.Mask(),curr_qid) && independent142()) {
++                        turned142 = true;
++                        ++flow142.turns;
++                        YIELD_ASC(vqid);
++                        if (rasterizer->DrawPipeIdle() || independent142()) {
++                            if (wait_reg_mem->Test(regs.reg_array)) {
++                                ++flow142.passed;
++                                break;
++                            }
++                        }
++                        ++flow142.blocked;
++                    }
+                     rasterizer->DrainDrawPipe(static_cast<u32>(opcode));
+                     continue;
+                 }
+                 poll138.retry = retry138;
+                 bool passed139 = false;
+                 auto blocked139 = [this, wait_reg_mem, &passed139] {
++                    // A different queue may now have a pending write. Do
++                    // not accept an old matching value from shared memory.
++                    if (rasterizer && !rasterizer->DrawPipeIdle()) return false;
+                     passed139 = wait_reg_mem->Test(regs.reg_array);
+-                    return !passed139 && (!rasterizer || rasterizer->DrawPipeIdle());
++                    return !passed139;
+                 };
+                 const bool armed139 = retry138 && poll138.direct;
+                 if (armed139) poll138.Arm(curr_qid, blocked139);
+                 retry138 = true;
+                 YIELD_ASC(vqid);
+                 if (passed139) break;
+-                if (armed139) rasterizer->DrainDrawPipe(static_cast<u32>(opcode));
++                if (rasterizer && !rasterizer->DrawPipeIdle()) {
++                    if (!independent142()) {
++                        rasterizer->DrainDrawPipe(static_cast<u32>(opcode));
++                    } else {
++                        ++flow142.resumed;
++                    }
++                }
+             }
+             break;
+         }
+diff --git a/gpu/shadps4/video_core/amdgpu/liverpool.h b/gpu/shadps4/video_core/amdgpu/liverpool.h
+index 6b707ab..17377db 100644
+--- a/gpu/shadps4/video_core/amdgpu/liverpool.h
++++ b/gpu/shadps4/video_core/amdgpu/liverpool.h
+@@ -90,6 +90,7 @@ struct Liverpool {
+     };
+     std::deque<PendingFence> pending_fences;
+     Gate141 gate141;
++    Flow142 flow142;
+     void NotePendingFences(const auto& event);
+     bool PendingFenceValue(VAddr address, u32& value);
+     void NotePendingWrite(const struct PM4CmdWriteData& write_data, u32 num_bytes);
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp
+index b40701e..278fec5 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp
+@@ -997,8 +997,19 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
+     // AHB only exports a submitted signal and sends an IPC message. No
+     // vkQueuePresentKHR on this path. Do not hold the queue lock across IPC.
+ #ifdef __ANDROID__
++    // Only the submitted blit references the source frame. GetRenderFrame
++    // still waits for its present_done fence. The AHB and its release FD
++    // stay with the presentation thread until the Android client releases it.
++    static const bool early142 = !std::getenv("GOW142_NO_FRAME");
++    if (early142) free_frame();
++    const auto ipc142 = Gow140::Now();
+     if (!swapchain.Present(scheduler, blit_tick) && window.GetWidth() && window.GetHeight())
+         swapchain.Recreate(window.GetWidth(), window.GetHeight());
++    if (!early142) free_frame();
++    const auto send142 = Gow140::Now() - ipc142;
++    if (send142 >= 500000)
++        std::fprintf(stderr,"GOW142 present tick=%llu ipcAndResizeUs=%llu early=%d\n",
++                     (unsigned long long)blit_tick,send142/1000,int(early142));
+ #else
+     {
+         std::scoped_lock submit_lock{Scheduler::submit_mutex};
+@@ -1006,9 +1017,8 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
+             swapchain.Recreate(window.GetWidth(), window.GetHeight());
+         }
+     }
+-#endif
+-
+     free_frame();
++#endif
+     if (!is_reusing_frame && is_game_frame) {
+         DebugState.IncFlipFrameNum();
+     }
+@@ -1016,6 +1026,7 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
+ 
+ Frame* Presenter::GetRenderFrame() {
+     // Wait for free presentation frames
++    const auto pool142 = Gow140::Now();
+     Frame* frame;
+     {
+         std::unique_lock lock{free_mutex};
+@@ -1026,6 +1037,7 @@ Frame* Presenter::GetRenderFrame() {
+         frame = free_queue.front();
+         free_queue.pop();
+     }
++    const auto fence142 = Gow140::Now();
+ 
+     const vk::Device device = instance.GetDevice();
+     vk::Result result{};
+@@ -1048,6 +1060,10 @@ Frame* Presenter::GetRenderFrame() {
+         }
+     }
+ 
++    const auto ready142 = Gow140::Now();
++    if (ready142-pool142 >= 500000)
++        std::fprintf(stderr,"GOW142 reusable id=%u poolUs=%llu fenceUs=%llu\n",
++                     unsigned(frame->id),(fence142-pool142)/1000,(ready142-fence142)/1000);
+     if (frame->width != expected_frame_width || frame->height != expected_frame_height ||
+         frame->is_hdr != swapchain.GetHDR()) {
+         RecreateFrame(frame, expected_frame_width, expected_frame_height);
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
+index 9ad9c9d..90b856d 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
+@@ -134,6 +134,13 @@ public:
+     /// has recorded them (instead of a drain).
+     void RetireSubmission();
+     bool CanReadCommands(VAddr addr, u64 bytes);
++    // Never sample a word that a later dispatch, label, DMA or deferred
++    // host signal may be changing while this queue is suspended.
++    bool IndependentPoll142(VAddr addr) {
++        return draw_pipe && OnStageA() && addr && !(addr & 3) &&
++               addr <= (u64{1} << 39) - 4 && !PendingWriteOverlaps(addr, 4) &&
++               !scheduler.HasDeferredSignals();
++    }
+     /// Stage A: guest memory the recording thread will write for work handed to it (storage
+     /// buffers, DMA, WriteData, fences); constants overlapping it are bound there, not copied here.
+     void NotePendingGpuWrite(VAddr address, u64 size);
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.cpp
+index a7e09c9..0c029cb 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.cpp
+@@ -197,7 +197,10 @@ void Swapchain::CreateBuffer(u32 index) {
+     ASSERT_MSG((format_props.formatFeatures & required) == required,
+                "The driver cannot render/blit into the AHardwareBuffer format {} (features {})",
+                vk::to_string(format_props.format), vk::to_string(format_props.formatFeatures));
+-    surface_format.format = format_props.format;
++    {
++        std::scoped_lock guard{format_mutex142};
++        surface_format.format = format_props.format;
++    }
+ 
+     vk::ImageUsageFlags usage =
+         vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransferDst;
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.h b/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.h
+index fc8b7ee..6a052fb 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.h
+@@ -22,6 +22,7 @@
+ 
+ #ifdef __ANDROID__
+ #include <deque>
++#include <mutex>
+ #include <vector>
+ #include "gow3_present_client.h"
+ #include "common/types.h"
+@@ -53,7 +54,10 @@ public:
+     bool Present(Scheduler& scheduler, u64 tick);
+     vk::Image Image() const { return buffers[image_index].image; }
+     vk::ImageView ImageView() const { return buffers[image_index].view; }
+-    vk::SurfaceFormatKHR GetSurfaceFormat() const { return surface_format; }
++    vk::SurfaceFormatKHR GetSurfaceFormat() const {
++        std::scoped_lock guard{format_mutex142};
++        return surface_format;
++    }
+     bool IsPresentable() const { return !zero_extent && !buffers.empty(); }
+     u32 GetWidth() const { return width; }
+     u32 GetHeight() const { return height; }
+@@ -106,6 +110,7 @@ private:
+     const Instance& instance;
+     const Frontend::WindowSDL& window;
+     Gow3Present::Client client;
++    mutable std::mutex format_mutex142;
+     vk::SurfaceFormatKHR surface_format{vk::Format::eR8G8B8A8Unorm, vk::ColorSpaceKHR::eSrgbNonlinear};
+     vk::Extent2D extent{};
+     std::vector<Buffer> buffers;

@@ -8,7 +8,7 @@ v=Path('gpu/shadps4/video_core')
 source=out/'candidate'
 shutil.copytree(root/'gpu/shadps4',source/'gpu/shadps4')
 shutil.copytree(root/'gpu/shim',source/'gpu/shim')
-for rev in 'parallel r54 r55 r56 r57 r59 r60 r61 r68 r82 r83 r84 r86 r92 r93 r122 r130 r137 r138 r140 r141'.split():
+for rev in 'parallel r54 r55 r56 r57 r59 r60 r61 r68 r82 r83 r84 r86 r92 r93 r122 r130 r137 r138 r140 r141 r142'.split():
     patch=root/'tools/android/bionic'/f'gow2018-{rev}.patch'
     if rev=='r140':
         for rel in ('amdgpu/liverpool.cpp','amdgpu/gow138_wait.h','renderer_vulkan/vk_draw_pipe.h'):
