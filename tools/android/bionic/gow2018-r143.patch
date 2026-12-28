@@ -1,0 +1,208 @@
+diff --git a/gpu/shadps4/video_core/amdgpu/gow138_wait.h b/gpu/shadps4/video_core/amdgpu/gow138_wait.h
+index 68e797b..423513f 100644
+--- a/gpu/shadps4/video_core/amdgpu/gow138_wait.h
++++ b/gpu/shadps4/video_core/amdgpu/gow138_wait.h
+@@ -143,4 +143,44 @@ struct Flow142 {
+         return current < 64 && (mask & ~(std::uint64_t{1} << current));
+     }
+ };
++// The producer can lend a turn to another queue while the current
++// queue is blocked. Never advance the waiting queue on an inferred value.
++struct Flow143 {
++    std::uint64_t lent{}, caught{}, paired{}, observed{};
++    std::uint64_t advanced{}, samples{}, sample_ns{};
++    std::uint64_t end{}, address{};
++    unsigned width{};
++    bool CanLend(const Poll138& poll, std::uint64_t ready, unsigned current) const {
++        if (current >= 64) return false;
++        ready &= ~(std::uint64_t{1} << current);
++        while (ready) {
++            const auto q = __builtin_ctzll(ready);
++            if (!poll.probes[q].blocked) return true;
++            ready &= ready-1;
++        }
++        return false;
++    }
++    // Permit exactly two adjacent complete immediate stores of identical
++    // width. Keep both tasks and IRQs. Never pair graphics or partial writes.
++    template<class Fences,class Reached>
++    bool Pair(const Fences& p, std::uint64_t addr, unsigned bytes,
++              std::uint64_t head, Reached reached) const {
++        if (p.size()!=1 || !head || (bytes!=4 && bytes!=8) ||
++            !addr || (addr & (bytes-1)) || addr > (std::uint64_t{1}<<39)-bytes ||
++            (end && !reached(end))) return false;
++        const auto& f=p.front();
++        return f.release && f.position==head && f.address==addr && f.num_bytes==bytes;
++    }
++    void Published(std::uint64_t addr, unsigned bytes, std::uint64_t pos) {
++        address=addr; width=bytes; end=pos; ++paired;
++    }
++    template<class Reached>
++    bool Hazard(std::uint64_t addr, Reached reached) {
++        if (!end) return false;
++        if (reached(end)) { end=0; return false; }
++        if (addr>=address+width || (addr<address && address-addr>=4)) return false;
++        ++observed;
++        return true;
++    }
++};
+ } // namespace AmdGpu
+diff --git a/gpu/shadps4/video_core/amdgpu/liverpool.cpp b/gpu/shadps4/video_core/amdgpu/liverpool.cpp
+index 174879b..7d8db79 100644
+--- a/gpu/shadps4/video_core/amdgpu/liverpool.cpp
++++ b/gpu/shadps4/video_core/amdgpu/liverpool.cpp
+@@ -291,6 +291,14 @@ void Liverpool::Process(std::stop_token stoken) {
+                              (unsigned long long)flow142.conflicts, (unsigned long long)flow142.turns,
+                              (unsigned long long)flow142.passed, (unsigned long long)flow142.blocked,
+                              (unsigned long long)flow142.resumed);
++                std::fprintf(stderr,"GOW143 peerTurns=%llu recorderCaught=%llu pairs=%llu protectedReads=%llu "
++                                    "advanced=%llu samples=%llu peerWallNs=%llu\n",
++                    (unsigned long long)flow143.lent,(unsigned long long)flow143.caught,
++                    (unsigned long long)flow143.paired,(unsigned long long)flow143.observed,
++                    (unsigned long long)flow143.advanced,(unsigned long long)flow143.samples,
++                    (unsigned long long)flow143.sample_ns);
++                flow143.advanced=flow143.samples=flow143.sample_ns=0;
++                flow143.lent=flow143.caught=flow143.paired=flow143.observed=0;
+                 flow142 = {};
+                 gate141 = {};
+                 poll138.avoided = 0;
+@@ -1541,6 +1549,13 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+                 // will write to the label when presentation is finished. So if
+                 // there are no other submits to yield to we can sleep the thread
+                 // instead and allow other tasks to run.
++                const auto hazard143 = [this,wait_reg_mem] {
++                    return rasterizer && flow143.end &&
++                        wait_reg_mem->mem_space.Value()==PM4CmdWaitRegMem::MemSpace::Memory &&
++                        flow143.Hazard(wait_reg_mem->Address<VAddr>(),
++                            [this](u64 pos){return rasterizer->DrawPipeReached(pos);});
++                };
++                if (hazard143()) rasterizer->DrainDrawPipe(static_cast<u32>(opcode));
+                 const u64* wait_addr = wait_reg_mem->Address<u64*>();
+                 if (vo_port->IsVoLabel(wait_addr) &&
+                     ready_queues.Only(GfxQueueId)) {
+@@ -1569,7 +1584,8 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+                     }
+                     poll138.retry = retry138;
+                     bool passed139 = false;
+-                    auto blocked139 = [this, wait_reg_mem, &passed139] {
++                    auto blocked139 = [this, wait_reg_mem, &passed139, &hazard143] {
++                        if (hazard143()) return false;
+                         passed139 = wait_reg_mem->Test(regs.reg_array);
+                         return !passed139 && (!rasterizer || rasterizer->DrawPipeIdle());
+                     };
+@@ -1578,7 +1594,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+                     retry138 = true;
+                     YIELD_GFX();
+                     if (passed139) break;
+-                    if (armed139) rasterizer->DrainDrawPipe(static_cast<u32>(opcode));
++                    if (armed139 || hazard143()) rasterizer->DrainDrawPipe(static_cast<u32>(opcode));
+                 }
+                 break;
+             }
+@@ -1794,6 +1810,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+             opcode != PM4ItOpcode::WaitRegMem;
+         const bool busy = inspect && rasterizer && !rasterizer->DrawPipeIdle();
+         bool queued_label = false;
++        bool paired143 = false;
+         if (opcode == PM4ItOpcode::ReleaseMem && labels) {
+             if (!busy) GowGraphicsLog::labelIdle.fetch_add(1, std::memory_order_relaxed);
+             else if ((header->type3.NumWords() + 1) * sizeof(u32) < sizeof(PM4CmdReleaseMem))
+@@ -1813,6 +1830,12 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+                     queued_label = gate141.Accept(pending_fences, vqid, address, bytes,
+                         [this](u64 pos) { return rasterizer->DrawPipeReached(pos); }) ||
+                         (batch138 && extend142 && flow142.Append(pending_fences, vqid, address, bytes));
++                    static const bool pair143 = !std::getenv("GOW143_NO_PAIR");
++                    if (!queued_label && pair143 && batch138 && extend142 &&
++                        flow143.Pair(pending_fences,address,bytes,rasterizer->DrawPipeHead(),
++                            [this](u64 pos){return rasterizer->DrawPipeReached(pos);})) {
++                        queued_label = paired143 = true;
++                    }
+                 }
+             }
+         }
+@@ -2059,6 +2082,11 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+         case PM4ItOpcode::WaitRegMem: {
+             const auto* wait_reg_mem = reinterpret_cast<const PM4CmdWaitRegMem*>(header);
+             ASSERT(wait_reg_mem->engine.Value() == PM4CmdWaitRegMem::Engine::Me);
++            if (rasterizer && flow143.end &&
++                wait_reg_mem->mem_space.Value()==PM4CmdWaitRegMem::MemSpace::Memory &&
++                flow143.Hazard(wait_reg_mem->Address<VAddr>(),
++                    [this](u64 pos){return rasterizer->DrawPipeReached(pos);}))
++                rasterizer->DrainDrawPipe(static_cast<u32>(opcode));
+             // Do not accept a stale value still in memory while an ordered
+             // label targeting the same address is waiting on the recorder.
+             if (rasterizer && !rasterizer->DrawPipeIdle() &&
+@@ -2092,14 +2120,16 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+             }
+             static const bool yield142 = !std::getenv("GOW142_NO_WAIT");
+             using Wait142 = PM4CmdWaitRegMem;
+-            const auto independent142 = [&] {
++            const auto eligible143 = [&] {
+                 return yield142 && labels && rasterizer && !Gow3Toggle::Disabled(Gow3Toggle::PendingFenceWaits) &&
+                     wait_reg_mem->mem_space.Value() == Wait142::MemSpace::Memory &&
+                     wait_reg_mem->engine.Value() == Wait142::Engine::Me &&
+                     wait_reg_mem->header.predicate.Value() == PM4Predicate::PredDisable &&
+                     wait_reg_mem->swap.Value() == 0 && wait_reg_mem->mask &&
+-                    wait_reg_mem->function.Value() == Wait142::Function::Equal &&
+-                    rasterizer->IndependentPoll142(wait_reg_mem->Address<VAddr>());
++                    wait_reg_mem->function.Value() == Wait142::Function::Equal;
++            };
++            const auto independent142 = [&] {
++                return eligible143() && rasterizer->IndependentPoll142(wait_reg_mem->Address<VAddr>());
+             };
+             bool retry138 = false;
+             bool turned142 = false;
+@@ -2108,11 +2138,31 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+                     // An unmet external label can be produced by a peer. Give
+                     // it one turn before waiting for unrelated recorder work.
+                     // Revalidate pending writes after every context switch.
+-                    if (!turned142 && Flow142::Peer(ready_queues.Mask(),curr_qid) && independent142()) {
++                    // If this word itself is busy, give an unparked peer
++                    // one turn. This only delays the drain. No re-read until
++                    // the producer proves the address is safe again.
++                    static const bool lend143 = !std::getenv("GOW143_NO_LEND");
++                    const auto ready143=ready_queues.Mask();
++                    const bool first143=!turned142 && Flow142::Peer(ready143,curr_qid);
++                    const bool safe143=first143 && independent142();
++                    const bool lend=first143 && !safe143 && lend143 && eligible143() &&
++                        flow143.CanLend(poll138,ready143,curr_qid);
++                    if (safe143 || lend) {
++                        using Clock143 = std::chrono::steady_clock;
++                        const u64 old_head = lend ? rasterizer->DrawPipeHead() : 0;
++                        const bool sample143 = lend && (++flow143.lent & 31u) == 0;
++                        const auto t143 = sample143 ? Clock143::now() : Clock143::time_point{};
+                         turned142 = true;
+                         ++flow142.turns;
+                         YIELD_ASC(vqid);
++                        if (sample143) {
++                            ++flow143.samples;
++                            flow143.sample_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(
++                                Clock143::now()-t143).count();
++                        }
++                        if (lend && rasterizer->DrawPipeHead()!=old_head) ++flow143.advanced;
+                         if (rasterizer->DrawPipeIdle() || independent142()) {
++                            if (lend) ++flow143.caught;
+                             if (wait_reg_mem->Test(regs.reg_array)) {
+                                 ++flow142.passed;
+                                 break;
+@@ -2164,6 +2214,8 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+                     pending_fences.push_back({label.address, label.value, label.bytes,
+                                               rasterizer->DrawPipeHead(), true, static_cast<u32>(vqid), before140, label.signal});
+                     rasterizer->NotePendingGpuWrite(label.address, label.bytes);
++                    if (paired143)
++                        flow143.Published(label.address,label.bytes,rasterizer->DrawPipeHead());
+                     GowGraphicsLog::queuedLabels.fetch_add(1, std::memory_order_relaxed);
+                 }
+                 break;
+diff --git a/gpu/shadps4/video_core/amdgpu/liverpool.h b/gpu/shadps4/video_core/amdgpu/liverpool.h
+index 17377db..6eb04d1 100644
+--- a/gpu/shadps4/video_core/amdgpu/liverpool.h
++++ b/gpu/shadps4/video_core/amdgpu/liverpool.h
+@@ -91,6 +91,7 @@ struct Liverpool {
+     std::deque<PendingFence> pending_fences;
+     Gate141 gate141;
+     Flow142 flow142;
++    Flow143 flow143;
+     void NotePendingFences(const auto& event);
+     bool PendingFenceValue(VAddr address, u32& value);
+     void NotePendingWrite(const struct PM4CmdWriteData& write_data, u32 num_bytes);
