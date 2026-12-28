@@ -19,6 +19,24 @@ mkdir -p "$TMPDIR" "$HOME/.fex-emu" "$HOME/.cache/fex-emu" "$base/user" "$base/l
 setting() { sed -n "s/^$1=//p" "$GOW3_CONFIG" | tail -n 1; }
 chip=$("$runtime/bin/kgsl-chip-id" 2>/dev/null || true)
 export GOW3_ANDROID_PORT=1 GOW109_SURFACES=1 GOW109_CACHE=1
+# R138 RAM selection. MemTotal excludes swap and Android virtual RAM.
+ram_profile() {
+    case "$1" in 8|12|stock) echo "$1"; return ;; esac
+    case "$2" in ''|*[!0-9]*) echo stock; return ;; esac
+    if [ "$2" -gt 0 ] && [ "$2" -le 9437184 ]; then echo 8
+    elif [ "$2" -gt 9437184 ] && [ "$2" -le 13631488 ]; then echo 12
+    else echo stock; fi
+}
+ram_kib=
+if [ -r /proc/meminfo ]; then
+    while read -r key value unit; do
+        if [ "$key" = MemTotal: ]; then ram_kib=$value; break; fi
+    done < /proc/meminfo || :
+fi
+ram_requested=${GOW138_RAM_PROFILE:-$(setting ram_profile)}
+GOW138_RAM_PROFILE=$(ram_profile "${ram_requested:-auto}" "$ram_kib")
+export GOW138_RAM_PROFILE
+echo "GOW138 RAM requested=${ram_requested:-auto} profile=$GOW138_RAM_PROFILE MemTotal_KiB=${ram_kib:-unknown}"
 # One immutable selection for both cache warmup and game startup.
 resolution=$(setting render_resolution)
 unset GOW129_VIEWPORT GOW2018_GSR2 GOW2018_FSR GOW3_RENDER_RES GOW3_OUTPUT_RES GOW2018_FSR_PRESET

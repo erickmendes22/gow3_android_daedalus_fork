@@ -233,6 +233,38 @@ index 2d30997..81c8781 100644
  
              // Apply the change to the page state
              const u8 new_count =
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/gow138_ram.h b/gpu/shadps4/video_core/renderer_vulkan/gow138_ram.h
+new file mode 100644
+index 0000000..c02801c
+--- /dev/null
++++ b/gpu/shadps4/video_core/renderer_vulkan/gow138_ram.h
+@@ -0,0 +1,26 @@
++#pragma once
++#include <algorithm>
++#include <cstdlib>
++#include <cstdint>
++#include <string_view>
++
++namespace Gow138Ram {
++struct Profile {
++    unsigned keep_mib, high_mib, workers;
++    constexpr bool reclaim(bool active, std::uint64_t bytes) const {
++        // Hysteresis avoids cycling around the high watermark after a stream burst.
++        const auto limit = active ? high_mib * 3 / 4 : high_mib;
++        return limit && bytes >= (std::uint64_t(limit) << 20);
++    }
++    constexpr unsigned cap(unsigned requested) const {
++        return workers ? std::min(workers, requested) : requested;
++    }
++};
++inline Profile selected() {
++    const char* env = std::getenv("GOW138_RAM_PROFILE");
++    const std::string_view name{env ? env : ""};
++    if (name == "8") return {128, 512, 2};
++    if (name == "12") return {256, 768, 4};
++    return {512, 0, 0};
++}
++}
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/gow59_push.h b/gpu/shadps4/video_core/renderer_vulkan/gow59_push.h
 index 3984721..bfc190e 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/gow59_push.h
@@ -285,10 +317,18 @@ index fb57287..b487373 100644
                  // last packet, so B only has to notify once per long drain.
                  const auto seen = completion.load(std::memory_order_relaxed);
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
-index 340f561..ebd08eb 100644
+index 340f561..d3da100 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
-@@ -467,6 +467,8 @@ vk::ResultValue<vk::UniquePipeline> CreateCachedGraphicsPipeline(
+@@ -36,6 +36,7 @@
+ #include "gow57_schedule.h"
+ #include "gow49_capture.h"
+ #include "video_core/renderer_vulkan/vk_warmup_inbox.h"
++#include "gow138_ram.h"
+ 
+ namespace Serialization {
+ /* You should increment versions below once corresponding serialization scheme is changed. */
+@@ -467,6 +468,8 @@ vk::ResultValue<vk::UniquePipeline> CreateCachedGraphicsPipeline(
  // pipelines on worker threads the same way (vk_pipeline_cache.cpp).
  struct PipelineCache::WarmupPool {
      explicit WarmupPool(u32 count, bool low_priority = false) {
@@ -297,7 +337,7 @@ index 340f561..ebd08eb 100644
          for (u32 i = 0; i < count; ++i) {
              threads.emplace_back([this, low_priority] {
                  if (low_priority) {
-@@ -490,7 +492,10 @@ struct PipelineCache::WarmupPool {
+@@ -490,7 +493,10 @@ struct PipelineCache::WarmupPool {
      }
      void Push(std::function<bool()> job) {
          {
@@ -309,7 +349,7 @@ index 340f561..ebd08eb 100644
              jobs.push_back(std::move(job));
          }
          cv.notify_one();
-@@ -556,6 +561,7 @@ private:
+@@ -556,6 +562,7 @@ private:
  
      std::mutex mutex;
      std::condition_variable cv, idle;
@@ -317,7 +357,7 @@ index 340f561..ebd08eb 100644
      std::deque<std::function<bool()>> jobs;
      std::vector<std::thread> threads;
      u32 running = 0;
-@@ -697,6 +703,8 @@ bool ComputePipeline::SerializationSupport::Deserialize(Serialization::Archive&
+@@ -697,6 +704,8 @@ bool ComputePipeline::SerializationSupport::Deserialize(Serialization::Archive&
  
  bool PipelineCache::LoadComputePipeline(Serialization::Archive& ar) {
      compute_key.Deserialize(ar);
@@ -326,7 +366,7 @@ index 340f561..ebd08eb 100644
  
      ComputePipeline::SerializationSupport sdata{};
      sdata.Deserialize(ar);
-@@ -784,6 +792,7 @@ bool PipelineCache::LoadGraphicsPipeline(Serialization::Archive& ar) {
+@@ -784,6 +793,7 @@ bool PipelineCache::LoadGraphicsPipeline(Serialization::Archive& ar) {
      sel.modules.fill(nullptr);
      sel.fetch_shader.reset();
      sel.graphics_key.Deserialize(ar);
@@ -334,7 +374,16 @@ index 340f561..ebd08eb 100644
  
      GraphicsPipeline::SerializationSupport sdata{};
      sdata.Deserialize(ar);
-@@ -1081,8 +1090,8 @@ PipelineCache::WarmUpResult PipelineCache::WarmUp(
+@@ -1013,7 +1023,7 @@ PipelineCache::WarmUpResult PipelineCache::WarmUp(
+     graphics_pipelines.reserve(graphics_pipelines.size()+reserve);
+     program_cache.reserve(program_cache.size()+reserve);
+     for (auto& index : warm_stages116) index.reserve(reserve/4);
+-    const u32 warmup_threads = WarmupPool::Threads();
++    const u32 warmup_threads = Gow138Ram::selected().cap(WarmupPool::Threads());
+     std::unique_ptr<WarmupPool> pool;
+     if (warmup_threads) {
+         pool = std::make_unique<WarmupPool>(warmup_threads);
+@@ -1081,8 +1091,8 @@ PipelineCache::WarmUpResult PipelineCache::WarmUp(
              it = it->second ? std::next(it) : compute_pipelines.erase(it);
          }
          num_pipelines -= pool->failed;
@@ -345,6 +394,15 @@ index 340f561..ebd08eb 100644
          pool.reset();
      }
      std::printf("Pipeline warm-up: %u of %u pipelines in %.2f s (%u threads)\n", num_pipelines,
+@@ -1176,7 +1186,7 @@ bool PipelineCache::StartBackgroundWarmUp() {
+     background = new BackgroundWarmup;
+     auto& warm = *background;
+     warm.started = std::chrono::steady_clock::now();
+-    warm.threads = WarmupThreadCount(std::max(1u, std::thread::hardware_concurrency()));
++    warm.threads = Gow138Ram::selected().cap(WarmupThreadCount(std::max(1u, std::thread::hardware_concurrency())));
+     warm.pool = std::make_unique<WarmupPool>(warm.threads, true);
+     // The first job reads the whole store; with one thread the builds queue behind it.
+     warm.pool->Push([this, &warm] {
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
 index 9929659..30c657d 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
@@ -411,10 +469,46 @@ index 9929659..30c657d 100644
      }
  
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
-index ca251c8..fa64c89 100644
+index ca251c8..305b271 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
-@@ -189,7 +189,9 @@ void StagingBufferPool::TickFrame() {
+@@ -3,6 +3,7 @@
+ 
+ #include "gow3_toggles.h"
+ #include "gow116_memory.h"
++#include "gow138_ram.h"
+ #include <cstdio>
+ #include <algorithm>
+ #include <bit>
+@@ -43,7 +44,7 @@ u64 RoundAllocationSize(u64 size) {
+ StagingBufferPool::StagingBufferPool(const Instance& instance_, Scheduler& scheduler_)
+     : instance{instance_}, scheduler{scheduler_} {
+     const char* env = std::getenv("GOW3_STAGING_KEEP_MB");
+-    keep_blocks = (env ? std::strtoull(env, nullptr, 10) : 512) * 1_MB / BLOCK_SIZE;
++    keep_blocks = (env ? std::strtoull(env, nullptr, 10) : Gow138Ram::selected().keep_mib) * 1_MB / BLOCK_SIZE;
+     Ring& ring = rings[u32(MemoryType::HostUncached)];
+     for (u64 i = 0; i < PREWARM_BLOCKS; ++i) {
+         auto& block = ring.blocks.emplace_back(Block{
+@@ -163,7 +164,17 @@ void StagingBufferPool::FreeDeferred(const StagingBufferRef& ref) {
+ 
+ void StagingBufferPool::TickFrame() {
+     ++frame;
+-    const bool trim = Gow118::enabled() && Gow118::trim.load(std::memory_order_relaxed);
++    static const auto profile = Gow138Ram::selected();
++    // Sample only on maintenance frames. Never raise or replace the driver budget.
++    if (profile.high_mib && Gow118::enabled() && frame % 16 == 0) {
++        u64 bytes = 0;
++        for (const auto& ring : rings) bytes += ring.blocks.size() * BLOCK_SIZE;
++        for (const auto& cache : large_caches)
++            for (const auto& entry : cache) bytes += entry.buffer->SizeBytes();
++        reclaim138 = profile.reclaim(reclaim138, bytes);
++    }
++    const bool trim = Gow118::enabled() &&
++                      (reclaim138 || Gow118::trim.load(std::memory_order_relaxed));
+     // Stop rotating through the entire high-water mark after a burst. Reserve
+     // still tries every block without waiting before allocating another one.
+     if (!trim || frame % 16 == 0) {
+@@ -189,7 +200,9 @@ void StagingBufferPool::TickFrame() {
  void StagingBufferPool::TrimRing(Ring& ring, bool trim) {
      const bool upload = &ring == &rings[u32(MemoryType::HostUncached)];
      const auto floor = trim ? Gow118::floor_blocks(upload, keep_blocks) : keep_blocks;
@@ -425,7 +519,7 @@ index ca251c8..fa64c89 100644
      auto& blocks = ring.blocks;
      for (size_t i = blocks.size(); i-- > 0;) {
          const Block& block = blocks[i];
-@@ -216,7 +218,8 @@ void StagingBufferPool::TrimRing(Ring& ring, bool trim) {
+@@ -216,7 +229,8 @@ void StagingBufferPool::TrimRing(Ring& ring, bool trim) {
  void StagingBufferPool::TrimLarge(std::vector<LargeBuffer>& cache, bool trim) {
      if (trim) {
          for (auto it = cache.begin(); it != cache.end(); ++it) {
@@ -435,3 +529,15 @@ index ca251c8..fa64c89 100644
                  continue;
              trimmed += it->buffer->SizeBytes();
              cache.erase(it);
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.h b/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.h
+index 574925f..1aa2750 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.h
+@@ -86,6 +86,7 @@ private:
+     std::array<std::vector<LargeBuffer>, NUM_TYPES> large_caches;
+     u64 frame = 0;
+     u64 trimmed = 0;
++    bool reclaim138 = false;
+ };
+ 
+ } // namespace Vulkan
