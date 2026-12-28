@@ -1,0 +1,19 @@
+#pragma once
+#include <sched.h>
+#include <cassert>
+#include <cstdlib>
+#include <cstring>
+
+namespace Common {
+// The stub only controls the Linux fixture. No production affinity changes.
+inline void SetCurrentThreadName(const char* name) {
+    constexpr char prefix[] = "gow3:Copy";
+    assert(std::strncmp(name, prefix, sizeof(prefix)-1) == 0);
+    const int worker = std::atoi(name + sizeof(prefix)-1);
+    assert(worker == 0 || worker == 1);
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    CPU_SET(2 + worker, &set);
+    assert(sched_setaffinity(0, sizeof(set), &set) == 0);
+}
+}

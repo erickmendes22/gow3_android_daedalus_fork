@@ -102,11 +102,15 @@ int main(int argc,char**argv){
     mt19937 rng(123);
     unsigned count=argc>1?atoi(argv[1]):2600;
     unsigned churn=argc>2?atoi(argv[2]):2;
+    unsigned dirty=argc>3?atoi(argv[3]):0;
+    if(!churn||!count||dirty>32)return 2;
     vector<Draw> draws;Draw x{};
     for(unsigned i=0;i<count;++i){
         x.program=1+(i/churn)%16;x.targets=(i/120)%2?5:0;
         for(unsigned j=0;j<16;j++)if(j<10||i%12==0)x.words[j]={rng(),rng(),rng()};
-        if(i%11)x.push[rng()%32]=rng();
+        if(dirty){
+            for(unsigned j=0;j<dirty;j++)x.push[(i+j*17)%32]=rng();
+        }else if(i%11)x.push[rng()%32]=rng();
         draws.push_back(x);
     }
     vector<unsigned> order{0,1,2,4,8,15};

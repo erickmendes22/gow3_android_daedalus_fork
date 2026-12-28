@@ -1,0 +1,12 @@
+#include <bits/stdc++.h>
+template<class T,int N>struct GroupVec{T arr[N];int n{};void push_back(T t){assert(n<N);arr[n++]=t;}T*begin(){return arr;}T*end(){return arr+n;}bool empty(){return !n;}};
+using u64=uint64_t;using u8=uint8_t;using VAddr=u64;
+#include "gow3_copy.h"
+struct Memory{void CopySparseMemory(u64 src,u8*dst,u64 size){memcpy(dst,(void*)src,size);}};
+struct Region{u64 srcOffset,dstOffset,size;};
+struct Staging{u8*mapped;u64 offset;void *buffer;void Flush()const{}};
+struct Arena{u64 cpu_addr;};
+struct Cache{
+Memory *memory;
+static void RunGuestCopy(const Gow3Copy::Item&i){((Cache*)i.context)->memory->CopySparseMemory(i.source,(u8*)i.destination,i.size);}
+void* upload(span<Region> copies,Staging staging,Arena*arena,bool split){u64 total_size_bytes=copies.back().srcOffset+copies.back().size;
