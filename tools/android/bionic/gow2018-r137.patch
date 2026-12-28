@@ -1,3 +1,100 @@
+diff --git a/gpu/shadps4/shader_recompiler/recompiler.cpp b/gpu/shadps4/shader_recompiler/recompiler.cpp
+index 6ceae6b..a7f85c6 100644
+--- a/gpu/shadps4/shader_recompiler/recompiler.cpp
++++ b/gpu/shadps4/shader_recompiler/recompiler.cpp
+@@ -12,6 +12,76 @@
+ #include "shader_recompiler/profile.h"
+ #include "shader_recompiler/recompiler.h"
+ 
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <atomic>
++#include <unordered_map>
++#include <fcntl.h>
++#include <utility>
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++namespace Shader::Wad137 {
++// Only the launcher-verified, private output of the companion decoder is read.
++// The entire original code is compared again before returning instructions.
++class Catalog {
++    void* data=MAP_FAILED;
++    size_t bytes{};
++    const unsigned char* dict{};
++    std::unordered_map<u64,const u32*> entries;
++    std::atomic<unsigned> hits{};
++public:
++    Catalog() {
++        static_assert(std::is_trivially_copyable_v<Gcn::GcnInst>);
++        const char* path=std::getenv("GOW137_WAD");
++        if (!path || !*path) return;
++        int fd=open(path,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
++        if(fd<0)return;
++        struct stat st{};
++        if(fstat(fd,&st)==0 && S_ISREG(st.st_mode) && st.st_uid==getuid() &&
++           st.st_size>=20 && st.st_size<=192*1024*1024) {
++            bytes=size_t(st.st_size);
++            data=mmap(nullptr,bytes,PROT_READ,MAP_PRIVATE,fd,0);
++        }
++        close(fd);
++        if(data==MAP_FAILED)return;
++        const auto* h=static_cast<const u32*>(data);
++        if(h[0]!=0x137c0001 || h[1]!=sizeof(Gcn::GcnInst) || h[2]>32768 ||
++           h[3]>300000 || 20+size_t(h[3])*h[1]+size_t(h[4])*4!=bytes)return;
++        dict=reinterpret_cast<const unsigned char*>(h+5);
++        auto* row=reinterpret_cast<const u32*>(dict+size_t(h[3])*h[1]);
++        const auto* end=row+h[4];
++        std::unordered_map<u64,const u32*> index;
++        for(u32 i=0;i<h[2];++i) {
++            if(end-row<4 || row[2]>65536 || !row[3] || row[3]>row[2] ||
++               end-row<4+row[2]+row[3])return;
++            index.emplace(row[0]|(u64(row[1])<<32),row);
++            row+=4+row[2]+row[3];
++        }
++        if(row==end) entries.swap(index);
++        std::fprintf(stderr,"GOW137 WAD ready=%zu\n",entries.size());
++    }
++    ~Catalog(){if(data!=MAP_FAILED)munmap(data,bytes);}
++    bool Read(u64 hash,std::span<const u32> code,std::vector<Gcn::GcnInst>& out) {
++        auto it=std::as_const(entries).find(hash);
++        if(it==entries.end())return false;
++        const auto* r=it->second;
++        if(code.size()!=r[2] || std::memcmp(code.data(),r+4,code.size_bytes()))return false;
++        auto* ids=r+4+r[2];
++        const u32 limit=static_cast<const u32*>(data)[3];
++        for(u32 i=0;i<r[3];++i) if(ids[i]>=limit)return false;
++        out.resize(r[3]);
++        for(u32 i=0;i<r[3];++i)
++            std::memcpy(&out[i],dict+sizeof(Gcn::GcnInst)*ids[i],sizeof(Gcn::GcnInst));
++        auto n=++hits;
++        if(n==1 || n%128==0)std::fprintf(stderr,"GOW137 WAD exact hits=%u\n",n);
++        return true;
++    }
++};
++}
++
+ namespace Shader {
+ 
+ IR::BlockList GenerateBlocks(const IR::AbstractSyntaxList& syntax_list) {
+@@ -73,9 +143,12 @@ IR::Program TranslateProgram(const std::span<const u32>& code, Pools& pools, Inf
+ 
+     // Decode and save instructions
+     IR::Program program{info};
+-    program.ins_list.reserve(code.size());
+-    while (!slice.atEnd()) {
+-        program.ins_list.emplace_back(decoder.decodeInstruction(slice));
++    static Wad137::Catalog catalog;
++    if (!catalog.Read(info.pgm_hash,code,program.ins_list)) {
++        program.ins_list.reserve(code.size());
++        while (!slice.atEnd()) {
++            program.ins_list.emplace_back(decoder.decodeInstruction(slice));
++        }
+     }
+ 
+     // Clear any previous pooled data.
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/gow129_gsr.inc b/gpu/shadps4/video_core/renderer_vulkan/gow129_gsr.inc
 index 7423eda..06f06e8 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/gow129_gsr.inc
@@ -168,7 +265,7 @@ index 6aebb2d..7b40993 100644
      void Render(vk::CommandBuffer cmdbuf, vk::ImageView input, vk::Extent2D input_size,
                  Frame& output, Settings settings);
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
-index 2cdcdf4..7cc97b7 100644
+index 2cdcdf4..db7b667 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
 @@ -54,7 +54,8 @@ GraphicsPipeline::GraphicsPipeline(
@@ -282,7 +379,7 @@ index 2cdcdf4..7cc97b7 100644
      boost::container::static_vector<vk::PipelineShaderStageCreateInfo, MaxShaderStages>
          shader_stages;
      auto stage = u32(Shader::SwStage::Vertex);
-@@ -280,321 +197,426 @@ GraphicsPipeline::GraphicsPipeline(
+@@ -280,321 +197,434 @@ GraphicsPipeline::GraphicsPipeline(
          });
      }
  
@@ -990,10 +1087,18 @@ index 2cdcdf4..7cc97b7 100644
      }
 -    g_gow3_pipeline_total_ns += NsSince(started);
 -    ++g_gow3_pipelines_built;
-+    driver137=queue137->Submit([create137, data=sdata, stages137=std::move(shader_stages),
++    // No enabled blend means the command cannot require a second square pass.
++    bool plain137=true;
++    for (u32 i=0; i<key.num_color_attachments; ++i)
++        if (key.blend_controls[i].enable) plain137=false;
++    std::promise<std::pair<vk::Pipeline,vk::Pipeline>> promise137;
++    if (plain137) ticket137=promise137.get_future().share();
++    driver137=queue137->Submit([this, promise137=std::move(promise137), plain137,
++                               create137, data=sdata, stages137=std::move(shader_stages),
 +                               dirty137]() mutable {
 +        const auto begin=Clock::now();
 +        create137(data,stages137,true);
++        if (plain137) promise137.set_value(std::make_pair(*pipeline,*single59));
 +        if (dirty137) dirty137->fetch_add(1,std::memory_order_release);
 +        const auto us=NsSince(begin)/1000;
 +        if (us>=2000) std::fprintf(stderr,"GOW137 driver us=%llu\n",(unsigned long long)us);
@@ -1007,7 +1112,7 @@ index 2cdcdf4..7cc97b7 100644
  template <typename Attribute, typename Binding>
  void GraphicsPipeline::GetVertexInputs(
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h
-index 698b7bf..15e3115 100644
+index 698b7bf..458d1d4 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h
 @@ -2,6 +2,7 @@
@@ -1028,11 +1133,18 @@ index 698b7bf..15e3115 100644
      ~GraphicsPipeline();
  
      // gow3: switch from compiler-owned snapshots to live stage data on publication.
-@@ -115,10 +117,10 @@ public:
+@@ -115,10 +117,17 @@ public:
      }
  
      /// gow3: second draw squaring a self-scaled MIN/MAX blend, or null (vk_blend_rewrite.h).
 -    vk::Pipeline Single59() const noexcept { return *single59; }
++    using Ticket137 = std::shared_future<std::pair<vk::Pipeline,vk::Pipeline>>;
++    Ticket137 PendingBind137(bool deferred) const {
++        if (deferred && pending137.load(std::memory_order_acquire) && ticket137.valid() &&
++            ticket137.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
++            return ticket137;
++        return {};
++    }
 +    vk::Pipeline Single59() const noexcept { AwaitDriver137(); return *single59; }
  
      vk::Pipeline SquarePassHandle() const noexcept {
@@ -1041,6 +1153,14 @@ index 698b7bf..15e3115 100644
      }
  
      /// Gets the attributes and bindings for vertex inputs.
+@@ -132,6 +141,7 @@ private:
+     void BuildDescSetLayout();
+ 
+ private:
++    Ticket137 ticket137;
+     GraphicsPipelineKey key;
+     std::array<u16, MaxShaderStages> uniform_buffer_masks{};
+     std::optional<const Shader::Gcn::FetchShaderData> fetch_shader{};
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
 index 5514fc2..d11b31a 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
@@ -1307,8 +1427,91 @@ index 34ca342..3077ee7 100644
                         << "total=" << warmup_result.total << '\n';
                  report.close();
                  std::rename(temporary.c_str(), path.c_str());
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+index dd9a839..9929659 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -1670,7 +1670,10 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
+     const auto& fetch_shader = pipeline->GetFetchShader();
+     const auto [vertex_offset, instance_offset] = GetDrawOffsets(regs, vs_info, fetch_shader);
+ 
+-    const vk::Pipeline square = SquarePass(*pipeline);
++    const auto ticket137=pipeline->PendingBind137(scheduler.IsRecordingDeferred() &&
++        !FrameCapture::Active() && !GpuProfiler::Detail() && !probe17.trace &&
++        !(GpuProfiler::Get() && GpuProfiler::Get()->Sampling()));
++    const vk::Pipeline square = ticket137.valid() ? vk::Pipeline{} : SquarePass(*pipeline);
+     const u32 num_indices = regs.num_indices;
+     const u32 num_instances = regs.num_instances.NumInstances();
+     const u32 first_vertex = vertex_offset;
+@@ -1706,7 +1709,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
+             skip92=true;
+         }
+     }
+-    const auto alt59 = pipeline->Single59();
++    const auto alt59 = ticket137.valid() ? vk::Pipeline{} : pipeline->Single59();
+     const bool candidate59=Gow59V::selected(vs_info.pgm_hash) &&
+         Gow59V::eligible89(vs_info.pgm_hash,num_instances,num_indices,false,bool(square));
+     auto* timer59=GpuProfiler::Get();
+@@ -1719,7 +1722,8 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
+         if (Gow59V::selected(vs_info.pgm_hash)) row.vertexWork+=u64(num_indices)*num_instances;
+     }
+     const vk::Pipeline handle=alt59 && candidate59 && (!sampled59 || timer59->Vertex59()) ?
+-        alt59 : pipeline->Handle();
++        alt59 : (ticket137.valid() ? vk::Pipeline{} : pipeline->Handle());
++    if (ticket137.valid()) scheduler.InvalidatePendingBind137();
+     const bool need_bind = scheduler.NeedGowBind(handle, square);
+     auto* detail49 = skip92 ? nullptr : GpuProfiler::Detail();
+     if (detail49) {
+@@ -1743,7 +1747,11 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
+                 cmdbuf.draw(num_indices, num_instances, first_vertex, first_instance);
+             }
+         };
+-        if (need_bind) cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, handle);
++        if (ticket137.valid()) {
++            const auto& ready=ticket137.get();
++            cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics,
++                candidate59 && ready.second ? ready.second : ready.first);
++        } else if (need_bind) cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, handle);
+         predication.BeginDraw(cmdbuf, zpass_query, pred.predicated, predicate_state);
+         draw();
+         if (square) [[unlikely]] {
+@@ -1964,8 +1972,10 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
+ 
+     ASSERT(stride == (is_indexed ? sizeof(VkDrawIndexedIndirectCommand)
+                                  : sizeof(VkDrawIndirectCommand)));
+-    const vk::Pipeline handle = pipeline->Handle();
+-    const vk::Pipeline square = SquarePass(*pipeline);
++    const auto ticket137=pipeline->PendingBind137(scheduler.IsRecordingDeferred() && !filtered && !skip92);
++    const vk::Pipeline handle = ticket137.valid() ? vk::Pipeline{} : pipeline->Handle();
++    const vk::Pipeline square = ticket137.valid() ? vk::Pipeline{} : SquarePass(*pipeline);
++    if (ticket137.valid()) scheduler.InvalidatePendingBind137();
+     const vk::Buffer args = buffer->Handle();
+     const u64 args_offset = base;
+     const vk::Buffer counts = count_address != 0 ? count_buffer->Handle() : vk::Buffer{};
+@@ -1980,7 +1990,8 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
+     }
+     scheduler.Record([=, this](vk::CommandBuffer cmdbuf) {
+         predication.BeginDraw(cmdbuf, zpass_query, pred.predicated, predicate_state);
+-        for (const vk::Pipeline bound : {handle, square}) {
++        const auto actual137=ticket137.valid() ? ticket137.get().first : handle;
++        for (const vk::Pipeline bound : {actual137, square}) {
+             if (filtered || skip92) break;
+             if (!bound) {
+                 break;
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
+index a4208e8..31561cf 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
+@@ -949,6 +949,7 @@ public:
+         const auto n=is_rendering ? render_state.num_color_attachments : 99;
+         return push59.range(layout,bytes,size,!compute && is_rendering && (n==0 || n==5));
+     }
++    void InvalidatePendingBind137() { gow_bound = nullptr; }
+     bool NeedGowBind(vk::Pipeline handle, vk::Pipeline square) {
+         if (!is_rendering || !handle) return true;
+         const bool bind = gow_bound != handle;
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_temporal_upscaler.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_temporal_upscaler.cpp
-index 80dda2d..7b1e04f 100644
+index 80dda2d..1ddc7f7 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_temporal_upscaler.cpp
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_temporal_upscaler.cpp
 @@ -443,6 +443,58 @@ bool TemporalUpscaler::EnsureOutput112(u32 ow, u32 oh) {
@@ -1326,7 +1529,7 @@ index 80dda2d..7b1e04f 100644
 +    if (std::getenv("GOW2018_GSR2") && instance.MaxPushDescriptors()>=5 &&
 +        (instance.GetPhysicalDevice().getFormatProperties(vk::Format::eR16G16B16A16Sfloat).optimalTilingFeatures &
 +         vk::FormatFeatureFlagBits::eSampledImageFilterLinear)) {
-+        Gsr129 tmp{};
++        Gsr129 tmp;
 +        if (BuildGsr137(tmp)) built+=2;
 +    }
 +    if (instance.MaxPushDescriptors()>=2) {

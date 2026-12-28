@@ -217,7 +217,7 @@
     <string name="gow2018_patches">Patches do jogo</string>
     <string name="pipeline_precompile_bionic_required">A compilação offline de pipelines exige o runtime Bionic.</string>
     <string name="pipeline_precompile_surface_unavailable">A superfície Vulkan oculta ainda não está pronta. Mantenha Ajustes aberto e tente novamente.</string>
-    <string name="pipeline_precompile_starting">Preparando o renderizador e os pipelines disponíveis…</string>
+    <string name="pipeline_precompile_starting">Lendo os arquivos do jogo e preparando shaders e pipelines…</string>
     <string name="pipeline_precompile_complete">Compilação offline concluída; o jogo não foi iniciado.</string>
     <string name="pipeline_precompile_complete_count">Cache offline pronto: %1$s/%2$s; o jogo não foi iniciado.</string>
     <string name="pipeline_precompile_partial">Cache offline incompleto: %1$s/%2$s; consulte o log de runtime mais recente.</string>

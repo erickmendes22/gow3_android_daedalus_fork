@@ -28,6 +28,7 @@ files={'gow3port/arm64/parallel/libgow3gpu.so':gpu,
        'gow3port/gow3.default.ini':'tools/android/config/gow3-default.ini'}
 output=assets/'runtime.payload'
 with tarfile.open(fileobj=io.BytesIO(native),mode='r:gz') as src,tarfile.open(output,'w:gz',compresslevel=5) as dst:
+    dst.add('out/bionic/bin/gow-wad137',arcname='gow3port/arm64/bin/gow-wad137')
     dst.add('scripts/gow_r73.py',arcname='gow3port/scripts/gow_r73.py')
     for entry in src:
         data=src.extractfile(entry) if entry.isfile() else None

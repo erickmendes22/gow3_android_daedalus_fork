@@ -324,6 +324,17 @@ class MainActivity : ComponentActivity() {
         if (loaded < 0 || loaded > total) return ""
         if ((exit == 0) != (values["status"] == "complete")) return ""
         if (exit == 0 && (total == 0L || loaded != total)) return ""
+        val gcn = values["wad_gcn"]?.toIntOrNull() ?: 0
+        if (exit == 0 && gcn > 0) {
+            val host = values["host_only"] == "1"
+            return if (resources.configuration.locales[0].language == "pt") {
+                val kind = if (host) "do renderizador. As cenas ainda precisam do estado de desenho" else "do cache"
+                "$gcn shaders pré-decodificados dos arquivos do jogo. $loaded pipelines $kind."
+            } else {
+                val kind = if (host) "renderer pipelines. Scenes still need draw state" else "cached pipelines"
+                "$gcn shaders predecoded from game files. $loaded $kind."
+            }
+        }
         if (exit == 0 && values["host_only"] == "1") {
             return if (resources.configuration.locales[0].language == "pt")
                 "Renderizador preparado ($loaded). O jogo ainda não registrou pipelines de cenas."

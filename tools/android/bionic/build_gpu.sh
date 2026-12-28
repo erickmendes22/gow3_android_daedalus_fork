@@ -139,6 +139,9 @@ fi
     )
     mkdir -p "$out/parallel"
     cp "$build/libgow3gpu.so" "$out/parallel/"
+    python3 tools/android/bionic/build_wad137.py \
+        "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android$api-clang++" \
+        "$out/bin/gow-wad137" -static-libstdc++ -fPIE -pie
     if [[ ${1:-} != --parallel-only ]] && cmp -s "$out/lib/libgow3gpu.so" "$out/parallel/libgow3gpu.so"; then
         echo "Parallel GPU rebuild produced an identical binary" >&2
         exit 1

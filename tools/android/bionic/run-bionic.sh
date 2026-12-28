@@ -329,6 +329,20 @@ fi
 
 # Diagnose the effective (possibly overlaid) version before native preparation.
 "$python" "$base/scripts/gow2018.py" --check-version "$game" "$out"
+unset GOW137_WAD
+wad_count=0
+if [ "${level:-0}" = 0 ] && [ -f "$runtime/bin/gow-wad137" ]; then
+    chmod 700 "$runtime/bin/gow-wad137" || true
+    if wad=$("$python" "$base/scripts/gow_r73.py" wad137 "$action" "$game" "$base" "$runtime/bin/gow-wad137"); then
+        if [ "$action" = precompile ]; then
+            wad_count=${wad:-0}
+        elif [ -n "$wad" ]; then
+            export GOW137_WAD="$wad"
+        fi
+    else
+        echo 'GOW137 WAD preparation unavailable, using normal decoder' >&2
+    fi
+fi
 echo 'GOW 2018 | Checking Vulkan'
 "$probe" --vulkan-only || { echo 'Bionic Vulkan driver initialization failed' >&2; exit 4; }
 echo 'GOW 2018 | Linking game modules'
@@ -453,6 +467,9 @@ while :; do
             if [ "$code" = 80 ]; then exit 80; fi
             exit 5
         }
+    fi
+    if [ "$status" = 0 ] && [ "$action" = precompile ] && [ -f "$GOW3_PRECOMPILE_RESULT" ]; then
+        echo "wad_gcn=$wad_count" >>"$GOW3_PRECOMPILE_RESULT"
     fi
     if [ "$status" -ne 86 ]; then exit "$status"; fi
     if [ "$attempt" -ge 96 ]; then

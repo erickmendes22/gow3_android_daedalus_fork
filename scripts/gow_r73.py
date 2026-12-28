@@ -156,6 +156,44 @@ def promote(dest, result):
 
 
 def main():
+    if sys.argv[1] == 'wad137':
+        import subprocess, fcntl
+        from prepare import read_sfo
+        _, _, action, game, base, helper = sys.argv
+        sfo=read_sfo(Path(game)/'sce_sys/param.sfo') or {}
+        title=sfo.get('TITLE_ID')
+        if title not in SUPPORTED:
+            return
+        key=hashlib.sha256(json.dumps([title,sfo.get('APP_VER'),digest(Path(helper))]).encode()).hexdigest()
+        folder=Path(base)/'wad137'/key
+        folder.mkdir(parents=True,exist_ok=True)
+        with (folder/'lock').open('a') as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            data=folder/'stages'
+            manifest=folder/'sha'
+            if action=='precompile':
+                source=Path(game)
+                for part in ('exec','wad','orbis_le'):
+                    source=next(x for x in source.iterdir() if x.name.lower()==part)
+                stamps=sorted((f.name,st.st_size,st.st_mtime_ns) for f in source.iterdir()
+                              if f.suffix.lower()=='.wad' and (st:=f.stat()))
+                tag=hashlib.sha256(json.dumps(stamps).encode()).hexdigest()
+                meta=folder/'sources'
+                if data.is_file() and manifest.is_file() and meta.is_file():
+                    fields=meta.read_text().split()
+                    if len(fields)==3 and fields[0]==tag and fields[1]==manifest.read_text()==digest(data):
+                        print(int(fields[2]))
+                        return
+                n=int(subprocess.check_output([helper,game,str(data)],text=True))
+                if not 0<n<=32768:
+                    raise ValueError('invalid WAD count')
+                sha=digest(data)
+                atomic(manifest,sha)
+                atomic(meta,f'{tag} {sha} {n}')
+                print(n)
+            elif data.is_file() and manifest.is_file() and data.stat().st_size<=192<<20 and digest(data)==manifest.read_text():
+                print(data)
+        return
     if sys.argv[1] == 'publish':
         promote(Path(sys.argv[2]), Path(os.environ['GOW3_PRECOMPILE_RESULT']))
         return

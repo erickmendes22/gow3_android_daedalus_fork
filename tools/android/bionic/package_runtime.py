@@ -28,7 +28,7 @@ def main():
         (base/'user').mkdir(parents=True)
         (base/'logs').mkdir()
         for directory,names in {
-            'bin':['gow3-probe','gow3-prepare','kgsl-chip-id','orbis-pkg-util'],
+            'bin':['gow3-probe','gow3-prepare','kgsl-chip-id','orbis-pkg-util','gow-wad137'],
             'parallel':['libgow3gpu.so'],
             'lib':['libgow3cpu.so','libgow3gpu.so','libgow3present.so','libc++_shared.so']}.items():
             (runtime/directory).mkdir(parents=True)
