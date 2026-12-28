@@ -182,3 +182,37 @@ class Regions(unittest.TestCase):
         with patch.object(g, 'SHA', self.sha), self.assertRaisesRegex(ValueError, 'No patches'):
             self.launch()
         self.assertFalse(self.target.exists())
+
+class EU138(unittest.TestCase):
+    def test_ui_binding_is_exact_and_confined(self):
+        from io import BytesIO
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            wad=root/'EXEC/WAD/ORBIS_LE/R_UI.WAD'
+            wad.parent.mkdir(parents=True)
+            with wad.open('wb') as f:
+                f.truncate(26709248)
+            block=bytes(0x190)
+            image=BytesIO()
+            image.seek(0x68c010)
+            image.write(block)
+            elf=BytesIO(bytes(0x4000)+image.getvalue())
+            def invoke(title='CUSA07410',version='01.36',digest=g.EU138):
+                return g.ui138(root,title,version,digest,image,0,elf)
+            self.assertFalse(invoke())
+            with patch.object(g,'UI138',sha256(wad.read_bytes()).hexdigest()), \
+                 patch.object(g,'BINDING138',sha256(block).hexdigest()):
+                self.assertFalse(invoke(title='CUSA07408'))
+                self.assertFalse(invoke(version='01.35'))
+                self.assertFalse(invoke(digest='other'))
+                rows=invoke()
+                self.assertEqual(len(rows),4)
+                for pos,old,new in rows:
+                    self.assertEqual(len(old),len(new))
+                    self.assertTrue(0x68c010<=pos<pos+len(new)<=0x68c1a0)
+                self.assertEqual(0x68c11e+struct.unpack('<i',rows[0][2][1:])[0],0x68c18a)
+                self.assertEqual(0x68c199+struct.unpack('<i',rows[-1][2][11:15])[0],0x997ef0)
+                elf.seek(0x68c010+0x4000)
+                elf.write(b'x')
+                with self.assertRaises(ValueError):
+                    invoke()

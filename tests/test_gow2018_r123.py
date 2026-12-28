@@ -81,6 +81,20 @@ class R73(unittest.TestCase):
         (cache.recipes(d)/'b.key').write_bytes(b'new')
         self.assertTrue((cache.recipes(self.stage())/'b.key').is_file())
 
+    def test_nested_companion138(self):
+        key = "bf50eb4269a6a2d08f301a90ce988382068e801fd50e65ff49068e7ded982fe0"
+        lib = "8253395062fa4af49591a5deaa4a89359ec68cb614dfcc901c7e25136773004f"
+        setup=SCRIPT[SCRIPT.index('    driver_dir=${custom%/*}'):SCRIPT.index('    if grep -aFq',SCRIPT.index('    driver_dir=${custom%/*}'))]
+        for sub in ('','install/'):
+            found=subprocess.check_output(['sh','-eu','-c',setup+'echo "$driver_key"'],
+                env=dict(custom=f'/gpu-drivers/{key}/{sub}libvulkan_freedreno.so'),text=True).strip()
+            self.assertEqual(found,key)
+        cfg=dict(driver_key=key,identity=f'custom-{key}-{lib}  path-gow131-ubo2')
+        self.assertEqual(self.launch('game',**cfg)['GOW137_ORDERED'],'1')
+        self.assertEqual(self.launch(**cfg)['GOW2018_IR3_83'],'1')
+        for delta in (dict(identity=f'custom-{key}-{LIB}  path'),dict(level='1'),dict(level='2'),dict(selection='540p')):
+            self.assertNotIn('GOW137_ORDERED',self.launch('game',**(cfg|delta)))
+
     def test_companion135(self):
         package = '1eca44a476b99fac62eaa96a7122479d845922bed57c23509fa0521e4c81b1ed'
         library = '8253395062fa4af49591a5deaa4a89359ec68cb614dfcc901c7e25136773004f'

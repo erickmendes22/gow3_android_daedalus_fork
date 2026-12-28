@@ -65,7 +65,56 @@ def check_version(game, out):
     return read_profile(game, out)[0]
 
 
-def verify(path, title='CUSA07408'):
+
+# EU 01.36 with the older UI script. Both Idle and UnIdle pass only the
+# boolean. Select channel zero only for the missing slot. Explicit numbers
+# and invalid values still go through the original Lua integer checker.
+EU138 = 'f6a68362d5d8d4ce4a59dd85b9c54c5df066331855c4ea825d51cbf8b69d05a4'
+UI138 = '48efd3d2924ebb671a45132daabd08f547da15ccc1d03500de88bd4cc1778d3c'
+BINDING138 = 'd8c868969f328f91806977c26774f98651f26ea28b996864fe1ae328c4150136'
+
+def ui138(game, title, version, digest, boot, start, elf):
+    if (title,version,digest)!=('CUSA07410','01.36',EU138):
+        return []
+    path=Path(game)
+    for name in ('exec','wad','orbis_le','r_ui.wad'):
+        if (path/name).exists():
+            path=path/name
+        elif path.is_dir():
+            found=next((x for x in path.iterdir() if x.name.lower()==name),None)
+            if not found:
+                return []
+            path=found
+        else:
+            return []
+    if not path.is_file() or path.stat().st_size!=26709248:
+        return []
+    with path.open('rb') as f:
+        if hashlib.file_digest(f,'sha256').hexdigest()!=UI138:
+            return []
+    base=0x68c010
+    for image,off in ((boot,start),(elf,0x4000)):
+        image.seek(off+base)
+        raw=image.read(0x190)
+        if hashlib.sha256(raw).hexdigest()!=BINDING138:
+            raise ValueError('Unexpected EU UI binding, no writes applied')
+    # Preserve the method receiver, the boolean path and the bitmask logic.
+    # Compact the nonboolean case into SETNE. Use only this method's tail.
+    guard=0x68c18a
+    def rel(op,at,target):
+        return bytes([op])+struct.pack('<i',target-at-5)
+    parts=[
+        (0x68c119,rel(0xe8,0x68c119,guard)),
+        (0x68c170,bytes.fromhex('85 c9 0f 95 c3 eb 9a 90')),
+        (0x68c184,bytes.fromhex('31 db 31 c0 eb 94')),
+        # Next Lua TValue slot < L->top => tail-call original checkinteger.
+        (guard,bytes.fromhex('48 83 c0 10 49 3b 46 10 73 05')+
+               rel(0xe9,guard+10,0x997ef0)+bytes.fromhex('31 c0 c3')),
+    ]
+    print('GOW138 EU UI Idle/UnIdle missing channel=0 explicit=original')
+    return [(at,raw[at-base:at-base+len(data)],data) for at,data in parts]
+
+def verify(path, title='CUSA07408', *, with_digest=False):
     sha = hashlib.sha256()
     with path.open('rb') as stream:
         for chunk in iter(lambda: stream.read(1 << 20), b''):
@@ -74,7 +123,7 @@ def verify(path, title='CUSA07408'):
     if title not in TITLES or (digest != SHA and title not in EU_TITLES):
         raise ValueError(f'Unsupported eboot SHA-256 {digest} for {title}')
     print(f'GOW2018 eboot sha256={digest} reference={int(digest == SHA)}', flush=True)
-    return digest == SHA
+    return (digest == SHA,digest) if with_digest else digest == SHA
 
 SURFACES = {**MODES, '288p': (512,288), '240p': (427,240), '180p': (320,180)}
 
@@ -254,14 +303,13 @@ def diagnose(boot, start, elf, writes, model, reference):
 def build(game,out,fps,resolution,low,fog="0",shadows="all",reflections="auto", ssr="1", ao="1", dof="1", model="0"):
     target = out/'patches.bin'
     title, version = read_profile(game, out)
-    reference = verify(game/'eboot.bin', title)
+    reference,digest = verify(game/'eboot.bin', title, with_digest=True)
     no_reflections = os.getenv('GOW92_NO_MIRRORS') == '1'
     if no_reflections:
         ssr = '0'
     writes = list(plan(fps,resolution,low,fog,shadows,reflections,ssr,ao,dof,model))
     if no_reflections:
         writes.extend(reflections_off92())
-    data = bytearray(struct.pack('<8sQQ',b'G3PATCH2',0,len(writes)))
     with (out/'boot-linked.bin').open('rb') as boot, (out/'eboot.elf').open('rb') as elf:
         magic,size,entry = struct.unpack('<8sQQ',boot.read(24))
         start = boot.seek(0,2)-size
@@ -269,6 +317,8 @@ def build(game,out,fps,resolution,low,fog="0",shadows="all",reflections="auto", 
             raise ValueError('Wrong linked image')
         diagnose(boot, start, elf, writes, model, reference and version == "01.35")
         verify_link(boot,start)
+        writes.extend(ui138(game,title,version,digest,boot,start,elf))
+        data = bytearray(struct.pack('<8sQQ',b'G3PATCH2',0,len(writes)))
         for at,old,new in writes:
             data.extend(struct.pack('<QQ',at,len(new))+new)
     surfaces = {at: struct.unpack('<II', new) for at, _, new in writes

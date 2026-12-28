@@ -235,10 +235,10 @@ index 2d30997..81c8781 100644
              const u8 new_count =
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/gow138_ram.h b/gpu/shadps4/video_core/renderer_vulkan/gow138_ram.h
 new file mode 100644
-index 0000000..c02801c
+index 0000000..830dcd4
 --- /dev/null
 +++ b/gpu/shadps4/video_core/renderer_vulkan/gow138_ram.h
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,37 @@
 +#pragma once
 +#include <algorithm>
 +#include <cstdlib>
@@ -252,6 +252,17 @@ index 0000000..c02801c
 +        // Hysteresis avoids cycling around the high watermark after a stream burst.
 +        const auto limit = active ? high_mib * 3 / 4 : high_mib;
 +        return limit && bytes >= (std::uint64_t(limit) << 20);
++    }
++    // Offline IR3 search and restored generations retain their original policy.
++    constexpr unsigned live_workers(unsigned cores, bool restored) const {
++        if (restored || cores < 8 || keep_mib <= 128) return 2;
++        return keep_mib <= 256 ? 3 : 4;
++    }
++    constexpr unsigned startup_blocks(std::uint64_t free_mib, std::uint64_t keep) const {
++        // Count 16 MiB blocks. Only move first-touch work within the retention floor.
++        if (free_mib < 3072 || keep < 8) return 8;
++        const unsigned target = keep_mib <= 128 ? 8 : keep_mib <= 256 ? 12 : 16;
++        return keep < target ? static_cast<unsigned>(keep) : target;
 +    }
 +    constexpr unsigned cap(unsigned requested) const {
 +        return workers ? std::min(workers, requested) : requested;
@@ -316,6 +327,31 @@ index fb57287..b487373 100644
                  // OnSubmit or indirect buffer. Append a FIFO marker after the
                  // last packet, so B only has to notify once per long drain.
                  const auto seen = completion.load(std::memory_order_relaxed);
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+index d11b31a..f90e0ca 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+@@ -16,6 +16,7 @@
+ #include "common/elf_info.h"
+ #include "video_core/renderer_vulkan/driver_cache_file.h"
+ #include "gow3_threads.h"
++#include "gow138_ram.h"
+ 
+ #include "common/hash.h"
+ #include "common/thread.h"
+@@ -638,8 +639,10 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
+     if (std::getenv("GOW137_ORDERED") && std::getenv("GOW2018_REQUIRE_PIPELINES") &&
+         !std::getenv("GOW3_PRECOMPILE_ONLY") && !EmulatorSettings.IsShaderCollect() &&
+         !instance.GetPipelineBinaryGlobalKey().keySize) {
+-        builds137 = std::make_unique<Gow137::Queue>(2);
+-        std::fprintf(stderr,"GOW137 ordered driver builds enabled\n");
++        const auto workers = Gow138Ram::selected().live_workers(
++            std::thread::hardware_concurrency(), std::getenv("GOW123_RESTORE") != nullptr);
++        builds137 = std::make_unique<Gow137::Queue>(workers);
++        std::fprintf(stderr,"GOW137 ordered driver builds enabled requested=%u\n", workers);
+     }
+ }
+ 
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
 index 340f561..d3da100 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
@@ -469,7 +505,7 @@ index 9929659..30c657d 100644
      }
  
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
-index ca251c8..305b271 100644
+index ca251c8..74049bd 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
 @@ -3,6 +3,7 @@
@@ -480,16 +516,29 @@ index ca251c8..305b271 100644
  #include <cstdio>
  #include <algorithm>
  #include <bit>
-@@ -43,7 +44,7 @@ u64 RoundAllocationSize(u64 size) {
+@@ -43,9 +44,19 @@ u64 RoundAllocationSize(u64 size) {
  StagingBufferPool::StagingBufferPool(const Instance& instance_, Scheduler& scheduler_)
      : instance{instance_}, scheduler{scheduler_} {
      const char* env = std::getenv("GOW3_STAGING_KEEP_MB");
 -    keep_blocks = (env ? std::strtoull(env, nullptr, 10) : 512) * 1_MB / BLOCK_SIZE;
 +    keep_blocks = (env ? std::strtoull(env, nullptr, 10) : Gow138Ram::selected().keep_mib) * 1_MB / BLOCK_SIZE;
      Ring& ring = rings[u32(MemoryType::HostUncached)];
-     for (u64 i = 0; i < PREWARM_BLOCKS; ++i) {
+-    for (u64 i = 0; i < PREWARM_BLOCKS; ++i) {
++    u64 count = PREWARM_BLOCKS;
++    if (std::getenv("GOW137_ORDERED") && !std::getenv("GOW3_PRECOMPILE_ONLY") &&
++        instance.CanReportMemoryUsage()) {
++        u64 budget = 0;
++        const u64 used = instance.GetDeviceMemoryUsage(&budget);
++        const u64 free_mib = budget > used ? (budget - used) >> 20 : 0;
++        count = Gow138Ram::selected().startup_blocks(free_mib, keep_blocks);
++        std::fprintf(stderr, "GOW138 upload prewarm blocks=%llu freeMiB=%llu\n",
++                     (unsigned long long)count, (unsigned long long)free_mib);
++    }
++    for (u64 i = 0; i < count; ++i) {
          auto& block = ring.blocks.emplace_back(Block{
-@@ -163,7 +164,17 @@ void StagingBufferPool::FreeDeferred(const StagingBufferRef& ref) {
+             .buffer = std::make_unique<VideoCore::StreamBuffer>(
+                 instance, scheduler, MemoryType::HostUncached, BLOCK_SIZE),
+@@ -163,7 +174,17 @@ void StagingBufferPool::FreeDeferred(const StagingBufferRef& ref) {
  
  void StagingBufferPool::TickFrame() {
      ++frame;
@@ -508,7 +557,7 @@ index ca251c8..305b271 100644
      // Stop rotating through the entire high-water mark after a burst. Reserve
      // still tries every block without waiting before allocating another one.
      if (!trim || frame % 16 == 0) {
-@@ -189,7 +200,9 @@ void StagingBufferPool::TickFrame() {
+@@ -189,7 +210,9 @@ void StagingBufferPool::TickFrame() {
  void StagingBufferPool::TrimRing(Ring& ring, bool trim) {
      const bool upload = &ring == &rings[u32(MemoryType::HostUncached)];
      const auto floor = trim ? Gow118::floor_blocks(upload, keep_blocks) : keep_blocks;
@@ -519,7 +568,7 @@ index ca251c8..305b271 100644
      auto& blocks = ring.blocks;
      for (size_t i = blocks.size(); i-- > 0;) {
          const Block& block = blocks[i];
-@@ -216,7 +229,8 @@ void StagingBufferPool::TrimRing(Ring& ring, bool trim) {
+@@ -216,7 +239,8 @@ void StagingBufferPool::TrimRing(Ring& ring, bool trim) {
  void StagingBufferPool::TrimLarge(std::vector<LargeBuffer>& cache, bool trim) {
      if (trim) {
          for (auto it = cache.begin(); it != cache.end(); ++it) {
