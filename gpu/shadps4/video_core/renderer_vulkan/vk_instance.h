@@ -508,7 +508,7 @@ public:
     }
 
     /// Returns the amount of memory used.
-    [[nodiscard]] u64 GetDeviceMemoryUsage() const;
+    [[nodiscard]] u64 GetDeviceMemoryUsage(u64* budget_now = nullptr) const;
 
     /// gow3: the driver's current budget of the heaps GetDeviceMemoryUsage counts
     /// (VK_EXT_memory_budget: what this process can use now, other processes included).

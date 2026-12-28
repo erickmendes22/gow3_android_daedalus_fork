@@ -73,8 +73,8 @@ private:
                                      VideoCore::MemoryType type);
     StagingBufferRef RequestLarge(u64 size, VideoCore::MemoryType type, bool deferred);
 
-    void TrimRing(Ring& ring);
-    void TrimLarge(std::vector<LargeBuffer>& cache);
+    void TrimRing(Ring& ring, bool trim);
+    void TrimLarge(std::vector<LargeBuffer>& cache, bool trim);
 
     void PublishStats() const;
 
@@ -85,6 +85,7 @@ private:
     u64 keep_blocks = 0; ///< gow3: ring blocks never trimmed
     std::array<std::vector<LargeBuffer>, NUM_TYPES> large_caches;
     u64 frame = 0;
+    u64 trimmed = 0;
 };
 
 } // namespace Vulkan

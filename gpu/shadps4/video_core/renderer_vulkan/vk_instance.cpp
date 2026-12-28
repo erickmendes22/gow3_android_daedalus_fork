@@ -815,7 +815,7 @@ void Instance::CreateAllocator() {
 
     const bool mobile116 = std::getenv("GOW109_SURFACES") != nullptr;
     const VkDeviceSize block116 = mobile116 && !std::getenv("GOW116_DEFAULT_BLOCK")
-        ? VkDeviceSize{64} << 20 : 0;
+        ? (std::getenv("GOW118_BLOCK64") ? VkDeviceSize{64} : VkDeviceSize{32}) << 20 : 0;
     static const VmaDeviceMemoryCallbacks counters116{
         .pfnAllocate = [](VmaAllocator, uint32_t, VkDeviceMemory, VkDeviceSize size, void*) {
             Gow116::allocated_bytes += size;
@@ -967,17 +967,19 @@ void Instance::CollectToolingInfo() const {
     }
 }
 
-u64 Instance::GetDeviceMemoryUsage() const {
+u64 Instance::GetDeviceMemoryUsage(u64* budget_now) const {
     vk::PhysicalDeviceMemoryBudgetPropertiesEXT memory_budget_props{};
     vk::PhysicalDeviceMemoryProperties2 props = {
         .pNext = &memory_budget_props,
     };
     physical_device.getMemoryProperties2(&props);
 
-    u64 total_usage = 0;
+    u64 total_usage = 0, budget = 0;
     for (const size_t heap : valid_heaps) {
         total_usage += memory_budget_props.heapUsage[heap];
+        budget += memory_budget_props.heapBudget[heap];
     }
+    if (budget_now) *budget_now = budget;
     return total_usage;
 }
 

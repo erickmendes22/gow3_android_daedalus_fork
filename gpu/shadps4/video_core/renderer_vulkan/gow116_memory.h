@@ -1,5 +1,24 @@
 #pragma once
 #include <cstdint>
+#include <atomic>
+#include <cstdlib>
+
+namespace Gow118 {
+// Advisory pressure only. Reclamation still requires a completed GPU tick.
+inline std::atomic<bool> trim{false};
+inline bool enabled() {
+    static const bool active = std::getenv("GOW109_SURFACES") &&
+                               !std::getenv("GOW118_LEGACY_GC");
+    return active;
+}
+constexpr bool tight(bool was, std::uint64_t usage, std::uint64_t pressure) {
+    return pressure && usage >= pressure - pressure / (was ? 8 : 16);
+}
+constexpr std::uint64_t floor_blocks(bool upload, std::uint64_t keep) {
+    const auto cap = upload ? 12u : 2u;
+    return keep < cap ? keep : cap;
+}
+}
 
 namespace Gow116 {
 // Only count new driver allocations made by this thread inside vmaCreateImage.
@@ -19,7 +38,9 @@ struct Recent {
             previous=now;
         }
         if (now<8 || usage>=pressure-pressure/16) return limit;
-        auto idle=ticks[(now-8)%9];
+        // Shorten the eight-second hold gradually before the pressure threshold.
+        const unsigned age = Gow118::enabled() && usage >= pressure-pressure/8 ? 3 : 8;
+        auto idle=ticks[(now-age)%9];
         return idle<limit ? idle : limit;
     }
 };

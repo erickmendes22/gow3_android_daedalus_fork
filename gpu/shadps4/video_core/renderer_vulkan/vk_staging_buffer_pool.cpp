@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "gow3_toggles.h"
+#include "gow116_memory.h"
+#include <cstdio>
 #include <algorithm>
 #include <bit>
 #include <cstdlib>
@@ -161,20 +163,37 @@ void StagingBufferPool::FreeDeferred(const StagingBufferRef& ref) {
 
 void StagingBufferPool::TickFrame() {
     ++frame;
-    for (Ring& ring : rings) {
-        TrimRing(ring);
+    const bool trim = Gow118::enabled() && Gow118::trim.load(std::memory_order_relaxed);
+    // Stop rotating through the entire high-water mark after a burst. Reserve
+    // still tries every block without waiting before allocating another one.
+    if (!trim || frame % 16 == 0) {
+        for (Ring& ring : rings) {
+            if (trim) ring.current = 0;
+            TrimRing(ring, trim);
+        }
+        for (auto& cache : large_caches) {
+            TrimLarge(cache, trim);
+        }
     }
-    for (auto& cache : large_caches) {
-        TrimLarge(cache);
+    if (trim && frame % 512 == 0) {
+        u64 bytes = 0;
+        for (const auto& ring : rings) bytes += ring.blocks.size() * BLOCK_SIZE;
+        for (const auto& cache : large_caches)
+            for (const auto& entry : cache) bytes += entry.buffer->SizeBytes();
+        std::fprintf(stderr, "GOW118 staging MiB=%llu trimmed_MiB=%llu\n",
+                     (unsigned long long)(bytes >> 20), (unsigned long long)(trimmed >> 20));
     }
     PublishStats();
 }
 
-void StagingBufferPool::TrimRing(Ring& ring) {
+void StagingBufferPool::TrimRing(Ring& ring, bool trim) {
+    const bool upload = &ring == &rings[u32(MemoryType::HostUncached)];
+    const auto floor = trim ? Gow118::floor_blocks(upload, keep_blocks) : keep_blocks;
+    const auto idle = trim ? 480u : RING_IDLE_FRAMES;
     auto& blocks = ring.blocks;
     for (size_t i = blocks.size(); i-- > 0;) {
         const Block& block = blocks[i];
-        if (blocks.size() <= keep_blocks || frame - block.last_used_frame < RING_IDLE_FRAMES ||
+        if (blocks.size() <= floor || frame - block.last_used_frame < idle ||
             !scheduler.IsFree(block.buffer->LastTick())) {
             continue;
         }
@@ -184,13 +203,27 @@ void StagingBufferPool::TrimRing(Ring& ring) {
         } else if (i == ring.current) {
             ring.current = 0;
         }
+        if (trim) {
+            trimmed += BLOCK_SIZE;
+            break; // bound destruction work per maintenance pass
+        }
     }
     if (ring.current >= blocks.size()) {
         ring.current = 0;
     }
 }
 
-void StagingBufferPool::TrimLarge(std::vector<LargeBuffer>& cache) {
+void StagingBufferPool::TrimLarge(std::vector<LargeBuffer>& cache, bool trim) {
+    if (trim) {
+        for (auto it = cache.begin(); it != cache.end(); ++it) {
+            if (it->held || frame - it->last_used_frame < 720 || !scheduler.IsFree(it->tick))
+                continue;
+            trimmed += it->buffer->SizeBytes();
+            cache.erase(it);
+            break;
+        }
+        return;
+    }
     std::erase_if(cache, [this](const LargeBuffer& entry) {
         return !entry.held && frame - entry.last_used_frame >= LARGE_IDLE_FRAMES &&
                scheduler.IsFree(entry.tick);

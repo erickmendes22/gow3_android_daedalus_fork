@@ -110,7 +110,7 @@
  #include <chrono>
  #include <cstdlib>
  
-@@ -122,6 +123,13 @@
+@@ -122,6 +123,19 @@
                      if (window == 64 * TRACKER_BYTES_PER_PAGE) {
                          // The default 256 KiB fault window is exactly one aligned word.
                          cpu.IncludeUnmarkedWord(start_page, gpu, writeable);
@@ -121,10 +121,16 @@
 +                                !light_live.AnyInRange(next,next+64))
 +                                cpu.IncludeUnmarkedWord(next, gpu, writeable);
 +                        }
++                    } else if (window == 256 * TRACKER_BYTES_PER_PAGE ||
++                               window == 128 * TRACKER_BYTES_PER_PAGE) {
++                        // Aligned 1 MiB and 512 KiB windows cover whole words.
++                        const auto end = first + window / TRACKER_BYTES_PER_PAGE;
++                        for (auto page = first; page < end; page += 64)
++                            cpu.IncludeUnmarkedWord(page, gpu, writeable);
                      } else {
                          RegionBits neighbours(~(gpu | writeable), first,
                                                first + window / TRACKER_BYTES_PER_PAGE);
-@@ -307,6 +315,7 @@
+@@ -307,6 +321,7 @@
      }
  
      std::array<u8, NUM_PAGES_PER_REGION> write_faults{};

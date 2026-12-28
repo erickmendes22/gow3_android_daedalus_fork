@@ -1651,7 +1651,9 @@ void TextureCache::UntrackImageTail(ImageId image_id) {
 void TextureCache::GarbageCollectImages() {
     Gow3Stats::Timer gc_timer{Gow3Stats::t_gc};
     if (instance.CanReportMemoryUsage()) {
-        total_used_memory = instance.GetDeviceMemoryUsage();
+        // Keep usage and budget from the same driver snapshot.
+        u64 budget_now = 0;
+        total_used_memory = instance.GetDeviceMemoryUsage(&budget_now);
         // gow3: on integrated GPUs (Steam Deck) the usage covers system-memory heaps holding
         // much more than images (buffers backing guest memory), and the startup budget left
         // ~1 GB after its 8 GB system reserve: usage stayed above the critical mark, so the
@@ -1663,13 +1665,18 @@ void TextureCache::GarbageCollectImages() {
             return env ? std::strtoull(env, nullptr, 10) << 20 : 0;
         }();
         if (instance.IsIntegrated() || forced_budget) {
-            const u64 budget = forced_budget ? forced_budget : instance.GetDeviceMemoryBudgetNow();
+            const u64 budget = forced_budget ? forced_budget : budget_now;
             if (budget != 0) {
                 trigger_gc_memory = budget / 10 * 7;
                 pressure_gc_memory = budget / 100 * 85;
                 critical_gc_memory = budget / 100 * 95;
             }
         }
+    }
+    if (Gow118::enabled()) {
+        const bool was = Gow118::trim.load(std::memory_order_relaxed);
+        const bool tight = Gow118::tight(was, total_used_memory, pressure_gc_memory);
+        if (tight != was) Gow118::trim.store(tight, std::memory_order_relaxed);
     }
     static const bool keep116 = std::getenv("GOW109_SURFACES") && !std::getenv("GOW116_TICK_GC");
     const u64 idle116 = keep116 ? recent116.cutoff(
