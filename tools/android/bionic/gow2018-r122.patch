@@ -1,0 +1,135 @@
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
+@@ -83,7 +83,6 @@
+ }
+ 
+ void Scheduler::BeginRendering(const RenderState& new_state) {
+-    const unsigned mask101 = ReloadMask101(render_state, new_state);
+     if (is_rendering && render_state == new_state) {
+         return;
+     }
+@@ -99,6 +98,7 @@
+     }
+     // Only keep bindings across an immediate end/begin on this command buffer.
+     // Outside commands and submissions still clear both via the normal path.
++    const unsigned mask101 = ReloadMask101(render_state, new_state);
+     const bool adjacent56 = is_rendering &&
+         (new_state.num_color_attachments == 0 || new_state.num_color_attachments == 5) &&
+         new_state.num_color_attachments == render_state.num_color_attachments;
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
+@@ -908,9 +908,19 @@
+                deferred_signals_issued.load(std::memory_order_acquire);
+     }
+ 
++    void PrepareIndirect122() {
++        if (is_rendering) {
++            EndRendering();
++            return;
++        }
++        // Preserve only the current compute pipeline across indirect commands.
++        push59.clear();
++        desc59.clear();
++        gow_index = nullptr;
++    }
+     // Track the actual last pipeline, never a guest shader hash. State lives
+     // only for the current rendering scope on the command producer.
+-    // Reuse only consecutive, buffer-only direct dispatches of the same
++    // Reuse only eligible consecutive dispatches of the same
+     // Vulkan object. Descriptor writes, push constants and hazards stay intact.
+     bool NeedGowCompute(vk::Pipeline handle, bool eligible) {
+         const bool reused = eligible && handle && gow_compute == handle;
+@@ -918,7 +928,7 @@
+         if (eligible) {
+             gow_cs_reused += reused;
+             if (++gow_cs_seen == 1024) {
+-                std::fprintf(stderr, "GOW56 direct buffer compute calls=1024 bindsSaved=%u\n", gow_cs_reused);
++                std::fprintf(stderr, "GOW122 eligible compute calls=1024 bindsSaved=%u\n", gow_cs_reused);
+                 gow_cs_seen = gow_cs_reused = 0;
+             }
+         }
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -2083,7 +2083,8 @@
+     const auto predicate_state = predication.CapturePredicate(false);
+     const bool bind_compute = scheduler.NeedGowCompute(handle,
+         (cs.pgm_hash == 0x3961879c || cs.pgm_hash == 0x4939957c ||
+-         cs.pgm_hash == 0xe691125b || cs.pgm_hash == 0x4cce254e) && bound_images.empty() && !probe17.trace && !FrameCapture::Active());
++         cs.pgm_hash == 0xe691125b || cs.pgm_hash == 0x4cce254e ||
++         cs.pgm_hash == 0x7e5599a1) && bound_images.empty() && !probe17.trace && !FrameCapture::Active());
+     auto* detail49 = GpuProfiler::Detail();
+     if (detail49) detail49->Open({pipeline->Spatial111()?0xF5110001ull:cs.pgm_hash,0,0,Gow49::Compute,0,0,
+         pipeline->Spatial111()?8u:u32(cs_program.num_thread_x.full),pipeline->Spatial111()?8u:u32(cs_program.num_thread_y.full),u32(cs_program.num_thread_z.full),
+@@ -2144,7 +2145,7 @@
+         runtime.FlushBarriers();
+     }
+ 
+-    scheduler.EndRendering();
++    scheduler.PrepareIndirect122();
+     if (probe17.trace) ProbePass(pipeline, true, true);
+     if (auto* p = GpuProfiler::Get(); p && p->Sampling()) {
+         const auto& info = pipeline->GetStage(Shader::SwStage::Compute);
+@@ -2158,12 +2159,16 @@
+     const vk::Pipeline handle = pipeline->Handle();
+     const vk::Buffer args = buffer->Handle();
+     const u64 args_offset = base;
++    const auto hash122 = pipeline->GetStage(Shader::SwStage::Compute).pgm_hash;
++    const bool bind122 = scheduler.NeedGowCompute(handle,
++        (hash122 == 0xf6282446 || hash122 == 0x7463e726 || hash122 == 0x42ba6f62) &&
++        !pred.predicated && !probe17.trace && !FrameCapture::Active());
+     const auto predicate_state = predication.CapturePredicate(false);
+     auto* detail49 = GpuProfiler::Detail();
+     if (detail49) detail49->Open({pipeline->GetStage(Shader::SwStage::Compute).pgm_hash,0,0,Gow49::ComputeIndirect,0,0,
+         u32(CsRegs().num_thread_x.full),u32(CsRegs().num_thread_y.full),u32(CsRegs().num_thread_z.full)});
+     scheduler.Record([=, this](vk::CommandBuffer cmdbuf) {
+-        cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, handle);
++        if (bind122) cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, handle);
+         predication.BeginDraw(cmdbuf, std::nullopt, pred.predicated, predicate_state);
+         cmdbuf.dispatchIndirect(args, args_offset);
+         predication.EndDraw(cmdbuf, std::nullopt, pred.predicated, predicate_state);
+--- a/gpu/shadps4/video_core/renderer_vulkan/gow2018_fsr.inc
++++ b/gpu/shadps4/video_core/renderer_vulkan/gow2018_fsr.inc
+@@ -411,11 +411,21 @@
+         mark109(3,"FSR109 output transition and capture");
+         // Format conversion only, never scale twice. Preserve 10-bit encoded
+         // color for the guest HUD and the presenter's existing sRGB decode.
+-        barrier(output,general,vk::ImageLayout::eTransferSrcOptimal,vk::AccessFlagBits2::eTransferRead);
++        if (capture112) {
++            barrier(output,general,vk::ImageLayout::eTransferSrcOptimal,vk::AccessFlagBits2::eTransferRead);
++        } else {
++            // Distinct FP16 and display images. No intermediate capture reads.
++            const std::array blit122{
++                transition109(output,general,vk::ImageLayout::eTransferSrcOptimal,vk::AccessFlagBits2::eTransferRead),
++                transition109(display,undefined,vk::ImageLayout::eTransferDstOptimal,vk::AccessFlagBits2::eTransferWrite)};
++            cmd.pipelineBarrier2({.imageMemoryBarrierCount=2,.pImageMemoryBarriers=blit122.data()});
++        }
+         out.capture106 = Capture106::Save(instance,scheduler,cmd,output,vk::ImageLayout::eTransferSrcOptimal,
+             vk::Format::eR16G16B16A16Sfloat,ow,oh,true,"fsr31",info.frameId+1) ? info.frameId+1 : 0;
+         mark109(4,"FSR109 FP16 to display");
+-        barrier(display,undefined,vk::ImageLayout::eTransferDstOptimal,vk::AccessFlagBits2::eTransferWrite);
++        if (capture112) {
++            barrier(display,undefined,vk::ImageLayout::eTransferDstOptimal,vk::AccessFlagBits2::eTransferWrite);
++        }
+         vk::ImageBlit region{};
+         region.srcSubresource = region.dstSubresource = vk::ImageSubresourceLayers{vk::ImageAspectFlagBits::eColor,0,0,1};
+         region.srcOffsets[1] = region.dstOffsets[1] = vk::Offset3D{int(ow),int(oh),1};
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_predication.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_predication.cpp
+@@ -650,6 +650,7 @@
+     const bool combine_on_gpu = selection.combine_on_gpu;
+     const std::optional<u32> seed = selection.seed;
+ 
++    scheduler.NeedGowCompute({}, false);
+     scheduler.Record([=](vk::CommandBuffer cmdbuf) {
+         if (seed) {
+             cmdbuf.fillBuffer(pred, dst_slot * sizeof(u32), sizeof(u32), *seed);
+--- a/gpu/shadps4/video_core/texture_cache/tile_manager.cpp
++++ b/gpu/shadps4/video_core/texture_cache/tile_manager.cpp
+@@ -196,6 +196,7 @@
+ void TileManager::RecordTilingDispatch(vk::Pipeline pipeline, const vk::DescriptorBufferInfo& tiled,
+                                        const vk::DescriptorBufferInfo& linear,
+                                        const vk::DescriptorBufferInfo& params, u32 dim_x) {
++    scheduler.NeedGowCompute({}, false);
+     scheduler.Record([pipeline, layout = *pl_layout, tiled, linear, params,
+                       dim_x](vk::CommandBuffer cmdbuf) {
+         cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline);
