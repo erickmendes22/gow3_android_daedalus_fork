@@ -33,6 +33,10 @@ class Producer(unittest.TestCase):
             post = raster[raster.index("void Rasterizer::PostDraw("):]
             code = r"""
 #include <bits/stdc++.h>
+#if defined(__linux__)
+#include <linux/futex.h>
+#include <sys/syscall.h>
+#endif
 using namespace std;
 using u8=uint8_t;using u16=uint16_t;using u32=uint32_t;using u64=uint64_t;
 #define ASSERT assert
