@@ -18,7 +18,12 @@ class R84(unittest.TestCase):
             vertex = VC / "renderer_vulkan/gow59_vertex.h"
             (p/cpu).parent.mkdir(parents=True)
             shutil.copyfile(ROOT/cpu, p/cpu)
-            for f in sorted((ROOT/"tools/android/bionic").glob("gow2018-*.patch")):
+            # Follow the renderer build. Lexical order puts r138 before r54.
+            bionic = ROOT/"tools/android/bionic"
+            plan = (bionic/"build_gpu.sh").read_text()
+            patches = list(bionic.glob("gow2018-*.patch"))
+            self.assertTrue(patches)
+            for f in sorted(patches, key=lambda p: plan.index("="+p.relative_to(ROOT).as_posix())):
                 subprocess.run(["git","apply",*(["--recount"] if "parallel" in f.name else []),
                                 "--include="+str(cpu),"--include="+str(vertex),f],cwd=p,check=True)
             src = (p/cpu).read_text()

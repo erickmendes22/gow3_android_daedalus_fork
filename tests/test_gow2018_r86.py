@@ -42,7 +42,12 @@ class Regression(unittest.TestCase):
             for f in files:
                 (p/f).parent.mkdir(parents=True,exist_ok=True)
                 shutil.copyfile(ROOT/f,p/f)
-            for patch in sorted((ROOT/"tools/android/bionic").glob("gow2018-*.patch")):
+            # Follow the renderer build. Lexical order puts r138 before r54.
+            bionic = ROOT/"tools/android/bionic"
+            plan = (bionic/"build_gpu.sh").read_text()
+            patches = list(bionic.glob("gow2018-*.patch"))
+            self.assertTrue(patches)
+            for patch in sorted(patches, key=lambda p: plan.index("="+p.relative_to(ROOT).as_posix())):
                 subprocess.run(["git","apply",*(["--recount"] if "parallel" in patch.name else []),
                                  *["--include="+str(f) for f in files],patch],cwd=p,check=True)
             cpu,cache,h=[(p/f).read_text() for f in files]
