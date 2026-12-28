@@ -120,3 +120,48 @@ int main(){
     }
 }
 """, pool=True)
+
+    def test_write_fault_registry(self):
+        exercise(r"""
+#include "texture_cache/gow121_pages.h"
+#include <cassert>
+#include <random>
+#include <thread>
+#include <barrier>
+int main(){
+    Gow121::Pages pages;
+    std::mt19937 rng(121);
+    unsigned refs[4096]{};
+    for(unsigned i=0;i<300000;++i){
+        auto p=rng()%4096;
+        if(!refs[p] || rng()%2){
+            pages.inserting(p);
+            ++refs[p];
+        } else if(!--refs[p]) pages.emptied(p);
+        auto q=rng()%4096;
+        assert(pages.possible((q<<20)+0xffff8,8)==bool(refs[q]));
+        assert(pages.possible((p<<20)+0xffff9,8));
+    }
+    assert(pages.possible(1ULL<<40,8) && pages.possible(~0ULL,8));
+    assert(pages.possible(0,0) && pages.possible(0,4096));
+    constexpr auto last=(1ULL<<20)-1;
+    std::barrier step(2);
+    std::thread reader([&] {
+        for(int i=0;i<10000;i++){
+            step.arrive_and_wait();
+            assert(pages.possible(last<<20,8));
+            step.arrive_and_wait();
+        }
+    });
+    for(int i=0;i<10000;i++){
+        pages.inserting(last);
+        step.arrive_and_wait();
+        pages.inserting(last-1);
+        pages.emptied(last-1);
+        step.arrive_and_wait();
+        pages.emptied(last);
+        assert(!pages.possible(last<<20,8));
+    }
+    reader.join();
+}
+""")

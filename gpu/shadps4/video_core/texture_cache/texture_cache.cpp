@@ -1513,7 +1513,10 @@ void TextureCache::RegisterImage(ImageId image_id) {
     }
 
     ForEachPage(image.info.guest_address, image.info.guest_size,
-                [this, image_id](u64 page) { page_table[page].push_back(image_id); });
+                [this, image_id](u64 page) {
+                    if (filter121) pages121.inserting(page);
+                    page_table[page].push_back(image_id);
+                });
 }
 
 void TextureCache::UnregisterImage(ImageId image_id) {
@@ -1537,6 +1540,7 @@ void TextureCache::UnregisterImage(ImageId image_id) {
             return;
         }
         image_ids.erase(vector_it);
+        if (filter121 && image_ids.empty()) pages121.emptied(page);
     });
 }
 

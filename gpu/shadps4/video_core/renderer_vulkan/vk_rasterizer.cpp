@@ -3862,7 +3862,9 @@ bool Rasterizer::InvalidateMemory(VAddr addr, u64 size, bool assume_locks, bool 
     }
     texture_cache.ResolveReadbacks(addr, size, assume_locks, VideoCore::ReadbackSource::CpuWrite);
     buffer_cache.InvalidateMemory(addr, size, assume_locks, fault);
-    texture_cache.InvalidateMemory(addr, size);
+    if (!fault || texture_cache.MayHaveImage121(addr, size)) {
+        texture_cache.InvalidateMemory(addr, size);
+    }
     return true;
 }
 
