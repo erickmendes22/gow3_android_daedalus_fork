@@ -28,7 +28,8 @@ class R82(unittest.TestCase):
         for f in files:
             (p/f).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT/f, p/f)
-        for patch in sorted(GPU.glob("gow2018-*.patch")):
+        for patch in sorted(GPU.glob("gow2018-*.patch"),
+                            key=lambda p: 0 if p.stem == "gow2018-parallel" else int(p.stem.split("-r")[1])):
             subprocess.run(["git","apply",*(["--recount"] if "parallel" in patch.name else []), *["--include="+str(f) for f in files],
                             patch], cwd=p, check=True)
         cls.cpp, cls.header, cls.buffer = [(p/f).read_text() for f in files]
