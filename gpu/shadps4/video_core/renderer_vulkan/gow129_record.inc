@@ -20,13 +20,14 @@ auto sync=[&](u32 i,bool read,bool first) {
     return b;
 };
 const u32 prev=2+g.previous,next=2+(1-g.previous);
-const std::array start{sync(0,false,!g.started),sync(1,false,!g.started),
+const std::array start{transitions109[0],transitions109[1],
+                       sync(0,false,!g.started),sync(1,false,!g.started),
                        sync(prev,true,!g.started),sync(next,false,!g.started)};
-cmd.pipelineBarrier2({.imageMemoryBarrierCount=4,.pImageMemoryBarriers=start.data()});
+cmd.pipelineBarrier2({.imageMemoryBarrierCount=u32(start.size()),.pImageMemoryBarriers=start.data()});
 // Signed current-to-previous displacement. UV includes camera motion. MRT4 is NDC Y up.
 // Never accumulate unverified camera history when only object velocities are present.
 const GsrParams129 push{w,h,ow,oh,1.f/w,1.f/h,1.f/ow,1.f/oh,
-    Halton(n,2)-0.5f,Halton(n,3)-0.5f,scale[0]/w,scale[1]/h,
+    info.jitterOffset.x,info.jitterOffset.y,scale[0]/w,scale[1]/h,
     std::tan(info.cameraVerticalFovRadians*0.5f)*float(w)/float(h),
     u32(!g.started || info.reset || !uv)};
 auto pass=[&](u32 index,std::array<vk::ImageView,5> images,u32 x,u32 y) {

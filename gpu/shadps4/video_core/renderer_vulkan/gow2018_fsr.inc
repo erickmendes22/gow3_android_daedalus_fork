@@ -62,7 +62,9 @@ bool TemporalUpscaler::GowSpatial110(std::span<const VideoCore::ImageId> images,
     runtime.Transit(out,general,vk::PipelineStageFlagBits2::eComputeShader,vk::AccessFlagBits2::eShaderWrite);
     runtime.FlushBarriers();
     if (auto* p=GpuProfiler::Get(); p && p->Records(&scheduler))
-        p->Mark(0xF5100110ull,[]{return std::string{"FSR110 fused input + guest spatial"};});
+        p->Mark(gsr129 ? 0xF509000000000084ull : 0xF5100110ull,
+                [gsr=bool(gsr129)]{return std::string{gsr ? "GSR2 fused input + guest spatial" :
+                                                         "FSR110 fused input + guest spatial"};});
     const vk::ImageMemoryBarrier2 b{
         .srcStageMask=vk::PipelineStageFlagBits2::eAllCommands,
         .srcAccessMask=vk::AccessFlagBits2::eMemoryRead|vk::AccessFlagBits2::eMemoryWrite,
@@ -343,7 +345,9 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
         ready.srcAccessMask = vk::AccessFlagBits2::eShaderWrite;
         ready.dstStageMask = vk::PipelineStageFlagBits2::eComputeShader;
     }
-    cmd.pipelineBarrier2({.imageMemoryBarrierCount=2,.pImageMemoryBarriers=transitions109.data()});
+    // SGSR2 submits these with the history transitions before its first dispatch.
+    if (!gsr129)
+        cmd.pipelineBarrier2({.imageMemoryBarrierCount=2,.pImageMemoryBarriers=transitions109.data()});
     const auto read = [&](VideoCore::Image* im, vk::ImageAspectFlagBits aspect) {
         return Describe(im->GetImage(),im->info.pixel_format,w,h,im->usage_flags,aspect,
                         FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ);
@@ -428,13 +432,14 @@ void TemporalUpscaler::GowComposite(u64 ps, VideoCore::ImageId id) {
         barrier(display,general,general,vk::AccessFlagBits2::eColorAttachmentRead |
             vk::AccessFlagBits2::eColorAttachmentWrite | vk::AccessFlagBits2::eShaderRead);
     } else {
-        mark109(3,"FSR109 output transition and capture");
+        if (gsr129) mark109(131,"GSR2 output to HUD");
+        else mark109(3,"FSR109 output transition and capture");
         // Format conversion only, never scale twice. Preserve 10-bit encoded
         // color for the guest HUD and the presenter's existing sRGB decode.
         barrier(output,general,vk::ImageLayout::eTransferSrcOptimal,vk::AccessFlagBits2::eTransferRead);
         out.capture106 = Capture106::Save(instance,scheduler,cmd,output,vk::ImageLayout::eTransferSrcOptimal,
             vk::Format::eR16G16B16A16Sfloat,ow,oh,true,gsr129 ? "gsr2" : "fsr31",info.frameId+1) ? info.frameId+1 : 0;
-        mark109(4,"FSR109 FP16 to display");
+        if (!gsr129) mark109(4,"FSR109 FP16 to display");
         barrier(display,undefined,vk::ImageLayout::eTransferDstOptimal,vk::AccessFlagBits2::eTransferWrite);
         vk::ImageBlit region{};
         region.srcSubresource = region.dstSubresource = vk::ImageSubresourceLayers{vk::ImageAspectFlagBits::eColor,0,0,1};

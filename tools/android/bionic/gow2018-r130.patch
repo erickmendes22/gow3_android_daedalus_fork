@@ -1,7 +1,16 @@
 diff --git a/gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.cpp b/gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.cpp
-index 494e967..50b3e9a 100644
+index 494e9678..67c8fc21 100644
 --- a/gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.cpp
 +++ b/gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.cpp
+@@ -261,7 +261,7 @@ void EmitContext::DefineBufferProperties() {
+             Name(buf_word_offset, fmt::format("buf{}_word_off", binding));
+             buffer.Offset(PointerSize::B16) = buf_word_offset;
+         }
+-        if (True(desc.used_types & IR::Type::U32)) {
++        if (True(desc.used_types & (IR::Type::U32 | IR::Type::F32))) {
+             const Id buf_dword_offset{OpShiftRightLogical(U32[1], buf_offset, ConstU32(2U))};
+             Name(buf_dword_offset, fmt::format("buf{}_dword_off", binding));
+             buffer.Offset(PointerSize::B32) = buf_dword_offset;
 @@ -811,9 +811,13 @@ void EmitContext::DefinePushDataBlock() {
  }
 
@@ -76,7 +85,7 @@ index 494e967..50b3e9a 100644
          if (True(desc.used_types & IR::Type::U16)) {
              spv_buffer.Alias(PointerType::U16) =
 diff --git a/gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.h b/gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.h
-index a4da2b5..6b98f09 100644
+index a4da2b5d..6b98f09b 100644
 --- a/gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.h
 +++ b/gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.h
 @@ -424,7 +424,7 @@ private:
@@ -88,8 +97,81 @@ index a4da2b5..6b98f09 100644
 
      Id DefineFloat32ToUfloatM5(u32 mantissa_bits, std::string_view name);
      Id DefineUfloatM5ToFloat32(u32 mantissa_bits, std::string_view name);
+diff --git a/gpu/shadps4/shader_recompiler/frontend/fetch_shader.cpp b/gpu/shadps4/shader_recompiler/frontend/fetch_shader.cpp
+index 35d9adb1..452e2dfd 100644
+--- a/gpu/shadps4/shader_recompiler/frontend/fetch_shader.cpp
++++ b/gpu/shadps4/shader_recompiler/frontend/fetch_shader.cpp
+@@ -92,6 +92,28 @@ const u32* GetFetchShaderCode(const Info& info, u32 sgpr_base) {
+     return code;
+ }
+
++static auto& FetchCache131() {
++    struct CachedParse {
++        std::vector<u32> code;
++        FetchShaderData data;
++    };
++    static thread_local std::unordered_map<const u32*, CachedParse> cache;
++    return cache;
++}
++
++// Borrow only during the comparison. No view survives a cache insertion.
++const FetchShaderData* CachedFetch131(const Info& info) {
++    if (!info.has_fetch_shader || compiler_snapshot ||
++        Gow3Toggle::Disabled(Gow3Toggle::FetchShaderCache)) return nullptr;
++    auto& cache = FetchCache131();
++    const auto* code = GetFetchShaderCode(info, info.fetch_shader_sgpr_base);
++    const auto it = cache.find(code);
++    if (it == cache.end() ||
++        std::memcmp(code, it->second.code.data(), it->second.code.size() * sizeof(u32)) != 0)
++        return nullptr;
++    return &it->second.data;
++}
++
+ std::optional<FetchShaderData> ParseFetchShader(const Shader::Info& info) {
+     if (compiler_snapshot && compiler_snapshot->info == &info) {
+         return compiler_snapshot->fetch;
+@@ -105,16 +127,8 @@ std::optional<FetchShaderData> ParseFetchShader(const Shader::Info& info) {
+     // gow3: the pipeline cache parses the fetch shader on every draw. Results are cached
+     // per thread by code address and revalidated against a copy of the code, which is
+     // much cheaper than decoding it again.
+-    struct CachedParse {
+-        std::vector<u32> code;
+-        FetchShaderData data;
+-    };
+-    thread_local std::unordered_map<const u32*, CachedParse> cache;
+-    if (const auto it = cache.find(code);
+-        !Gow3Toggle::Disabled(Gow3Toggle::FetchShaderCache) && it != cache.end() &&
+-        std::memcmp(code, it->second.code.data(), it->second.code.size() * sizeof(u32)) == 0) {
+-        return it->second.data;
+-    }
++    auto& cache = FetchCache131();
++    if (const auto* hit = CachedFetch131(info)) return *hit;
+
+     FetchShaderData data{};
+     GcnCodeSlice code_slice(code, code + std::numeric_limits<u32>::max());
+@@ -176,7 +190,7 @@ std::optional<FetchShaderData> ParseFetchShader(const Shader::Info& info) {
+     if (cache.size() >= 4096) {
+         cache.clear();
+     }
+-    cache[code] = CachedParse{std::vector<u32>(code, code_slice.position()), data};
++    cache[code] = {std::vector<u32>(code, code_slice.position()), data};
+     return data;
+ }
+
+diff --git a/gpu/shadps4/shader_recompiler/frontend/fetch_shader.h b/gpu/shadps4/shader_recompiler/frontend/fetch_shader.h
+index 1fae1c57..0b976cee 100644
+--- a/gpu/shadps4/shader_recompiler/frontend/fetch_shader.h
++++ b/gpu/shadps4/shader_recompiler/frontend/fetch_shader.h
+@@ -78,6 +78,7 @@ private:
+
+ const u32* GetFetchShaderCode(const Info& info, u32 sgpr_base);
+
++const FetchShaderData* CachedFetch131(const Info& info);
+ std::optional<FetchShaderData> ParseFetchShader(const Shader::Info& info);
+
+ } // namespace Shader::Gcn
 diff --git a/gpu/shadps4/shader_recompiler/info.h b/gpu/shadps4/shader_recompiler/info.h
-index 6b9b819..85bb34b 100644
+index 6b9b819e..590061ff 100644
 --- a/gpu/shadps4/shader_recompiler/info.h
 +++ b/gpu/shadps4/shader_recompiler/info.h
 @@ -16,6 +16,7 @@
@@ -100,47 +182,99 @@ index 6b9b819..85bb34b 100644
  #include "shader_recompiler/resource.h"
  #include "shader_recompiler/runtime_info.h"
 
-@@ -266,4 +267,35 @@ struct Info : InfoPersistent {
+@@ -266,4 +267,78 @@ struct Info : InfoPersistent {
  };
  DECLARE_ENUM_FLAG_OPERATORS(Info::ReadConstType);
 
 +// Adapted from Alpish08/gow3_android_daedalus_fork 8290c9f and 728e8b5,
 +// and erickmendes22/gow3_android_daedalus_fork b93225e. No MSAA changes.
 +// Match the SPIR-V, permutation, descriptor layout and R120 fast lookup.
-+inline u8 UniformBufferSizeLog2(const Profile& profile, const Info& info,
-+                               const BufferResource& desc, AmdGpu::Buffer sharp, u32 index) {
++inline u8 UniformCandidate131(const Profile& profile, const Info& info,
++                                const BufferResource& desc, u32 index) {
 +    const bool stage_enabled = (profile.uniform_buffer_level >= 1 && info.sw_stage == SwStage::Vertex) ||
 +                               (profile.uniform_buffer_level >= 2 && info.sw_stage == SwStage::Fragment);
 +    constexpr auto allowed = IR::Type::U32 | IR::Type::F32;
-+    if (!stage_enabled || index >= profile.uniform_buffer_slots || !sharp || !sharp.base_address ||
++    if (!stage_enabled || index >= profile.uniform_buffer_slots ||
 +        desc.buffer_type != BufferType::Guest || desc.is_written || desc.is_formatted ||
 +        desc.used_types == IR::Type::Void || True(desc.used_types & ~allowed)) {
-+        return 0;
++        return false;
++    }
++    // A fixed class per program on A840 avoids a cross-product of permutations.
++    // Only the probed slot may change descriptor type. Neighbouring read-only
++    // streams can be per-instance or consume the entire constant file.
++    if (profile.uniform_adreno840) {
++        if (info.sw_stage == SwStage::Vertex) {
++            switch (info.pgm_hash) {
++            case 0xd81b9b00: case 0x0fdfef19: case 0x2f0badd7:
++                return index == 4 ? 12 : 0;
++            case 0x8c71f69c:
++                return index == 3 ? 12 : 0;
++            case 0xa2b84543: case 0xeb1b83a0:
++                return index == 1 ? 12 : 0;
++            default: return 0;
++            }
++        }
++        return index == 0 && (info.pgm_hash == 0xd2a7adbc || info.pgm_hash == 0x6235e649)
++                   ? 16 : 0;
++    }
++    // Keep the storage layout for the vertex streams used by the tuned
++    // depth/MRT variants. Read-only does not imply uniform across instances.
++    if (info.sw_stage == SwStage::Vertex) {
++        switch (info.pgm_hash) {
++        case 0x43139654: case 0xeda26ff7: case 0x719ac81d: case 0x41a05242:
++        case 0x5f895df0: case 0xab7ca2ff: case 0x80326d5c: case 0xe9c859f0:
++        case 0x9d2dbe35: case 0x7b106220: case 0xc5e1843a: case 0xdc96e4e1:
++        case 0x4c56d9f0: case 0x756d264b: case 0x352e2a31: case 0x2213b4ba:
++            return false;
++        }
 +    }
 +    // Keep the exact modules used by the sky recovery and fixed MRT rewrites.
 +    switch (info.pgm_hash) {
 +    case 0xa78f6982: case 0x29d05fd1:
 +    case 0xc313f335: case 0xaeb06794: case 0xe0e41f5d:
 +    case 0x22304504: case 0x4d59bde3: case 0xf2da155f:
-+        return 0;
++        return false;
 +    }
-+    // Two fixed declarations bound permutation growth. Only the actual
-+    // guest subrange, including the alignment prefix, is exposed to Vulkan.
-+    const u64 size = sharp.GetSize();
++    return true;
++}
++
++inline u8 UniformClass131(const Profile& profile, AmdGpu::Buffer sharp, u8 candidate) {
++    if (!sharp || !sharp.base_address) return 0;
++    // Turnip can expose 4-byte SSBO and 64-byte UBO alignment. Guest arenas
++    // preserve the page offset. The stream buffer and constant ring already
++    // align each copy. Require a zero prefix rather than making all SSBO
++    // accesses dynamic or misaddressing a UBO in an arena.
++    // GetSize() multiplies in u32. Reject wrapped guest ranges before choosing a class.
++    const u64 size = u64(sharp.num_records) * (sharp.GetStride() ? sharp.GetStride() : 1u);
 +    const u32 alignment = profile.uniform_buffer_alignment;
-+    if (!size || size > 65536 || !alignment || alignment > 256) return 0;
-+    const u64 required = size + alignment - 1;
-+    const u8 exponent = required <= 4096 ? 12 : 16;
-+    const u32 bytes = 1u << exponent;
-+    return required <= bytes && bytes <= profile.uniform_buffer_max_range ? exponent : 0;
++    if (!size || size > 65536 || !alignment || (alignment & (alignment - 1)) || alignment > 256) return 0;
++    if (sharp.base_address & (alignment - 1)) return 0;
++    const u8 exponent = size <= 4096 ? 12 : 16;
++    if (candidate != 1 && exponent != candidate) return 0;
++    return (1u << exponent) <= profile.uniform_buffer_max_range ? exponent : 0;
++}
++
++inline u8 UniformBufferSizeLog2(const Profile& profile, const Info& info,
++                               const BufferResource& desc, AmdGpu::Buffer sharp, u32 index) {
++    const auto candidate = UniformCandidate131(profile, info, desc, index);
++    return candidate ? UniformClass131(profile, sharp, candidate) : 0;
 +}
 +
  } // namespace Shader
 diff --git a/gpu/shadps4/shader_recompiler/profile.h b/gpu/shadps4/shader_recompiler/profile.h
-index 9d64a35..0d62180 100644
+index 9d64a356..33fa6ac7 100644
 --- a/gpu/shadps4/shader_recompiler/profile.h
 +++ b/gpu/shadps4/shader_recompiler/profile.h
-@@ -14,6 +14,10 @@ struct Profile {
+@@ -3,6 +3,8 @@
+
+ #pragma once
+
++#include <array>
++
+ #include "common/types.h"
+
+ namespace Shader {
+@@ -14,6 +16,13 @@ struct Profile {
      u32 supported_spirv{0x00010000};
      u32 subgroup_size{};
      u32 sparse_page_shift{};
@@ -148,17 +282,31 @@ index 9d64a35..0d62180 100644
 +    u32 uniform_buffer_alignment{};
 +    u32 uniform_buffer_slots{};
 +    u8 uniform_buffer_level{};
++    bool uniform_adreno840{};
++    // Recipe seeding compares profiles across sibling cache directories.
++    std::array<char, 64> gow_cache_identity{};
      bool support_int8{};
      bool support_int16{};
      bool support_int64{};
 diff --git a/gpu/shadps4/shader_recompiler/specialization.h b/gpu/shadps4/shader_recompiler/specialization.h
-index 0769a45..eab6652 100644
+index 0769a45a..4f47fc51 100644
 --- a/gpu/shadps4/shader_recompiler/specialization.h
 +++ b/gpu/shadps4/shader_recompiler/specialization.h
-@@ -30,11 +30,13 @@ struct BufferSpecialization {
+@@ -4,6 +4,8 @@
+ #pragma once
+
+ #include <bitset>
++#include <cstring>
++#include <type_traits>
+
+ #include "common/types.h"
+ #include "shader_recompiler/backend/bindings.h"
+@@ -30,11 +32,15 @@ struct BufferSpecialization {
      u32 num_format : 4;
      u32 index_stride : 2;
      u32 element_size : 2;
++    // 0 = storage, 1 = both classes, 12/16 = one fixed class.
++    u8 uniform_candidate{};
 +    u8 uniform_buffer_size_log2{};
      AmdGpu::CompMapping dst_select{};
      AmdGpu::NumberConversion num_conversion{};
@@ -170,35 +318,108 @@ index 0769a45..eab6652 100644
                 swizzle_enable == other.swizzle_enable && add_tid_enable == other.add_tid_enable &&
                 (!is_formatted ||
                  (data_format == other.data_format && num_format == other.num_format &&
-@@ -133,7 +135,7 @@ struct StageSpecialization {
+@@ -129,18 +135,57 @@ struct StageSpecialization {
+         spec.force_degamma = sharp.force_degamma;
+     }
+
++    static void VertexFields131(VsAttribSpecialization& spec, const auto& desc,
++                                AmdGpu::Buffer sharp, const RuntimeInfo& runtime_info) {
++        using InstanceIdType = Shader::Gcn::VertexAttribute::InstanceIdType;
++        if (const auto step_rate = desc.GetStepRate();
++            step_rate != InstanceIdType::None) {
++            spec.divisor = step_rate == InstanceIdType::OverStepRate0
++                               ? runtime_info.sw.vs.step_rate_0
++                               : (step_rate == InstanceIdType::OverStepRate1
++                                      ? runtime_info.sw.vs.step_rate_1
++                                      : 1);
++        }
++        spec.num_class = AmdGpu::GetNumberClass(sharp.GetNumberFmt());
++        spec.dst_select = sharp.DstSelect();
++    }
++
++    bool MatchesFetch131(const Info& current, const RuntimeInfo& rt) const {
++        if (!current.has_fetch_shader) return !fetch_shader_data && vs_attribs.empty();
++        if (current.sw_stage != SwStage::Vertex || !fetch_shader_data) return false;
++        const auto* live = Gcn::CachedFetch131(current);
++        const auto& old = *fetch_shader_data;
++        if (!live || live->vertex_offset_sgpr != old.vertex_offset_sgpr ||
++            live->instance_offset_sgpr != old.instance_offset_sgpr ||
++            live->attributes.size() != old.attributes.size() ||
++            live->attributes.size() != vs_attribs.size()) return false;
++        // Also compare typed overrides and inst_offset, omitted by operator==.
++        static_assert(std::has_unique_object_representations_v<Gcn::VertexAttribute>);
++        if (!live->attributes.empty() &&
++            std::memcmp(live->attributes.data(), old.attributes.data(),
++                        live->attributes.size() * sizeof(Gcn::VertexAttribute))) return false;
++        for (size_t i = 0; i < vs_attribs.size(); ++i) {
++            const auto& attr = live->attributes[i];
++            VsAttribSpecialization value{};
++            const auto sharp = attr.GetSharp(current);
++            if (sharp) VertexFields131(value, attr, sharp, rt);
++            if (value != vs_attribs[i]) return false;
++        }
++        return true;
++    }
++
+     // Only accept the very same program with the same bound slots. The
      // normal search handles changes in presence and its asymmetric rules
      // for unbound descriptors, including the no-bindings case.
      bool MatchesBound120(const Info& current, const RuntimeInfo& rt,
 -                         const Backend::Bindings& bindings) const {
 +                         const Backend::Bindings& bindings, const Profile& profile) const {
          if (info != &current || (current.sw_stage != SwStage::Fragment &&
-                                  current.sw_stage != SwStage::Compute) ||
-             current.has_fetch_shader || fetch_shader_data || !vs_attribs.empty() ||
-@@ -150,6 +152,7 @@ struct StageSpecialization {
+-                                 current.sw_stage != SwStage::Compute) ||
+-            current.has_fetch_shader || fetch_shader_data || !vs_attribs.empty() ||
++                                 current.sw_stage != SwStage::Compute &&
++                                 current.sw_stage != SwStage::Vertex) ||
+             !current.fmasks.empty() || !fmasks.empty() || runtime_info != rt || start != bindings ||
+             buffers.size() != current.buffers.size() || images.size() != current.images.size() ||
+             samplers.size() != current.samplers.size() ||
+-            buffers.size() + images.size() > MaxStageResources) {
++            buffers.size() + images.size() > MaxStageResources || !MatchesFetch131(current, rt)) {
+             return false;
+         }
+         for (size_t i = 0; i < buffers.size(); ++i) {
+@@ -150,6 +195,9 @@ struct StageSpecialization {
              if (!sharp) continue;
              BufferSpecialization value{};
              BufferFields120(value, desc, sharp);
-+            value.uniform_buffer_size_log2 = UniformBufferSizeLog2(profile, current, desc, sharp, i);
++            if (buffers[i].uniform_candidate) {
++                value.uniform_buffer_size_log2 = UniformClass131(profile, sharp, buffers[i].uniform_candidate);
++            }
              if (value != buffers[i]) return false;
          }
          for (size_t i = 0; i < images.size(); ++i) {
-@@ -193,8 +196,9 @@ struct StageSpecialization {
+@@ -179,22 +227,16 @@ struct StageSpecialization {
+             // Specialize shader on VS input number types to follow spec.
+             ForEachSharp(vs_attribs, fetch_shader_data->attributes,
+                          [this](auto& spec, const auto& desc, AmdGpu::Buffer sharp) {
+-                             using InstanceIdType = Shader::Gcn::VertexAttribute::InstanceIdType;
+-                             if (const auto step_rate = desc.GetStepRate();
+-                                 step_rate != InstanceIdType::None) {
+-                                 spec.divisor = step_rate == InstanceIdType::OverStepRate0
+-                                                    ? runtime_info.sw.vs.step_rate_0
+-                                                    : (step_rate == InstanceIdType::OverStepRate1
+-                                                           ? runtime_info.sw.vs.step_rate_1
+-                                                           : 1);
+-                             }
+-                             spec.num_class = AmdGpu::GetNumberClass(sharp.GetNumberFmt());
+-                             spec.dst_select = sharp.DstSelect();
++                             VertexFields131(spec, desc, sharp, runtime_info);
                           });
          }
          u32 binding{};
 -        ForEachSharp(binding, buffers, info->buffers, [](auto& spec, const auto& desc, auto sharp) {
 +        ForEachSharp(binding, buffers, info->buffers, [&](auto& spec, const auto& desc, auto sharp) {
              BufferFields120(spec,desc,sharp);
-+            spec.uniform_buffer_size_log2 = UniformBufferSizeLog2(profile_, *info, desc, sharp, binding - 1);
++            spec.uniform_candidate = UniformCandidate131(profile_, *info, desc, binding - 1);
++            if (spec.uniform_candidate) {
++                spec.uniform_buffer_size_log2 = UniformClass131(profile_, sharp, spec.uniform_candidate);
++            }
          });
          ForEachSharp(binding, images, info->images, [this](auto& spec, const auto& desc, auto sharp) {
              ImageFields120(spec,desc,sharp,*info);
-@@ -280,6 +284,9 @@ struct StageSpecialization {
+@@ -280,6 +322,9 @@ struct StageSpecialization {
 
          u32 binding{};
          for (u32 i = 0; i < buffers.size(); i++) {
@@ -209,7 +430,7 @@ index 0769a45..eab6652 100644
                  return false;
              }
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
-index 6b9039d..2cdcdf4 100644
+index 6b9039d6..2cdcdf42 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
 @@ -60,7 +60,23 @@ GraphicsPipeline::GraphicsPipeline(
@@ -266,7 +487,7 @@ index 6b9039d..2cdcdf4 100644
                  .stageFlags = stage_bit,
              });
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h
-index 229aabc..698b7bf 100644
+index 229aabc9..698b7bf4 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h
 @@ -81,6 +81,7 @@ public:
@@ -302,7 +523,7 @@ index 229aabc..698b7bf 100644
      vk::UniquePipeline square_pipeline, single59;
  };
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_instance.h b/gpu/shadps4/video_core/renderer_vulkan/vk_instance.h
-index f14e493..7e4d68d 100644
+index f14e493d..7e4d68d8 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_instance.h
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_instance.h
 @@ -3,6 +3,7 @@
@@ -334,10 +555,10 @@ index f14e493..7e4d68d 100644
      vk::DeviceSize StorageMinAlignment() const {
          return properties.limits.minStorageBufferOffsetAlignment;
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
-index 4116025..e1874f7 100644
+index 4116025d..6c3630dd 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
-@@ -477,6 +477,20 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
+@@ -477,6 +477,23 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
        desc_heap{instance, scheduler.GetWorkSemaphore(), DescriptorHeapSizes} {
      sel.regs = &liverpool->regs;
      const auto& vk12_props = instance.GetVk12Properties();
@@ -352,13 +573,16 @@ index 4116025..e1874f7 100644
 +            uniform_buffer_level = static_cast<u8>(level[0] - '0');
 +        }
 +    }
-+    std::printf("GOW130 Turnip uniform buffers: level=%u (0=off, 1=vertex, 2=vertex+fragment)\n",
-+                unsigned(uniform_buffer_level));
++    std::fprintf(stderr, "GOW131 UBO level=%u driver=%u layout=%u slots=%u max=%u align=%llu\n",
++                 unsigned(uniform_buffer_level), unsigned(instance.GetDriverID()),
++                 unsigned(instance.HasStandardUniformBufferLayout()), instance.MaxGraphicsUniformBufferSlots(),
++                 instance.MaxUniformBufferRange(), static_cast<unsigned long long>(
++                     std::max(instance.UniformMinAlignment(), instance.StorageMinAlignment())));
 +#endif
      profile = Shader::Profile{
          .max_viewport_width = instance.GetMaxViewportWidth(),
          .max_viewport_height = instance.GetMaxViewportHeight(),
-@@ -484,6 +498,15 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
+@@ -484,6 +501,22 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
          .supported_spirv = SpirvVersion1_6,
          .subgroup_size = instance.SubgroupSize(),
          .sparse_page_shift = sparse_page_shift,
@@ -371,10 +595,32 @@ index 4116025..e1874f7 100644
 +                                        : 0,
 +        .uniform_buffer_slots = uniform_buffer_level ? instance.MaxGraphicsUniformBufferSlots() : 0,
 +        .uniform_buffer_level = uniform_buffer_level,
++        .uniform_adreno840 = uniform_buffer_level && instance.GetModelName().find("840") != std::string_view::npos,
++        .gow_cache_identity = [] {
++            std::array<char,64> id{};
++            if (const auto* key = std::getenv("GOW131_CACHE_ID"); key && std::strlen(key)==id.size())
++                std::memcpy(id.data(),key,id.size());
++            return id;
++        }(),
          .support_int8 = instance.IsShaderInt8Supported(),
          .support_int16 = instance.IsShaderInt16Supported(),
          .support_int64 = instance.IsShaderInt64Supported(),
-@@ -1522,7 +1545,7 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage
+@@ -1250,7 +1283,7 @@ bool PipelineCache::RefreshGraphicsStages(PipelineSelection& sel) {
+             return false;
+         }
+         if (fetch_shader_) {
+-            sel.fetch_shader = fetch_shader_;
++            sel.fetch_shader = std::move(fetch_shader_);
+         }
+         return true;
+     };
+@@ -1518,11 +1551,12 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage
+     static const bool direct120 = std::getenv("GOW2018_REQUIRE_PIPELINES") &&
+                                   !std::getenv("GOW120_FULL_LOOKUP");
+     if (direct120 && !compile_async && program->last_used < program->modules.size() &&
+-        (info.sw_stage == Shader::SwStage::Fragment || info.sw_stage == Shader::SwStage::Compute)) {
++        (info.sw_stage == Shader::SwStage::Fragment || info.sw_stage == Shader::SwStage::Compute ||
++         info.sw_stage == Shader::SwStage::Vertex)) {
          const auto& last = program->modules[program->last_used];
          if (program->direct_cooldown) {
              --program->direct_cooldown;
@@ -384,7 +630,7 @@ index 4116025..e1874f7 100644
              info.AddBindings(binding);
              return std::make_tuple(&info, last.module, last.spec.fetch_shader_data,
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
-index 8cabf22..7c17470 100644
+index 8cabf22c..2e1fa865 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
 @@ -40,12 +40,12 @@ namespace Serialization {
@@ -398,8 +644,8 @@ index 8cabf22..7c17470 100644
  }
 -static constexpr u32 ShaderMetaVersion = 10u; // gow3: ImageResource::needs_native
 -static constexpr u32 PipelineKeyVersion = 11u; // gow3: Info layout (ImageResource::needs_native)
-+static constexpr u32 ShaderMetaVersion = 11u; // R130 buffer specialization
-+static constexpr u32 PipelineKeyVersion = 12u; // R130 graphics UBO masks
++static constexpr u32 ShaderMetaVersion = 12u; // R130 buffer specialization
++static constexpr u32 PipelineKeyVersion = 13u; // R130 graphics UBO masks
  } // namespace Serialization
 
  #include "gow59_vertex.h"
@@ -419,8 +665,18 @@ index 8cabf22..7c17470 100644
      return true;
  }
 
+@@ -913,6 +915,9 @@ bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage,
+             Gow59V::note(vk::Device(instance.GetDevice()), module, program->info.pgm_hash, spv);
+         }
+     }
++    // Additional cached permutations were decoded into a temporary Program.
++    // Keep the identity used by MatchesBound120 alive after deserialization.
++    spec.info = &it_pgm.value()->info;
+     it_pgm.value()->InsertPermut(module, std::move(spec), perm_idx);
+
+     sel.infos[stage] = &it_pgm.value()->info;
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
-index 22ebd5b..ac3b15d 100644
+index 22ebd5b4..b6fb6152 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
 @@ -2416,6 +2416,11 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
@@ -464,7 +720,7 @@ index 22ebd5b..ac3b15d 100644
      }
      bound_images.clear();
      bound_buffers.clear();
-@@ -2961,12 +2968,21 @@ bool Rasterizer::IsComputeImageClear(const Pipeline* pipeline) {
+@@ -2961,12 +2968,20 @@ bool Rasterizer::IsComputeImageClear(const Pipeline* pipeline) {
      return true;
  }
 
@@ -473,13 +729,12 @@ index 22ebd5b..ac3b15d 100644
                               Shader::Backend::Bindings& binding,
                               Shader::PushData& push_data, u32& write_index) {
      const u64 alignment = instance.StorageMinAlignment();
-+    if (uniform_mask) {
-+        static thread_local u64 bound130[2]{};
-+        auto& count = bound130[stage.sw_stage == Shader::SwStage::Fragment];
-+        if (++count == 1 || count % 131072 == 0)
-+            std::fprintf(stderr, "GOW130 UBO stage=%s mask=%04x binds=%llu\n",
-+                         stage.sw_stage == Shader::SwStage::Fragment ? "FS" : "VS",
-+                         unsigned(uniform_mask), (unsigned long long)count);
++    if (stage.sw_stage == Shader::SwStage::Vertex || stage.sw_stage == Shader::SwStage::Fragment) {
++        const bool fs = stage.sw_stage == Shader::SwStage::Fragment;
++        auto& stat = ubo131[fs];
++        ++stat.stages;
++        stat.slots += stage.buffers.size();
++        stat.uniform += std::popcount(uniform_mask);
 +    }
      for (u32 buffer_index = 0; buffer_index < stage.buffers.size(); ++buffer_index) {
          const auto& desc = stage.buffers[buffer_index];
@@ -487,7 +742,7 @@ index 22ebd5b..ac3b15d 100644
          const RingBinding* ring = num_ring_stages ? FindRingBinding(stage, buffer_index) : nullptr;
          if (ring) {
              // Copied by the GPU command thread into the constant ring (read-only).
-@@ -3106,7 +3122,9 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
+@@ -3106,7 +3121,9 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
                  if (buffer_cache.LightingMask() &&
                      buffer_cache.LightingSlot(stage.pgm_hash, buffer_index, desc.is_written))
                      buffer_cache.TagLighting(stage.pgm_hash, vsharp.base_address, size);
@@ -498,7 +753,7 @@ index 22ebd5b..ac3b15d 100644
                  const u64 adjust = offset - offset_aligned;
                  if (adjust % 4 != 0) {
                      LOG_WARNING(Render_Vulkan, "Buffer binding in shader {:#x} isn't dword aligned",
-@@ -3128,7 +3146,8 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
+@@ -3128,7 +3145,8 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
          set_write.dstBinding = binding.unified++;
          set_write.dstArrayElement = 0;
          set_write.descriptorCount = 1;
@@ -508,8 +763,27 @@ index 22ebd5b..ac3b15d 100644
          set_write.pBufferInfo = &buffer_infos.back();
          ++binding.buffer;
      }
+@@ -4718,6 +4736,18 @@ void Rasterizer::MarkPass(const GraphicsPipeline* pipeline, const RenderState& s
+
+ void Rasterizer::NoteFrameStart() {
+     predication.NewFrame92();
++    static thread_local u32 interval131{};
++    if (++interval131 == 120) {
++        interval131 = 0;
++        const auto report = [](const char* stage, const UboStats131& t) {
++            std::fprintf(stderr, "GOW131 descriptor stage=%s frames=120 stages=%llu buffers=%llu ubo=%llu\n",
++                         stage, (unsigned long long)t.stages, (unsigned long long)t.slots,
++                         (unsigned long long)t.uniform);
++        };
++        report("VS",ubo131[0]);
++        report("FS",ubo131[1]);
++        ubo131 = {};
++    }
+     static thread_local unsigned frame93{};
+     if ((++frame93 % 120)==0) {
+         const auto& t=Gow93::stats;
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
-index 1c77fa3..33d899d 100644
+index 1c77fa3e..7d369976 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
 @@ -266,7 +266,7 @@ private:
@@ -521,3 +795,12 @@ index 1c77fa3..33d899d 100644
                       Shader::Backend::Bindings& binding,
                       Shader::PushData& push_data, u32& write_index);
      /// `on_helper`: run by the texture binding helper; out-of-date images are not refreshed.
+@@ -314,6 +314,8 @@ private:
+     static void JoinBindHelper(void* rasterizer);
+
+     /// Display pass: counts the frame (Gow3Stats::gpu_frames) and, with GOW3_BUFFER_STATS, the lag.
++    struct UboStats131 { u64 stages{}, slots{}, uniform{}; };
++    std::array<UboStats131, 2> ubo131{};
+     void NoteFrameStart();
+     /// Without an upscaler: the display buffer of the last NoteFrameStart (HUD draws go there too).
+     VAddr last_display_buffer = 0;

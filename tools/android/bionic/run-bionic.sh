@@ -171,10 +171,11 @@ if [ "$action" = game ] || [ "$action" = precompile ]; then
     fi
     # Old native pipelines were compiled without the resolution-specific fixes.
     case "$selection" in 360p|540p) identity="$identity-viewport129" ;; esac
-    identity="$identity-gow130-ubo${GOW3_UBO:-2}"
+    identity="$identity-gow131-ubo${GOW3_UBO:-2}"
     key=$(printf '%s\n' "$identity" "${selection:-720p}" "${resolution:-720p}" "${GOW3_OUTPUT_RES:-native}" "${level:-0}" | sha256sum)
     key=${key%% *}
     [ "${#key}" = 64 ] || exit 2
+    export GOW131_CACHE_ID="$key"
     root106="$files/gpu-r106/$key"
     export GOW3_GPU_USER_DIR="$root106/runtime" MESA_SHADER_CACHE_DIR="$root106/mesa"
     mkdir -p "$GOW3_GPU_USER_DIR" "$MESA_SHADER_CACHE_DIR"

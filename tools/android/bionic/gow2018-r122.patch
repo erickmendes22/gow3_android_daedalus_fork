@@ -90,7 +90,7 @@
 --- a/gpu/shadps4/video_core/renderer_vulkan/gow2018_fsr.inc
 +++ b/gpu/shadps4/video_core/renderer_vulkan/gow2018_fsr.inc
 @@ -411,11 +411,21 @@
-         mark109(3,"FSR109 output transition and capture");
+         else mark109(3,"FSR109 output transition and capture");
          // Format conversion only, never scale twice. Preserve 10-bit encoded
          // color for the guest HUD and the presenter's existing sRGB decode.
 -        barrier(output,general,vk::ImageLayout::eTransferSrcOptimal,vk::AccessFlagBits2::eTransferRead);
@@ -105,7 +105,7 @@
 +        }
          out.capture106 = Capture106::Save(instance,scheduler,cmd,output,vk::ImageLayout::eTransferSrcOptimal,
              vk::Format::eR16G16B16A16Sfloat,ow,oh,true,gsr129 ? "gsr2" : "fsr31",info.frameId+1) ? info.frameId+1 : 0;
-         mark109(4,"FSR109 FP16 to display");
+         if (!gsr129) mark109(4,"FSR109 FP16 to display");
 -        barrier(display,undefined,vk::ImageLayout::eTransferDstOptimal,vk::AccessFlagBits2::eTransferWrite);
 +        if (capture112) {
 +            barrier(display,undefined,vk::ImageLayout::eTransferDstOptimal,vk::AccessFlagBits2::eTransferWrite);

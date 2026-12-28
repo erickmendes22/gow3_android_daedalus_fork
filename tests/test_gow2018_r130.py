@@ -43,9 +43,9 @@ class R130(unittest.TestCase):
             overlay(Path(tmp))
             shader = Path(tmp) / "gpu/shadps4/shader_recompiler"
             info = (shader / "info.h").read_text()
-            classify = info[info.index("inline u8 UniformBufferSizeLog2"):].split("\n} // namespace Shader")[0]
+            classify = info[info.index("inline u8 UniformCandidate131"):].split("\n} // namespace Shader")[0]
             spec = (shader / "specialization.h").read_text()
-            self.assertEqual(spec.count("= UniformBufferSizeLog2("), 2)
+            self.assertEqual(spec.count("= UniformClass131("), 2)
             self.assertIn("uniform_buffer_size_log2 != other.buffers[i]", spec)
             vk = Path(tmp) / VK.relative_to(ROOT)
             cache = (vk / "vk_pipeline_serialization.cpp").read_text()
@@ -55,6 +55,7 @@ class R130(unittest.TestCase):
                 self.assertIn("uniform ? vk::DescriptorType::eUniformBuffer", (vk / name).read_text())
         execute(r"""
 #include <cassert>
+#include <initializer_list>
 #include <cstdint>
 using u8=uint8_t; using u32=uint32_t; using u64=uint64_t;
 enum class SwStage {Vertex, Fragment, Compute};
@@ -64,18 +65,30 @@ bool True(unsigned x) {return x!=0;}
 enum class BufferType { Guest, Other };
 struct BufferResource { BufferType buffer_type=BufferType::Guest;
     bool is_written=false, is_formatted=false; unsigned used_types=IR::Type::U32; };
-namespace AmdGpu { struct Buffer { u64 size=64,base_address=1;
+namespace AmdGpu { struct Buffer { u64 num_records=64,base_address=256; u32 stride=0; u32 GetStride()const{return stride;}
     explicit operator bool()const{return base_address!=0;}
-    u64 GetSize()const{return size;} }; }
+    u64 GetSize()const{return num_records;} }; }
 struct Profile {u32 uniform_buffer_level=2, uniform_buffer_slots=12,
-    uniform_buffer_alignment=256, uniform_buffer_max_range=65536;};
+    uniform_buffer_alignment=256, uniform_buffer_max_range=65536; bool uniform_adreno840=false;};
 """ + classify + r"""
 int main() {
     Info i; Profile p; BufferResource b; AmdGpu::Buffer s;
     auto test=[&](unsigned idx=0){return UniformBufferSizeLog2(p,i,b,s,idx);};
-    for(s.size=0;s.size<=65537;++s.size)
-        assert(test()==(!s.size||s.size>65281?0:s.size<=3841?12:16));
-    s.size=4096; p.uniform_buffer_max_range=16384; assert(!test());
+    for(s.num_records=0;s.num_records<=65537;++s.num_records)
+        assert(test()==(!s.num_records||s.num_records>65536?0:s.num_records<=4096?12:16));
+    s.num_records=0x40000001; s.stride=4; assert(!test());
+    s={}; p.uniform_buffer_alignment=3; assert(!test()); p={};
+    s.num_records=4096; p.uniform_buffer_max_range=16384; assert(test()==12);
+    s.num_records=4097; assert(!test());
+    s.num_records=4096;
+    for (unsigned a : {4u,16u,64u,256u}) {
+        p.uniform_buffer_alignment=a;
+        for(unsigned off=0;off<256;++off){
+            s.base_address=256+off;
+            assert(test()==(off%a==0?12:0));
+        }
+    }
+    s.base_address=256;
     p.uniform_buffer_alignment=1; assert(test()==12);
     p.uniform_buffer_alignment=512; assert(!test());
     p={}; s={}; assert(test(11)==12 && !test(12));
@@ -92,7 +105,18 @@ int main() {
     b={}; i.sw_stage=SwStage::Compute; assert(!test());
     i={}; i.pgm_hash=0xa78f6982; assert(!test());
     i.pgm_hash=0xc313f335; assert(!test());
-    i={}; s.base_address=0; assert(!test());
+    i.pgm_hash=0x43139654; assert(!test());
+    i.pgm_hash=0x5f895df0; assert(!test());
+    i.pgm_hash=0x02cd57bb; assert(test()==12);
+    p.uniform_adreno840=true;
+    assert(!test());
+    i.pgm_hash=0xd81b9b00;
+    assert(test(4)==12 && !test(5));
+    s.num_records=4097; assert(!test(4));
+    i.sw_stage=SwStage::Fragment; i.pgm_hash=0xd2a7adbc;
+    assert(test()==16 && !test(1));
+    s.num_records=4096; assert(!test());
+    p={}; i={}; s.base_address=0; assert(!test());
 }
 """)
 
@@ -122,6 +146,7 @@ int main() {
 #include <atomic>
 #include <thread>
 #include <cassert>
+#include <initializer_list>
 #include <cstdint>
 #include <utility>
 using u64=uint64_t;
@@ -133,12 +158,12 @@ using enum vk::Result;
 struct Semaphore {
     std::atomic<u64> gpu_tick{0};
     bool IsFree(u64 t){return gpu_tick.load()>=t;}
-    struct {int x; int& get(){return x;}} semaphore;
+    struct {int x; int operator*()const{return x;} int& get(){return x;}} semaphore;
     struct Device {
         int reads=0, waits=0; bool lost=false;
         Device& GetDevice(){return *this;}
         auto getSemaphoreCounterValue(int){++reads;return std::pair{eSuccess,2u};}
-        auto waitSemaphores(vk::SemaphoreWaitInfo*,int){
+        auto waitSemaphores(const vk::SemaphoreWaitInfo*,int){
             ++waits; return lost?eError:waits==1?eTimeout:eSuccess;
         }
     } instance;

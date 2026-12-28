@@ -192,7 +192,13 @@ diff --git a/gpu/shadps4/video_core/amdgpu/liverpool.cpp b/gpu/shadps4/video_cor
 +        // All other memory operations retain the original synchronization.
 +        static const bool labels = EmulatorSettingsImpl::Flag("GOW2018_LABELS", false);
 +        static const bool indirect = EmulatorSettingsImpl::Flag("GOW2018_IB", false);
-+        const bool busy = rasterizer && !rasterizer->DrawPipeIdle();
++        // No consumer cursor read for packets whose pre-switch is a no-op.
++        // WaitRegMem still performs its own ordered read below.
++        const bool inspect = opcode != PM4ItOpcode::Nop && opcode != PM4ItOpcode::AcquireMem &&
++            opcode != PM4ItOpcode::EventWrite && opcode != PM4ItOpcode::SetQueueReg &&
++            opcode != PM4ItOpcode::DispatchDirect && opcode != PM4ItOpcode::DispatchIndirect &&
++            opcode != PM4ItOpcode::WaitRegMem;
++        const bool busy = inspect && rasterizer && !rasterizer->DrawPipeIdle();
 +        bool queued_label = false;
 +        if (opcode == PM4ItOpcode::ReleaseMem && labels) {
 +            if (!busy) GowGraphicsLog::labelIdle.fetch_add(1, std::memory_order_relaxed);
