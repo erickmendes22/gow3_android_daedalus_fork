@@ -590,3 +590,206 @@ index 574925f..1aa2750 100644
  };
  
  } // namespace Vulkan
+diff --git a/gpu/shadps4/video_core/texture_cache/image.cpp b/gpu/shadps4/video_core/texture_cache/image.cpp
+index 24855e4..00c1c3e 100644
+--- a/gpu/shadps4/video_core/texture_cache/image.cpp
++++ b/gpu/shadps4/video_core/texture_cache/image.cpp
+@@ -248,8 +248,61 @@ void UniqueImage::Create(const vk::ImageCreateInfo& image_ci, bool optional) {
+     size_bytes = alloc_info.size;
+ }
+ 
++// Never consume a speculative image for a different layout or extension chain.
++template<class CI>
++static bool Match138(const CI& a, const CI& b) {
++    return !a.pNext && !b.pNext && !a.queueFamilyIndexCount && !b.queueFamilyIndexCount &&
++        a.sType == b.sType && a.flags == b.flags && a.imageType == b.imageType &&
++        a.format == b.format && a.extent.width == b.extent.width &&
++        a.extent.height == b.extent.height && a.extent.depth == b.extent.depth &&
++        a.mipLevels == b.mipLevels && a.arrayLayers == b.arrayLayers &&
++        a.samples == b.samples && a.tiling == b.tiling && a.usage == b.usage &&
++        a.sharingMode == b.sharingMode && a.initialLayout == b.initialLayout;
++}
++
++void UniqueImage::Prepare138(const Vulkan::Instance& instance, bool depth) {
++    const auto fmt = depth ? vk::Format::eD32Sfloat : vk::Format::eR32Sfloat;
++    vk::ImageUsageFlags usage = vk::ImageUsageFlagBits::eTransferSrc |
++        vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled;
++    if (depth) {
++        usage |= vk::ImageUsageFlagBits::eDepthStencilAttachment;
++    } else {
++        usage |= vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eStorage;
++        if (instance.IsAttachmentFeedbackLoopLayoutSupported())
++            usage |= vk::ImageUsageFlagBits::eAttachmentFeedbackLoopEXT;
++    }
++    const auto flags = vk::ImageCreateFlagBits::eMutableFormat | vk::ImageCreateFlagBits::eExtendedUsage;
++    vk::PhysicalDeviceImageFormatInfo2 query{
++        .format=fmt, .type=vk::ImageType::e2D, .tiling=vk::ImageTiling::eOptimal,
++        .usage=usage, .flags=flags};
++    const auto props = instance.GetPhysicalDevice().getImageFormatProperties2(query);
++    if (props.result != vk::Result::eSuccess) return;
++    const auto& limits = props.value.imageFormatProperties;
++    if (limits.maxExtent.width < 8192 || limits.maxExtent.height < 4096 ||
++        !(limits.sampleCounts & vk::SampleCountFlagBits::e1) ||
++        limits.maxResourceSize < (128ull << 20)) return;
++    image_ci = vk::ImageCreateInfo{
++        .flags=flags, .imageType=vk::ImageType::e2D, .format=fmt,
++        .extent={.width=8192, .height=4096, .depth=1}, .mipLevels=1, .arrayLayers=1,
++        .samples=vk::SampleCountFlagBits::e1, .tiling=vk::ImageTiling::eOptimal,
++        .usage=usage, .initialLayout=vk::ImageLayout::eUndefined};
++    const VmaAllocationCreateInfo policy{
++        .flags=VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT,
++        .usage=VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
++    const auto ci = static_cast<VkImageCreateInfo>(image_ci);
++    VkImage raw{};
++    VmaAllocationInfo allocation_info{};
++    allocator = instance.GetAllocator();
++    device = instance.GetDevice();
++    // No dedicated retry outside budget for an optional allocation.
++    if (vmaCreateImage(allocator, &ci, &policy, &raw, &allocation, &allocation_info) == VK_SUCCESS) {
++        image = vk::Image{raw};
++        size_bytes = allocation_info.size;
++    }
++}
++
+ Image::Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime_,
+-             Common::SlotVector<ImageView>& slot_image_views_, const ImageInfo& info_, bool optional)
++             Common::SlotVector<ImageView>& slot_image_views_, const ImageInfo& info_, bool optional, UniqueImage* warm138)
+     : guest_begin{info_.guest_address}, guest_end{info_.guest_address + info_.guest_size},
+       info{info_}, runtime{&runtime_}, slot_image_views{&slot_image_views_} {
+     Gow3Stats::Timer timer{Gow3Stats::t_image_create};
+@@ -336,7 +389,19 @@ Image::Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime_,
+     backing->image = UniqueImage{instance.GetDevice(), instance.GetAllocator()};
+     if (!info.props.is_block && !info.props.is_depth && info.num_samples == 1)
+         image_ci.pNext = List54(instance, image_ci);
+-    backing->image.Create(image_ci,optional);
++    if (warm138 && image_ci.extent.width == 8192 && image_ci.extent.height == 4096) {
++        auto& ready = warm138[info.props.is_depth ? 1 : 0];
++        if (ready && ready.allocator == instance.GetAllocator() &&
++            Match138(ready.image_ci, image_ci)) {
++            const auto bytes = ready.size_bytes;
++            backing->image = std::move(ready);
++            backing->image.size_bytes = bytes;
++            std::fprintf(stderr, "GOW138 preallocated image used format=%d\n", int(image_ci.format));
++        } else if (ready && ready.image_ci.format == image_ci.format) {
++            ready.Destroy();
++        }
++    }
++    if (!backing->image) backing->image.Create(image_ci,optional);
+     if(optional && !GetImage()) return;
+ 
+     Vulkan::SetObjectName(instance.GetDevice(), GetImage(),
+diff --git a/gpu/shadps4/video_core/texture_cache/image.h b/gpu/shadps4/video_core/texture_cache/image.h
+index 5145ff0..de818ce 100644
+--- a/gpu/shadps4/video_core/texture_cache/image.h
++++ b/gpu/shadps4/video_core/texture_cache/image.h
+@@ -66,6 +66,7 @@ struct UniqueImage {
+     void Create(const vk::ImageCreateInfo& image_ci, bool optional=false);
+ 
+     void Destroy();
++    void Prepare138(const Vulkan::Instance& instance, bool depth);
+ 
+     operator vk::Image() const {
+         return image;
+@@ -86,7 +87,8 @@ public:
+ 
+ struct Image {
+     explicit Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime,
+-                   Common::SlotVector<ImageView>& slot_image_views, const ImageInfo& info, bool optional=false);
++                   Common::SlotVector<ImageView>& slot_image_views, const ImageInfo& info, bool optional=false,
++                   UniqueImage* warm138=nullptr);
+     ~Image();
+ 
+     Image(const Image&) = delete;
+diff --git a/gpu/shadps4/video_core/texture_cache/texture_cache.cpp b/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
+index 73387f6..74e7bc6 100644
+--- a/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
++++ b/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
+@@ -5,6 +5,7 @@
+ #include <atomic>
+ #include <cstdio>
+ #include <cstdlib>
++#include <string_view>
+ #include "video_core/amdgpu/liverpool.h"
+ 
+ #include "gow3_toggles.h"
+@@ -74,6 +75,21 @@ TextureCache::TextureCache(const Vulkan::Instance& instance_, Vulkan::Scheduler&
+                 deferred_readbacks ? "enabled" : "disabled",
+                 stale_readbacks ? "; CPU reads use the previous frame's copy" : "");
+ 
++    const char* preset138 = std::getenv("GOW2018_FSR_PRESET");
++    const char* ram138 = std::getenv("GOW138_RAM_PROFILE");
++    if (std::getenv("GOW137_ORDERED") && std::getenv("GOW2018_GSR2") &&
++        preset138 && std::string_view(preset138) == "gsr720q" &&
++        ram138 && std::string_view(ram138) != "8" && instance.CanReportMemoryUsage()) {
++        u64 budget = 0;
++        const u64 used = instance.GetDeviceMemoryUsage(&budget);
++        if (budget > used && budget - used >= (4096ull << 20)) {
++            warm138[0].Prepare138(instance, false);
++            warm138[1].Prepare138(instance, true);
++            std::fprintf(stderr, "GOW138 preallocated images color=%d depth=%d\n",
++                         int(bool(warm138[0])), int(bool(warm138[1])));
++        }
++    }
++
+     u32 max_samplers = instance.GetMaxSamplerAllocationCount();
+     trigger_gc_samplers = max_samplers * 3 / 4;
+     pressure_gc_samplers = max_samplers * 7 / 8;
+@@ -744,7 +760,7 @@ ImageId TextureCache::ResolveDepthOverlap(const ImageInfo& requested_info, Bindi
+         auto new_info = requested_info;
+         new_info.resources = std::max(requested_info.resources, cache_image.info.resources);
+         new_info.UpdateSize();
+-        const auto new_image_id = slot_images.insert(instance, runtime, slot_image_views, new_info);
++        const auto new_image_id = slot_images.insert(instance, runtime, slot_image_views, new_info, false, &warm138[0]);
+         RegisterImage(new_image_id);
+ 
+         // Inherit image usage
+@@ -1038,7 +1054,7 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
+ }
+ 
+ ImageId TextureCache::ExpandImage(const ImageInfo& info, ImageId image_id) {
+-    const auto new_image_id = slot_images.insert(instance, runtime, slot_image_views, info);
++    const auto new_image_id = slot_images.insert(instance, runtime, slot_image_views, info, false, &warm138[0]);
+     RegisterImage(new_image_id);
+ 
+     auto& src_image = slot_images[image_id];
+@@ -1188,7 +1204,7 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
+     }
+     // Create and register a new image
+     if (!image_id) {
+-        image_id = slot_images.insert(instance, runtime, slot_image_views, info);
++        image_id = slot_images.insert(instance, runtime, slot_image_views, info, false, &warm138[0]);
+         RegisterImage(image_id);
+         if (diag) {
+             ++images_created;
+@@ -1359,7 +1375,7 @@ ImageView& TextureCache::FindDepthTarget(ImageId image_id, const ImageDesc& desc
+             info.guest_address = desc.info.stencil_addr;
+             info.guest_size = desc.info.stencil_size;
+             info.size = desc.info.size;
+-            stencil_id = slot_images.insert(instance, runtime, slot_image_views, info);
++            stencil_id = slot_images.insert(instance, runtime, slot_image_views, info, false, &warm138[0]);
+             RegisterImage(stencil_id);
+         }
+         Image& stencil_image = slot_images[stencil_id];
+@@ -1900,6 +1916,10 @@ void TextureCache::RunGarbageCollector() {
+     {
+         std::scoped_lock lock{mutex};
+         ApplyBackingWrites();
++        if ((warm138[0] || warm138[1]) &&
++            (gc_tick >= 4096 || (pressure_gc_memory && total_used_memory >= pressure_gc_memory * 3 / 4))) {
++            for (auto& entry : warm138) entry.Destroy();
++        }
+     }
+ 
+     GarbageCollectImages();
+diff --git a/gpu/shadps4/video_core/texture_cache/texture_cache.h b/gpu/shadps4/video_core/texture_cache/texture_cache.h
+index c42adcd..753ad05 100644
+--- a/gpu/shadps4/video_core/texture_cache/texture_cache.h
++++ b/gpu/shadps4/video_core/texture_cache/texture_cache.h
+@@ -463,6 +463,7 @@ private:
+     PageManager& tracker;
+     BlitHelper blit_helper;
+     TileManager tile_manager;
++    UniqueImage warm138[2]; // never submitted, moved once on exact descriptor match
+     Common::SlotVector<Image> slot_images;
+     Common::SlotVector<ImageView> slot_image_views;
+     tsl::robin_map<u64, Sampler> samplers;

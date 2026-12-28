@@ -21,6 +21,7 @@ For device isolation, setting GOW138_NO_BATCH, GOW138_NO_PARK or GOW138_NO_BACKO
 For automatic RAM selection and cold queue checks after layers.py, run
 
     python3 tests/r138/memory.py "$d"
+    python3 tests/r138/images.py "$d"
     g++ -std=c++20 -O2 -pthread -I"$d/candidate/gpu/shadps4/video_core/renderer_vulkan" tests/r138/stall.cpp -o "$d/stall"
     for p in 8 12 stock; do GOW138_RAM_PROFILE=$p "$d/stall" </dev/null; done
 
