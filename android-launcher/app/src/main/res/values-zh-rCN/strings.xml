@@ -191,10 +191,10 @@
     <string name="nav_mods">补丁</string>
     <string name="nav_settings">设置</string>
     <string name="param_render_resolution">输出分辨率</string>
-    <string name="gow_gsr720q">超高质量 · 960×540</string>
-    <string name="gow_gsr720p">性能 · 640×360</string>
-    <string name="gow_gsr1080q">质量 · 1280×720</string>
-    <string name="gow_gsr1080p">性能 · 960×540</string>
+    <string name="gow_gsr720q">超高质量</string>
+    <string name="gow_gsr720p">性能</string>
+    <string name="gow_gsr1080q">质量</string>
+    <string name="gow_gsr1080p">性能</string>
     <string name="display_mode">显示模式</string>
     <string name="normal_aspect">原始比例 · 16:9</string>
 </resources>

@@ -396,7 +396,7 @@ static void drop_range(uintptr_t start, uintptr_t end) {
  * for worker stacks. Reserve the active slice on the host as well. Its
  * active pages include offsets through 0x3e86000000 at startup. Place
  * these below the 39-bit ceiling, above the 64 GiB arena. The Bachata
- * fixed page occupies a separate slice inside this sparse reservation. */
+ * fixed page is reserved independently below the streaming aperture. */
 #define GOW_PRT_SIZE UINT64_C(0x7600000000)
 #define GOW_PRT_BASE UINT64_C(0x2100000000)
 #define GOW_HOST_END UINT64_C(0x6000000000)
@@ -407,8 +407,8 @@ static void drop_range(uintptr_t start, uintptr_t end) {
  * physical backing is committed until the guest installs each page.
  * Only the streaming interval and the exact fixed scratch range are
  * owned. Sparse gaps always require NOREPLACE. */
-#define GOW_FIXED_START UINT64_C(0x4880000000)
-#define GOW_FIXED_END   UINT64_C(0x4880010000)
+#define GOW_FIXED_START UINT64_C(0x3380000000)
+#define GOW_FIXED_END   UINT64_C(0x3380010000)
 static int fixed_owned;
 static void release_fixed(void) {
     if (fixed_owned) munmap((void*)GOW_FIXED_START,GOW_FIXED_END-GOW_FIXED_START);
@@ -432,8 +432,8 @@ static int prt_claim(uintptr_t start, uintptr_t end) {
 // exclusive guard end must extend past that tile (not stop at its start).
 // Keep the lower streaming band inside every accepted Android layout.
 // The guard must already own it when FEX and the Vulkan driver start.
-// R147: reserve the lower streaming bands too. Move the independent
-// 64 KiB boot page down by the same amount to preserve upper VA headroom.
+// R148: keep R147 as the smallest legal guard. Prefer the entire low
+// range starting at guest offset zero, with the boot page outside it.
 #define GOW_PRT_REQUIRED_LO UINT64_C(0x1100000000)
 #define GOW_PRT_REQUIRED_HI UINT64_C(0x4220000000)
 static int full_prt_window(uintptr_t lo, uintptr_t hi) {
@@ -451,14 +451,18 @@ void runtime_memory_reserve(void) {
         return;
     }
     fixed_owned=1;
-    // Reserve the entire active span before FEX or Vulkan can occupy it.
-    // Try a margin first, then the exact verified minimum; no incomplete
-    // fallback is accepted on Android. All pages are PROT_NONE/NORESERVE.
-    const uintptr_t ends[]={0x4300000000ULL,GOW_PRT_REQUIRED_HI};
-    for(unsigned w=0;w<sizeof(ends)/sizeof(ends[0]);++w) {
-        const uintptr_t lo=GOW_PRT_REQUIRED_LO,hi=ends[w];
-        const uintptr_t first=align_up(GOW_FIXED_END-lo,0x10000000ULL);
-        for(uintptr_t base=first;base+hi<=0x8000000000ULL;base+=0x10000000ULL) {
+    // Probe only before JIT/Vulkan startup. Keep the upper Android address
+    // space available to the linker. Do not replace or partially own a mapping.
+    const uintptr_t step=UINT64_C(0x10000000);
+    const uintptr_t first=align_up(GOW_FIXED_END,step);
+    const struct { uintptr_t lo,hi; } spans[]={
+        {0,UINT64_C(0x4600000000)}, {0,UINT64_C(0x4300000000)},
+        {0,GOW_PRT_REQUIRED_HI}, {UINT64_C(0x800000000),GOW_PRT_REQUIRED_HI},
+        {GOW_PRT_REQUIRED_LO,GOW_PRT_REQUIRED_HI},
+    };
+    for(size_t w=0;w<sizeof(spans)/sizeof(spans[0]);++w) {
+        const uintptr_t lo=spans[w].lo,hi=spans[w].hi;
+        for(uintptr_t base=first;base+hi<=0x8000000000ULL;base+=step) {
             uintptr_t start=base+lo, end=base+hi;
             if(!prt_claim(start,end)) continue;
             early_base=base; early_lo=lo; early_hi=hi;
@@ -508,7 +512,7 @@ static uintptr_t reserve_prt(uint64_t size, uint64_t alignment) {
         if (getenv("GOW3_ANDROID_PORT") && !full_prt_window(windows[w].lo,windows[w].hi))
             continue;
 #endif
-        if (!w && (align_up(early_base,alignment)!=early_base || overlaps(early_base,early_base+size,0))) {
+        if (!w && (align_up(early_base,alignment)!=early_base || overlaps(GOW_FIXED_START,early_base+size,0))) {
             munmap((void*)(early_base+early_lo),early_hi-early_lo);
             early_base=0;
             release_fixed();
@@ -522,7 +526,7 @@ static uintptr_t reserve_prt(uint64_t size, uint64_t alignment) {
             uintptr_t start=at+windows[w].lo, end=start+span;
             if (start<GOW_FIXED_END && end>GOW_FIXED_START) continue;
             const int boot=!w && fixed_owned;
-            if (boot && (at>=GOW_FIXED_START || start<=GOW_FIXED_END)) return 0;
+            if (boot && at<GOW_FIXED_END) return 0;
             void *want=(void*)start;
             void *got=!w ? want : mmap(want,span,PROT_NONE,
                 MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE|MAP_FIXED_NOREPLACE,-1,0);
@@ -532,11 +536,11 @@ static uintptr_t reserve_prt(uint64_t size, uint64_t alignment) {
                 continue;
             }
             if (!w) early_base=0;
-            size_t idx=vma_index(at), first_idx=idx, before=vma_count;
-            // Publish the two owned ranges without claiming the gap.
-            if ((boot && (vma_insert(idx++,(Vma){at,GOW_FIXED_START,KIND_RESERVED,0,0,GOW_SPARSE,{0}}) ||
-                          vma_insert(idx++,(Vma){GOW_FIXED_START,GOW_FIXED_END,KIND_RESERVED,0,0,GOW_GUARD,{0}}))) ||
-                vma_insert(idx++,(Vma){boot?GOW_FIXED_END:at,start,KIND_RESERVED,0,0,GOW_SPARSE,{0}}) ||
+            // Both reservations are ours. The gap between them is not.
+            // A full low guard must not publish a zero-sized sparse VMA.
+            size_t idx=vma_index(boot ? GOW_FIXED_START : at), first_idx=idx, before=vma_count;
+            if ((boot && vma_insert(idx++,(Vma){GOW_FIXED_START,GOW_FIXED_END,KIND_RESERVED,0,0,GOW_GUARD,{0}})) ||
+                (at<start && vma_insert(idx++,(Vma){at,start,KIND_RESERVED,0,0,GOW_SPARSE,{0}})) ||
                 vma_insert(idx++,(Vma){start,end,KIND_RESERVED,0,0,GOW_GUARD,{0}}) ||
                 vma_insert(idx,(Vma){end,at+size,KIND_RESERVED,0,0,GOW_SPARSE,{0}})) {
                 if (vma_count>before) vma_erase(first_idx,vma_count-before);
@@ -611,7 +615,7 @@ static int32_t place(void **inout, uint64_t size, int prot, int flags, uint64_t 
         }
         if (mapped!=(void*)address) { munmap(mapped,size); return NO_MEMORY; }
     } else if (host_map(address,size,host_prot(prot),kind==KIND_RESERVED,phys)) return NO_MEMORY;
-    if (guarded || sparse) {
+    if ((guarded || sparse) && aperture) {
         static unsigned prt_log_count;
         if (prt_log_count++<4 || (address-prt_aperture)==UINT64_C(0x3818800000))
             printf("GOW2018: sparse mapping %p size=%" PRIu64 " offset=%#" PRIxPTR "\n",(void*)address,size,address-prt_aperture);

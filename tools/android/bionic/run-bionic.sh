@@ -41,6 +41,10 @@ resolution=$(setting render_resolution)
 # Migrate obsolete UI presets identically in warmup and gameplay.
 if [ "${GOW3_ANDROID_PORT:-0}" = 1 ]; then
     case "$resolution" in
+        1920x1080|1080p) resolution=native ;;
+        1280x720) resolution=720p ;;
+        960x540) resolution=540p ;;
+        640x360) resolution=360p ;;
         fsr720q|fsr720p|fsr1080q|fsr1080p) resolution="gsr${resolution#fsr}" ;;
         fsr720b|fsr720e|gsr720b|gsr720e|854x480|480p|752x424|754x424|424p) resolution=720p ;;
     esac
@@ -297,7 +301,11 @@ if [ "$action" = game ] || [ "$action" = precompile ]; then
         export GOW2018_SCHEDULE57=1
     fi
     render57=$resolution
-    unset GOW2018_TILES58 GOW95_SKY_720
+    unset GOW2018_TILES58 GOW95_SKY_720 GOW148_SKY_NATIVE
+    # Only sky recovery needs this size. Do not enable the 720p tile/layout paths.
+    if [ "$render57" = native ]; then
+        export GOW95_SKY_720=1 GOW148_SKY_NATIVE=1920x1080
+    fi
     if [ "${render57:-720p}" = 720p ] || [ -n "${GOW129_VIEWPORT:-}" ]; then
         export GOW2018_TILES58=1
         export GOW95_SKY_720=1

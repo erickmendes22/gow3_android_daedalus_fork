@@ -3,8 +3,8 @@ package com.gow3.android.feature.mods
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Switch
+import com.gow3.android.ui.NordicToggle as Toggle
+import com.gow3.android.ui.NordicOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -45,7 +45,7 @@ internal fun ModsScreen() {
     val colors = LauncherColors
 
     ScreenColumn {
-        Text("Patches", color = colors.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text("Patches", fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, color = colors.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Text(tr("As alterações valem ao iniciar o jogo.", "Changes apply on game launch."), color = colors.textMuted)
         val driver = ro.cobrabm.fexdroid.GpuDriverManager.selected(context)
         if (driver != "system") Toggle(tr("VRS seletivo 2×2 (Turnip)", "Selective 2×2 VRS (Turnip)"), ini["gow2018_selective_vrs55"] == "1") {
@@ -53,12 +53,8 @@ internal fun ModsScreen() {
         }
         val res = ini["render_resolution"] ?: "720p"
         Text(tr("Qualidade dos modelos", "Model quality"), color = colors.gold, fontWeight = FontWeight.Bold)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            for ((value, label) in listOf("0" to tr("Original", "Original"), "1" to tr("Média", "Medium"), "2" to tr("Baixa", "Low"), "3" to tr("Mín.", "Min"))) {
-                Choice(label, (ini["gow2018_model_lod"] ?: "0") == value, Modifier.weight(1f)) {
-                    save(mapOf("gow2018_model_lod" to value))
-                }
-            }
+        NordicOptions(listOf("0" to tr("Original", "Original"), "1" to tr("Média", "Medium"), "2" to tr("Baixa", "Low"), "3" to tr("Mínima", "Minimum")), (ini["gow2018_model_lod"] ?: "0")) {
+            save(mapOf("gow2018_model_lod" to it))
         }
         Text(tr("Qualidade menor pode tornar a troca de modelos visível.",
             "Lower quality can make model transitions visible."), color = colors.textMuted)
@@ -71,27 +67,22 @@ internal fun ModsScreen() {
         val internalHeight = when (res) {
             "fsr720b" -> 480
             "fsr720e" -> 424
-            "720p", "gsr1080q", "fsr1080q" -> 720
-            "540p", "gsr720q", "gsr1080p", "fsr720q", "fsr1080p" -> 540
-            "360p", "gsr720p", "fsr720p" -> 360
+            "native", "1080p", "1920x1080" -> 1080
+            "720p", "1280x720", "gsr1080q", "fsr1080q" -> 720
+            "540p", "960x540", "gsr720q", "gsr1080p", "fsr720q", "fsr1080p" -> 540
+            "360p", "640x360", "gsr720p", "fsr720p" -> 360
             else -> 0
         }
         if (internalHeight > 0) {
             Text(tr(if (noMirrors) "Refração" else "Reflexos e refração", if (noMirrors) "Refraction" else "Reflections and refraction"), color = colors.gold)
             val choices = listOf(540, 360, 288, 240, 180).filter { it < internalHeight }.map { "${it}p" }
             val selected = reflections.takeIf { it in choices } ?: "auto"
-            for (group in (listOf("auto") + choices).chunked(3)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    for (value in group) {
-                        val label = if (value == "auto") "${internalHeight}p" else value
-                        Choice(label, selected == value, Modifier.weight(1f)) {
-                            save(mapOf("gow2018_reflections" to value))
-                        }
-                    }
-                }
+            val labels = mapOf("auto" to "Original", "540p" to tr("Muito alto","Very high"),
+                "360p" to tr("Alto","High"), "288p" to tr("Médio","Medium"),
+                "240p" to tr("Baixo","Low"), "180p" to tr("Mínimo","Minimum"))
+            NordicOptions((listOf("auto") + choices).map { it to labels.getValue(it) }, selected) {
+                save(mapOf("gow2018_reflections" to it))
             }
-            Text(tr("A primeira opção acompanha a resolução interna do jogo.",
-                "The first option follows the internal resolution."), color = colors.textMuted)
         }
         Toggle(tr("Oclusão de ambiente (SSAO)", "Ambient occlusion (SSAO)"), ao) {
             save(mapOf("gow2018_ao" to if (it) "1" else "0"))
@@ -103,10 +94,8 @@ internal fun ModsScreen() {
             save(mapOf("gow2018_dof" to if (it) "1" else "0"))
         }
         Text(tr("Sombras", "Shadows"), color = colors.gold)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            for ((value, label) in listOf("all" to tr("Todas", "All"), "sun" to tr("Só sol", "Sun only"), "off" to tr("Sem", "Off"))) {
-                Choice(label, shadows == value, Modifier.weight(1f)) { save(mapOf("gow2018_shadows" to value)) }
-            }
+        NordicOptions(listOf("all" to tr("Todas", "All"), "sun" to tr("Só sol", "Sun only"), "off" to tr("Sem", "Off")), shadows) {
+            save(mapOf("gow2018_shadows" to it))
         }
         Toggle(tr("Névoa volumétrica", "Volumetric fog"), !fogOff) {
             save(mapOf("gow2018_fog_off" to if (it) "0" else "1"))
@@ -114,21 +103,5 @@ internal fun ModsScreen() {
         Toggle(stringResource(R.string.gow2018_low), low) { save(mapOf("gow2018_low" to if (it) "1" else "0")) }
         if (failed) Text(stringResource(R.string.patch_save_failed), color = colors.gold)
 
-    }
-}
-
-@Composable
-private fun Choice(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Text((if (selected) "✓ " else "") + label,
-        modifier.background(if (selected) LauncherColors.crimson else LauncherColors.navSurface,
-            RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 13.dp),
-        color = LauncherColors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-}
-
-@Composable
-private fun Toggle(label: String, selected: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), color = LauncherColors.textPrimary)
-        Switch(checked = selected, onCheckedChange = onChange)
     }
 }

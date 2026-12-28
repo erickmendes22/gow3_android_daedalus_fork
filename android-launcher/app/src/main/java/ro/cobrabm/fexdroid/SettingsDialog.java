@@ -213,10 +213,9 @@ final class SettingsDialog {
                 row.setOnClickListener(v->{
                     String[] local=labels.clone();
                     for(int i=0;i<local.length;i++)local[i]=UiText.get(activity,local[i]);
-                    new AlertDialog.Builder(activity).setTitle(caption.getText())
-                        .setSingleChoiceItems(local,selected,(dialog,index)->{
-                            selected=index;update();if(onSelect!=null)onSelect.run();dialog.dismiss();
-                        }).show();
+                    NordicPanel.choose(activity,caption.getText(),local,selected,index->{
+                        selected=index;update();if(onSelect!=null)onSelect.run();
+                    });
                 });
                 update();box.addView(row);
                 View divider=new View(activity);divider.setBackgroundColor(0xff324953);

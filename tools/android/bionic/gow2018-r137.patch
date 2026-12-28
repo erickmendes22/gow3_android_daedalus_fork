@@ -972,7 +972,7 @@ index 2cdcdf4..db7b667 100644
 +
 +        const auto binary_directory = Common::FS::GetUserPath(Common::FS::PathType::CacheDir) /
 +            Common::ElfInfo::Instance().GameSerial() /
-+            (Gow57::useSky95(ps_hash) ? "pipeline-binaries-sky95" :
++            (Gow57::useSky95(ps_hash) ? "pipeline-binaries-sky148" :
 +             Gow57::enabled() && (Gow57::material102(vs_hash) || key.num_color_attachments==5) ?
 +             (coarse ? "pipeline-binaries-r102-coarse" : "pipeline-binaries-r102") :
 +             Gow57::enabled() && (Gow57::targeted91(vs_hash) || Gow57::targeted91(ps_hash)) ?

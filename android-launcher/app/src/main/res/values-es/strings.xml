@@ -1,10 +1,10 @@
 <resources>
     <string name="param_render_resolution">Resolución de salida</string>
     <string name="gsr_title">GSR2</string>
-    <string name="gow_gsr720q">Calidad ultra · 960×540</string>
-    <string name="gow_gsr720p">Rendimiento · 640×360</string>
-    <string name="gow_gsr1080q">Calidad · 1280×720</string>
-    <string name="gow_gsr1080p">Rendimiento · 960×540</string>
+    <string name="gow_gsr720q">Calidad ultra</string>
+    <string name="gow_gsr720p">Rendimiento</string>
+    <string name="gow_gsr1080q">Calidad</string>
+    <string name="gow_gsr1080p">Rendimiento</string>
     <string name="nav_files">ARCHIVOS</string>
     <string name="launch_button">JUGAR</string>
     <string name="resume_session">CONTINUAR</string>

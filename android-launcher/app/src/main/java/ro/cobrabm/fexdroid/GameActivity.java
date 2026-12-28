@@ -135,34 +135,21 @@ public final class GameActivity extends Activity {
     private void selectHud(){
         String[] labels={"Compact","Full","FPS only","Off"};
         for(int i=0;i<labels.length;i++)labels[i]=UiText.get(this,labels[i]);
-        new AlertDialog.Builder(this).setTitle(UiText.get(this,"Performance HUD"))
-          .setSingleChoiceItems(labels,performance.current(),(dialog,index)->{
+        NordicPanel.choose(this,UiText.get(this,"Performance HUD"),labels,performance.current(),index->{
               Map<String,String> changes=new java.util.HashMap<>();
               changes.put("show_fps",index==3?"0":"1");
               if(index!=3)changes.put("hud_mode",new String[]{"compact","full","fps"}[index]);
               if(com.gow3.android.data.Gow3Ini.INSTANCE.write(new File(BASE,"gow3.ini"),changes))syncHud();
               else android.widget.Toast.makeText(this,UiText.get(this,"The settings could not be saved."),1).show();
-              dialog.dismiss();
-          }).show();
+        });
     }
     private void transparency(){
-        android.widget.SeekBar slider=new android.widget.SeekBar(this);
-        slider.setMax(90);
         android.content.SharedPreferences prefs=getSharedPreferences("gow3",MODE_PRIVATE);
-        slider.setProgress(prefs.getInt("pad_transparency",25));
-        String title=UiText.get(this,"Transparency");
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(title+" "+slider.getProgress()+"%")
-            .setView(slider).setNegativeButton(android.R.string.cancel,null)
-            .setPositiveButton(android.R.string.ok,(v,i)->{
-                prefs.edit().putInt("pad_transparency",slider.getProgress()).apply();
-                controllerOverlay.choose(controllerOverlay.old); closeDrawer();
-            }).create();
-        slider.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener(){
-            public void onProgressChanged(android.widget.SeekBar s,int p,boolean user){dialog.setTitle(title+" "+p+"%");}
-            public void onStartTrackingTouch(android.widget.SeekBar s){}
-            public void onStopTrackingTouch(android.widget.SeekBar s){}
+        NordicPanel.opacity(this,prefs.getInt("pad_transparency",25),value->{
+            prefs.edit().putInt("pad_transparency",value).apply();
+            controllerOverlay.choose(controllerOverlay.old);
+            closeDrawer();
         });
-        dialog.show();
     }
     private PadBridge pad;
     private AudioBridge audio;
@@ -290,8 +277,7 @@ public final class GameActivity extends Activity {
         String q=op=='S' ? (ptSlot()?"Substituir o estado anterior?":"Replace the previous state?")
             : op=='D' ? (ptSlot()?"Excluir este estado?":"Delete this state?")
             : (ptSlot()?"Voltar ao estado salvo e perder o progresso posterior?":"Restore this state and lose later progress?");
-        new AlertDialog.Builder(this).setMessage(q).setNegativeButton(android.R.string.cancel,null)
-            .setPositiveButton(android.R.string.ok,(dialog,which)->issueSlot(op)).show();
+        NordicPanel.confirm(this,q,null,getString(android.R.string.ok),()->issueSlot(op));
     }
     private void issueSlot(char op) {
         if (!slotLive() || pendingRequest!=0 || (op!='S' && !hasSlot)) return;
@@ -505,10 +491,10 @@ public final class GameActivity extends Activity {
         controlsPage=subPage("Controls");
         menuItem("ic_gamepad","Controller style",null,()->{
             String[] names={UiText.get(this,"Action"),UiText.get(this,"Classic")};
-            new AlertDialog.Builder(this).setSingleChoiceItems(names,controllerOverlay.old?1:0,(dialog,index)->{
+            NordicPanel.choose(this,UiText.get(this,"Controller style"),names,controllerOverlay.old?1:0,index->{
                 getSharedPreferences("gow3",MODE_PRIVATE).edit().putBoolean("classic18",index==1).apply();
-                controllerOverlay.choose(index==1);dialog.dismiss();closeDrawer();
-            }).show();
+                controllerOverlay.choose(index==1);closeDrawer();
+            });
         });
         menuItem("ic_tune","Transparency",null,this::transparency);
         controllerItem=menuItem("ic_gamepad","On-screen controller","",() -> {
@@ -554,13 +540,12 @@ public final class GameActivity extends Activity {
                          .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
                 });
         updateSlotRows();
-        menuItem("ic_refresh","Restart game","Unsaved progress is lost",() -> new AlertDialog.Builder(this)
-            .setTitle(UiText.get(this, "Restart God of War (2018)?")).setMessage(UiText.get(this, "Any unsaved progress will be lost."))
-            .setNegativeButton(UiText.get(this, "Cancel"),null).setPositiveButton(UiText.get(this, "Restart"),(dialog,which) -> restartGame()).show());
-
-        menuItem("ic_exit","Quit game",null,() -> new AlertDialog.Builder(this)
-            .setTitle(UiText.get(this, "Quit God of War (2018)?")).setMessage(UiText.get(this, "Any unsaved progress will be lost."))
-            .setNegativeButton(UiText.get(this, "Cancel"),null).setPositiveButton(UiText.get(this, "Quit"),(dialog,which) -> finish()).show());
+        menuItem("ic_refresh","Restart game","Unsaved progress is lost",() -> NordicPanel.confirm(this,
+            UiText.get(this,"Restart God of War (2018)?"),UiText.get(this,"Any unsaved progress will be lost."),
+            UiText.get(this,"Restart"),this::restartGame));
+        menuItem("ic_exit","Quit game",null,() -> NordicPanel.confirm(this,
+            UiText.get(this,"Quit God of War (2018)?"),UiText.get(this,"Any unsaved progress will be lost."),
+            UiText.get(this,"Quit"),this::finish));
 
         drawerItems=mainMenu;
         syncHud();

@@ -4,8 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,7 +58,7 @@ internal fun GameFoldersCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(androidx.compose.foundation.shape.CutCornerShape(7.dp))
                     .clickable(onClick = onChooseGameFolder)
                     .padding(vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -81,7 +79,7 @@ internal fun GameFoldersCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(androidx.compose.foundation.shape.CutCornerShape(7.dp))
                     .clickable(onClick = onChooseUpdateFolder)
                     .padding(vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -142,15 +140,9 @@ internal fun LaunchSettings(ini: Map<String, String>, graphics: Boolean, save: (
                             val modes = listOf("off", "q", "p")
                             presets.forEachIndexed { index, label ->
                                 val selected = Resolution2018.quality(raw) == modes[index]
-                                Text(stringResource(label),
-                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                                        .background(if (selected) LauncherColors.crimson else LauncherColors.navSurface)
-                                        .selectable(selected, role = Role.RadioButton) {
-                                            save(param.key, Resolution2018.encode(output, modes[index]))
-                                        }.padding(horizontal = 14.dp, vertical = 14.dp),
-                                    color = if (selected) LauncherColors.textPrimary else LauncherColors.textMuted,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                    fontSize = 14.sp)
+                                com.gow3.android.ui.NordicChoice(stringResource(label), selected, Modifier.fillMaxWidth()) {
+                                    save(param.key, Resolution2018.encode(output, modes[index]))
+                                }
                             }
                         }
                     }
@@ -192,6 +184,9 @@ private fun ParamRow(param: LaunchParam, values: Map<String, String>, save: (Str
         }
         if (param.options.size == 2 && param.options[0].value == "0" && param.options[1].value == "1") {
             Switch(
+                colors = androidx.compose.material3.SwitchDefaults.colors(
+                    checkedThumbColor = LauncherColors.gold, checkedTrackColor = LauncherColors.crimson,
+                    uncheckedThumbColor = LauncherColors.textMuted, uncheckedTrackColor = LauncherColors.navSurface),
                 checked = LaunchParams.valueOf(values, param) == "1",
                 onCheckedChange = { save(param.key, if (it) "1" else "0") },
             )
@@ -204,16 +199,20 @@ private fun ParamRow(param: LaunchParam, values: Map<String, String>, save: (Str
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(androidx.compose.foundation.shape.CutCornerShape(7.dp))
                         .background(LauncherColors.navSurface)
-                        .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = 0.35f)), RoundedCornerShape(8.dp))
+                        .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = 0.35f)), androidx.compose.foundation.shape.CutCornerShape(7.dp))
                         .clickable { expanded = true }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 )
-                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false },
+                    modifier = Modifier.background(LauncherColors.navSurface)
+                        .border(1.dp, LauncherColors.gold.copy(alpha = 0.6f))) {
                     param.options.forEach { option ->
                         DropdownMenuItem(
-                            text = { Text(context.getString(option.labelRes)) },
+                            text = { Text(context.getString(option.labelRes),
+                                color = if (option == LaunchParams.selectedOption(values, param))
+                                    LauncherColors.gold else LauncherColors.textPrimary) },
                             onClick = {
                                 expanded = false
                                 save(param.key, option.value)
@@ -261,9 +260,9 @@ private fun ParamInfoDialog(title: String, message: String, onDismiss: () -> Uni
                 letterSpacing = 0.4.sp,
                 modifier = Modifier
                     .align(Alignment.End)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(androidx.compose.foundation.shape.CutCornerShape(7.dp))
                     .background(LauncherColors.navSurface)
-                    .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = 0.45f)), RoundedCornerShape(8.dp))
+                    .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = 0.45f)), androidx.compose.foundation.shape.CutCornerShape(7.dp))
                     .clickable(onClick = onDismiss)
                     .padding(horizontal = 20.dp, vertical = 10.dp),
             )

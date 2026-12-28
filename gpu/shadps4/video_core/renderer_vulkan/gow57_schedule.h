@@ -395,29 +395,65 @@ inline bool sky95(std::vector<W>& code) {
     // Bound each fetch to the image. Reject foreground neighbours and
     // leave the sample alone if none carry a far-plane depth.
     unsigned w=1280,h=720;
-    const char* res=std::getenv("GOW129_VIEWPORT");
+    const char* res=std::getenv("GOW148_SKY_NATIVE");
+    if (!res) res=std::getenv("GOW129_VIEWPORT");
     if (!res && std::getenv("GOW2018_FSR")) res=std::getenv("GOW3_RENDER_RES");
     if (res) {
-        if (std::sscanf(res,"%ux%u",&w,&h)!=2 || !((w==1280&&h==720)||(w==754&&h==424) || (w==854&&h==480)||
+        if (std::sscanf(res,"%ux%u",&w,&h)!=2 || !((w==1920&&h==1080)||(w==1280&&h==720)||(w==754&&h==424) || (w==854&&h==480)||
             (w==960&&h==540)||(w==640&&h==360))) return false;
     }
-    const W dx=literal(10,(13*h+360)/720),width=literal(10,w),height=literal(10,h);
-    W result=490;
-    for(int i=0;i<4;++i) {
-        const W coord=i<2?174:173;
-        const W shifted=emit(i%2?128:130,10,{coord,dx});
-        const W valid=emit(176,3,{shifted,i<2?height:width});
-        const W safe=emit(169,10,{valid,shifted,coord});
-        const W uv=emit(80,14,{i<2?173u:safe,i<2?safe:174u});
-        const W pixel=emit(95,20,{487,uv,2,30});
-        const W depth=component(pixel,3);
-        const W far=emit(166,3,{emit(186,3,{depth,farZ}),emit(184,3,{depth,real(-9000.f)})});
-        const W ok=both(valid,both(far,emit(186,3,{component(pixel,1),dark})));
-        const W mask=emit(80,23,{ok,ok,ok,ok});
-        result=emit(169,20,{mask,pixel,result});
+    // R148: a single axial tap distance leaves wide trails near moving
+    // silhouettes. Only enter a wider ring if the previous one was empty.
+    // Average the first supported ring instead of copying the last (+X) tap.
+    const W width=literal(10,w),height=literal(10,h);
+    const W one=real(1.f),negFar=real(-9000.f);
+    const W black=emit(80,20,{zero,zero,zero,zero});
+    W result=490, predecessor=repair, found=0;
+    for (unsigned radius : {1u,2u,4u,8u}) {
+        W more=0,merge=0;
+        if (found) {
+            more=next++; merge=next++;
+            ops.insert(ops.end(),{(3u<<16)|247,merge,0,(4u<<16)|250,found,merge,more,
+                                  (2u<<16)|248,more});
+        }
+        const W delta=literal(10,((13*h+360)/720)*radius);
+        const W x[]={emit(130,10,{173,delta}),173,emit(128,10,{173,delta})};
+        const W y[]={emit(130,10,{174,delta}),174,emit(128,10,{174,delta})};
+        W total=black,count=zero,alpha=zero;
+        for (int j=0;j<3;++j) for(int i=0;i<3;++i) {
+            if (i==1 && j==1) continue;
+            if (radius==1 && i!=1 && j!=1) continue;
+            const W valid=both(emit(176,3,{x[i],width}),emit(176,3,{y[j],height}));
+            const W uv=emit(80,14,{emit(169,10,{valid,x[i],173}),emit(169,10,{valid,y[j],174})});
+            const W pixel=emit(95,20,{487,uv,2,30});
+            const W depth=component(pixel,3);
+            const W far=emit(166,3,{emit(186,3,{depth,farZ}),emit(184,3,{depth,negFar})});
+            const W ok=both(valid,both(far,emit(186,3,{component(pixel,1),dark})));
+            const W mask=emit(80,23,{ok,ok,ok,ok});
+            total=emit(129,20,{total,emit(169,20,{mask,pixel,black})});
+            count=emit(129,8,{count,emit(169,8,{ok,one,zero})});
+            alpha=emit(169,8,{ok,depth,alpha}); // signed depth must not average to zero
+        }
+        const W any=emit(186,3,{count,zero});
+        const W inv=emit(136,8,{one,emit(169,8,{any,count,one})});
+        const W mean=emit(142,20,{total,inv});
+        const W color=emit(82,20,{alpha,mean,3});
+        const W local=emit(169,20,{emit(80,23,{any,any,any,any}),color,490});
+        if (!merge) {
+            result=local;
+        } else {
+            ops.insert(ops.end(),{(2u<<16)|249,merge,(2u<<16)|248,merge});
+            result=emit(245,20,{result,predecessor,local,more});
+            predecessor=merge;
+        }
+        // Both a prior hit and a new hit carry a valid far depth.
+        if (radius!=8) {
+            const W zOut=component(result,3);
+            found=emit(166,3,{emit(186,3,{zOut,farZ}),emit(184,3,{zOut,negFar})});
+        }
     }
     ops.insert(ops.end(),{(2u<<16)|249,finish,(2u<<16)|248,finish});
-    const W recovered=emit(245,20,{result,repair,490,check});
+    const W recovered=emit(245,20,{result,predecessor,490,check});
     ops.insert(ops.end(),{(2u<<16)|249,join,(2u<<16)|248,join});
     const W corrected=emit(245,20,{recovered,finish,490,117});
     auto out=code;
@@ -436,7 +472,7 @@ inline bool sky95(std::vector<W>& code) {
     out.insert(out.begin()+fn,constants.begin(),constants.end());
     out[3]=next;
     code.swap(out);
-    std::fprintf(stderr,"GOW95 sky depth recovery shader=a78f6982\n");
+    std::fprintf(stderr,"GOW95 sky depth recovery shader=a78f6982 rings=4 rev=148\n");
     return true;
 }
 inline bool useSky95(uint64_t id) {

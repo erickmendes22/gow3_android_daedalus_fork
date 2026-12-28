@@ -35,6 +35,22 @@ int main() {
     Gow147::Slab<U> fallback;
     auto f=fallback.Get(page,[&](U n,bool optional){return optional?U{}:alloc(n,false);});
     assert(f.memory && !f.offset && limits.at(f.memory)==page);
+    // Long runs of equal-size streaming requests must not generate one
+    // Vulkan allocation per request when a previous tail is too small.
+    for (U pages : {6,11,16}) {
+        Gow147::Slab<U> streaming;
+        U start=id;
+        std::set<std::pair<U,U>> unique;
+        for (unsigned i=0;i<4096;i++) {
+            auto s=streaming.Get(pages*page,alloc);
+            assert(s.offset+pages*page<=limits.at(s.memory));
+            assert(unique.emplace(s.memory,s.offset).second);
+        }
+        assert(id-start<=1025);
+        Gow147::Slab<U> pressure;
+        auto part=pressure.Get(pages*page,[&](U bytes,bool optional){return optional?U{}:alloc(bytes,false);});
+        assert(part.memory && part.offset==0 && limits.at(part.memory)==pages*page);
+    }
     std::mt19937 rng(147);
     std::set<std::pair<U,U>> used;
     for (U i=0;i<11;++i) used.emplace(1,i*page);

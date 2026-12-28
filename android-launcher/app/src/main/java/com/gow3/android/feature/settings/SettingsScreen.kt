@@ -3,8 +3,8 @@ package com.gow3.android.feature.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Switch
+import com.gow3.android.ui.NordicToggle as Toggle
+import com.gow3.android.ui.NordicOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -51,7 +51,7 @@ internal fun SettingsScreen(
         GpuDriverCard()
         Text(tr("Preparação offline de shaders", "Offline shader preparation"), color = colors.gold, fontWeight = FontWeight.Bold)
         Text(tr("PREPARAR PIPELINES OFFLINE", "PREPARE PIPELINES OFFLINE"),
-            Modifier.fillMaxWidth().background(colors.crimson, RoundedCornerShape(12.dp))
+            Modifier.fillMaxWidth().background(colors.crimson, androidx.compose.foundation.shape.CutCornerShape(10.dp))
                 .clickable(onClick = onPrecompilePipelines).padding(horizontal = 16.dp, vertical = 16.dp),
             color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
         precompileMessage?.let { Text(it, color = colors.gold, fontSize = 12.sp) }
@@ -74,9 +74,9 @@ internal fun SettingsScreen(
         Text(stringResource(R.string.game_language),color=colors.gold)
         Box {
             Text((languages[gameLang ?: "auto"] ?: "Auto")+"  ▾",Modifier.fillMaxWidth().clickable { expanded=true }.padding(12.dp),color=colors.textPrimary)
-            androidx.compose.material3.DropdownMenu(expanded=expanded,onDismissRequest={ expanded=false }) {
+            androidx.compose.material3.DropdownMenu(expanded=expanded,onDismissRequest={ expanded=false }, modifier=Modifier.background(colors.navSurface)) {
                 languages.forEach { (code,label) ->
-                    androidx.compose.material3.DropdownMenuItem(text={Text(label)},onClick={
+                    androidx.compose.material3.DropdownMenuItem(text={Text(label, color=if (gameLang==code) colors.gold else colors.textPrimary)},onClick={
                         gameLang=code
                         prefs.edit().putString("game_language",code).apply()
                         expanded=false
@@ -86,22 +86,6 @@ internal fun SettingsScreen(
         }
         Text(stringResource(R.string.game_language_note),color=colors.textMuted,fontSize=12.sp)
 
-    }
-}
-
-@Composable
-private fun Choice(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Text((if (selected) "✓ " else "") + label,
-        modifier.background(if (selected) LauncherColors.crimson else LauncherColors.navSurface,
-            RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 13.dp),
-        color = LauncherColors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-}
-
-@Composable
-private fun Toggle(label: String, selected: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), color = LauncherColors.textPrimary)
-        Switch(checked = selected, onCheckedChange = onChange)
     }
 }
 
@@ -128,37 +112,19 @@ internal fun GraphicsScreen(back: () -> Unit) {
             Text(stringResource(R.string.graphics_title),color=colors.textPrimary,
                 fontFamily=androidx.compose.ui.text.font.FontFamily.Serif,fontSize=26.sp)
         }
-        val raw = ini["render_resolution"]
-        val dimensions = ro.cobrabm.fexdroid.Resolution2018.dimensions(raw)
-        val shape = androidx.compose.foundation.shape.CutCornerShape(14.dp)
-        Column(Modifier.fillMaxWidth().background(colors.navSurface,shape)
-            .padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-            Text(if (ro.cobrabm.fexdroid.Resolution2018.quality(raw)=="off")
-                tr("RESOLUÇÃO NATIVA","NATIVE RESOLUTION") else "GSR2",
-                color=colors.gold,letterSpacing=2.sp,fontWeight=FontWeight.Bold,fontSize=12.sp)
-            Text(dimensions,color=colors.textPrimary,fontSize=20.sp,fontWeight=FontWeight.Bold)
-        }
         LaunchSettings(ini, graphics=true) { key, value -> save(mapOf(key to value)) }
         Text(tr("Texturas", "Textures"), color = colors.gold, fontWeight = FontWeight.Bold)
         Text(tr("Filtragem anisotrópica", "Anisotropic filtering"), color = colors.textPrimary)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            for ((value, label) in listOf("0" to tr("Original", "Original"), "4" to "4x", "2" to "2x", "1" to "1x")) {
-                Choice(label, aniso == value, Modifier.weight(1f)) { save(mapOf("gow2018_aniso_cap" to value)) }
-            }
+        NordicOptions(listOf("0" to tr("Original", "Original"), "4" to "4x", "2" to "2x", "1" to "1x"), aniso) {
+            save(mapOf("gow2018_aniso_cap" to it))
         }
         Text(tr("Detalhe das texturas", "Texture detail · sampling"), color = colors.textPrimary)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            for ((value, label) in listOf("0" to tr("Original", "Original"), "1" to tr("Baixo", "Low"), "2" to tr("Mínimo", "Minimum"))) {
-                Choice(label, mip == value, Modifier.weight(1f)) { save(mapOf("gow2018_mip_bias" to value)) }
-            }
+        NordicOptions(listOf("0" to tr("Original", "Original"), "1" to tr("Baixo", "Low"), "2" to tr("Mínimo", "Minimum")), mip) {
+            save(mapOf("gow2018_mip_bias" to it))
         }
         Text(tr("Filtragem entre níveis de textura", "Texture mip filtering"), color = colors.textPrimary)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            for ((value, label) in listOf("0" to tr("Original", "Original"), "1" to tr("Bilinear", "Bilinear"))) {
-                Choice(label, (ini["gow2018_single_mip"] ?: "0") == value, Modifier.weight(1f)) {
-                    save(mapOf("gow2018_single_mip" to value))
-                }
-            }
+        NordicOptions(listOf("0" to tr("Original", "Original"), "1" to tr("Bilinear", "Bilinear")), (ini["gow2018_single_mip"] ?: "0")) {
+            save(mapOf("gow2018_single_mip" to it))
         }
         if (failed) Text(stringResource(R.string.patch_save_failed), color = colors.gold)
     }

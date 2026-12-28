@@ -171,7 +171,7 @@ def plan(fps, resolution, low, fog="0", shadows="all", reflections="auto", ssr="
     # FSR uses the same verified mirror/refraction RVAs. Bound each pair
     # by the internal viewport, including when the user picked a larger mirror.
     # The XML's 0x400000 load base is absent from G3PATCH2 offsets.
-    yield 0xcd70d,struct.pack('<Q',0xfaaaa00000),struct.pack('<Q',0x4880000000)
+    yield 0xcd70d,struct.pack('<Q',0xfaaaa00000),struct.pack('<Q',0x3380000000)
     if fps == '60':
         yield SITE, CALL, bytes.fromhex('b800000000')
     if resolution in MODES:
@@ -187,13 +187,14 @@ def plan(fps, resolution, low, fog="0", shadows="all", reflections="auto", ssr="
         for at in (0xe6667,0xe667b):
             yield at,word(1080),word(h)
         yield 0xe66de,b'\xbf'+word(1920),b'\xbf'+word(w)
-        if (resolution == '720p' or os.getenv('GOW2018_FSR') == '1' or
-                os.getenv('GOW109_SURFACES') == '1'):
-            # CUSA07408 01.35 fixed-size mirror and opaque refraction pairs.
-            # Change only width and height, preserving format, flags and names.
-            rw,rh = (w,h) if reflections == 'auto' else SURFACES[reflections]
-            if rw > w or rh > h:
-                rw,rh = w,h
+    if (resolution == '720p' or os.getenv('GOW2018_FSR') == '1' or
+            os.getenv('GOW109_SURFACES') == '1'):
+        w,h = MODES.get(resolution, (1920,1080))
+        rw,rh = (w,h) if reflections == 'auto' else SURFACES[reflections]
+        if rw > w or rh > h:
+            rw,rh = w,h
+        # Original at native output already uses the original four pairs.
+        if (rw,rh) != (1920,1080):
             for at in (0x10097e0, 0x1009800, 0x1009820, 0x1009840):
                 yield at, struct.pack('<II',1920,1080), struct.pack('<II',rw,rh)
     if fog == '1':
@@ -360,7 +361,7 @@ def build(game,out,fps,resolution,low,fog="0",shadows="all",reflections="auto", 
     print(f'GOW93 reflection_pass=preserved mirrors_ssr_off={int(no_reflections)}')
     print(f'GOW86 model_lod={model}')
     print(f'GOW63 eboot DOF_camera={dof}')
-    print(f'Bachata S4 0.2.8 | 39-bit map=0x4880000000 | fog_off={fog} shadows={shadows}')
+    print(f'Bachata S4 0.2.8 | 39-bit map=0x3380000000 | fog_off={fog} shadows={shadows}')
     for at,old,new in writes:
         print(f'Validated RVA {at:#x} -> {new.hex()}')
     tmp = target.with_suffix('.tmp')

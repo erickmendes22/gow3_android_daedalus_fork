@@ -10,10 +10,15 @@ int main(void) {
     assert(!pool());
     void *boot=(void*)GOW_FIXED_START;
     assert(!place(&boot,65536,3,MAP_FIXED_FLAG,0,KIND_DIRECT,0,0));
+    assert((uintptr_t)boot+65536<=(uintptr_t)base);
+    for (size_t i=0;i<vma_count;i++) {
+        assert(vmas[i].start<vmas[i].end);
+        if (i) assert(vmas[i-1].end<=vmas[i].start);
+    }
     *(volatile unsigned char*)boot=91;
     while (scanf("%" SCNxPTR " %" SCNuPTR,&off,&bytes)==2) {
         ++count;
-        assert(off>=0x1100000000ULL && off<GOW_PRT_REQUIRED_HI && bytes && bytes<=GOW_PRT_REQUIRED_HI-off && bytes<=262144 && !(off%PAGE) && !(bytes%PAGE));
+        assert(off<GOW_PRT_SIZE && bytes && bytes<=GOW_PRT_SIZE-off && bytes<=262144 && !(off%PAGE) && !(bytes%PAGE));
         uintptr_t at=(uintptr_t)base+off;
         // Simulate a competing mapping after JIT/driver startup.
         void *foreign=mmap((void*)at,bytes,PROT_READ|PROT_WRITE,
