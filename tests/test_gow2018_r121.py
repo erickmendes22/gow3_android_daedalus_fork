@@ -165,3 +165,81 @@ int main(){
     reader.join();
 }
 """)
+
+    def test_mrt_reload(self):
+        path = 'gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp'
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / path
+            dest.parent.mkdir(parents=True)
+            dest.write_bytes((ROOT / path).read_bytes())
+            for name in ['parallel', 'r54', 'r55', 'r56']:
+                patch = ROOT / f'tools/android/bionic/gow2018-{name}.patch'
+                subprocess.run(['git', 'apply', *(['--recount'] if name == 'parallel' else []), '--include='+path, patch],
+                               cwd=tmp, check=True)
+            src = dest.read_text()
+        patch = (ROOT / 'tools/android/bionic/gow2018-parallel.patch').read_text()
+        method = patch.split('+    bool CanContinue', 1)[1].split('\n+    }', 1)[0]
+        method = 'bool CanContinue' + method.replace('\n+', '\n') + '\n}'
+        mask = src[src.index('static unsigned ReloadMask101'):src.index('void Scheduler::BeginRendering')]
+        body = src.split('void Scheduler::BeginRendering(const RenderState& new_state) {')[1]
+        body = body.split('    // Only keep bindings')[0]
+        self.assertNotIn('EndRendering();',body[:1000])
+        self.assertLess(body.index('CanContinue'), body.index('ReloadMask101'))
+        exercise(r"""
+#include <bits/stdc++.h>
+using u32=uint32_t;
+struct Attachment {
+    u32 image_view{}, image_layout{};
+    bool has_depth{},has_stencil{},depth_clear{},stencil_clear{},is_clear{};
+    bool operator==(const Attachment&)const=default;
+};
+struct RenderState {
+    u32 width{},height{},num_layers{},num_color_attachments{};
+    Attachment depth_stencil_attachment,color_attachments[8];
+    bool operator==(const RenderState&)const=default;
+""" + method + '};\n' + mask + r"""
+unsigned scans=0;
+unsigned counted(const RenderState&a,const RenderState&b){++scans;return ReloadMask101(a,b);}
+struct Scheduler {
+    RenderState render_state;
+    bool is_rendering{};
+    unsigned gow_mrt{},gow_z{},gow_merged{1},gow_saved_ib{};
+    int emitted=-1;
+    void begin(const RenderState& new_state){
+""" + body.replace('ReloadMask101(', 'counted(') + r"""
+        emitted=mask101;
+        render_state=new_state;
+    }
+};
+int main(){
+    std::mt19937 rng(121);
+    unsigned expected_scans=0;
+    for(int i=0;i<200000;i++){
+        Scheduler s{};
+        s.is_rendering=i%9!=0;
+        auto& a=s.render_state;
+        a.num_color_attachments=i%2?5:rng()%9;
+        for(auto& c:a.color_attachments){c.image_view=rng()%16;c.image_layout=rng()%4;}
+        auto& d=a.depth_stencil_attachment;
+        d.has_depth=d.has_stencil=true;
+        d.image_view=rng()%16;
+        auto b=a;
+        switch(i%8){
+        case 1: ++b.width;break;
+        case 2: b.depth_stencil_attachment.depth_clear=true;break;
+        case 3: b.color_attachments[0].is_clear=true;break;
+        case 4: b.num_color_attachments=rng()%9;break;
+        case 5: ++b.color_attachments[4].image_layout;break;
+        case 6: b.depth_stencil_attachment.stencil_clear=true;break;
+        case 7: std::swap(b.color_attachments[0],b.color_attachments[3]);break;
+        }
+        int ref=ReloadMask101(a,b);
+        if(s.is_rendering && (a==b || a.CanContinue(b)))ref=-1;
+        expected_scans+=ref>=0;
+        s.begin(b);
+        assert(s.emitted==ref && s.render_state==b && scans==expected_scans);
+    }
+    assert(scans<200000);
+    std::cout<<scans<<" reload scans in 200000 transitions\n";
+}
+""")

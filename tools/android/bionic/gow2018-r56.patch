@@ -62,10 +62,11 @@
                 vk::to_string(pipeline_result));
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
-@@ -71,7 +71,18 @@
+@@ -71,8 +71,19 @@
                  (unsigned long long)gow_z, (unsigned long long)gow_saved_ib);
          return;
      }
+     const unsigned mask101 = ReloadMask101(render_state, new_state);
 +    // Only keep bindings across an immediate end/begin on this command buffer.
 +    // Outside commands and submissions still clear both via the normal path.
 +    const bool adjacent56 = is_rendering &&

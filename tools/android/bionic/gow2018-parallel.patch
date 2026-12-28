@@ -2247,7 +2247,8 @@ diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp b/gpu/shadps4
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
 --- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
 +++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
-@@ -61,6 +61,16 @@
+@@ -60,7 +60,17 @@
+-    const unsigned mask101 = ReloadMask101(render_state, new_state);
      if (is_rendering && render_state == new_state) {
          return;
      }
@@ -2261,6 +2262,7 @@ diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp b/gpu/shadp
 +                (unsigned long long)gow_z, (unsigned long long)gow_saved_ib);
 +        return;
 +    }
++    const unsigned mask101 = ReloadMask101(render_state, new_state);
      EndRendering();
      is_rendering = true;
      render_state = new_state;
