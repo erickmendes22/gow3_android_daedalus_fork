@@ -267,7 +267,7 @@ class MainActivity : ComponentActivity() {
                                 val text=when {
                                     line.contains(" progress ") -> if (portuguese) "Preparando pipelines · $count" else "Preparing pipelines · $count"
                                     line.contains(" finishing ") -> if (portuguese) "Finalizando cache · $count" else "Finishing cache · $count"
-                                    else -> if (portuguese) "Lendo cache salvo…" else "Reading saved cache…"
+                                    else -> if (portuguese) "Preparando o renderizador…" else "Preparing the renderer…"
                                 }
                                 runOnUiThread {
                                     if (!closing && offlineCancel===signal && !signal.exists()) precompileMessage.value=text
@@ -324,6 +324,11 @@ class MainActivity : ComponentActivity() {
         if (loaded < 0 || loaded > total) return ""
         if ((exit == 0) != (values["status"] == "complete")) return ""
         if (exit == 0 && (total == 0L || loaded != total)) return ""
+        if (exit == 0 && values["host_only"] == "1") {
+            return if (resources.configuration.locales[0].language == "pt")
+                "Renderizador preparado ($loaded). O jogo ainda não registrou pipelines de cenas."
+            else "Renderer prepared ($loaded). No scene pipelines recorded yet."
+        }
         return when (values["status"]) {
             "save-failed" -> if (resources.configuration.locales[0].language == "pt")
                 "Os pipelines foram preparados, mas o cache do driver não foi salvo."

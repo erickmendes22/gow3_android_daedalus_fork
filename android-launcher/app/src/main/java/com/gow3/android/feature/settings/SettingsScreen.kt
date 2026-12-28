@@ -69,7 +69,7 @@ internal fun SettingsScreen(
         }
         GpuDriverCard()
         Text(tr("Preparação offline de shaders", "Offline shader preparation"), color = colors.gold, fontWeight = FontWeight.Bold)
-        Text(tr("COMPILAR CACHE SALVO OFFLINE", "COMPILE SAVED CACHE OFFLINE"),
+        Text(tr("PREPARAR PIPELINES OFFLINE", "PREPARE PIPELINES OFFLINE"),
             Modifier.fillMaxWidth().background(colors.crimson, RoundedCornerShape(12.dp))
                 .clickable(onClick = onPrecompilePipelines).padding(horizontal = 16.dp, vertical = 16.dp),
             color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)

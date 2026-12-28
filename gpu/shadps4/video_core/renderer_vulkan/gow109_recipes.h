@@ -18,13 +18,14 @@ inline bool Bucket(const fs::path& path) {
 // Each bucket owns one permutation numbering. Never merge two buckets or
 // include pipeline binaries. WriteVector publishes new blobs by rename.
 template<class Profile>
-inline size_t Seed(const fs::path& runtime, const Profile& active) {
+inline size_t Seed(const fs::path& runtime, const Profile& active, const std::string& title="CUSA07408") {
+    if (title!="CUSA07408" && title!="CUSA07410" && title!="CUSA07411" && title!="CUSA07412") return 0;
     std::error_code ec;
     const auto bucket = runtime.parent_path();
     const auto root = bucket.parent_path();
     if (runtime.filename() != "runtime" || root.filename() != "gpu-r106" ||
         !Bucket(bucket)) return 0;
-    const auto target = runtime / "cache/CUSA07408";
+    const auto target = runtime / "cache" / title;
     // The driver can checkpoint before the recipe database acquires any
     // keys. Its private subdirectory alone is not a populated recipe cache.
     bool shell=false,has_profile=false;
@@ -51,7 +52,7 @@ inline size_t Seed(const fs::path& runtime, const Profile& active) {
     for (fs::directory_iterator it(root,ec), end; !ec && it != end; it.increment(ec)) {
         const auto path = it->path();
         if (path == bucket || !Bucket(path) || it->is_symlink(ec)) continue;
-        const auto dir = path / "runtime/cache/CUSA07408";
+        const auto dir = path / "runtime/cache" / title;
         std::error_code err;
         if (fs::file_size(dir / "profile.bin",err) != sizeof(Profile) || err) continue;
         ++candidates;

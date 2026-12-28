@@ -94,13 +94,27 @@ def begin(home, legacy, action, title=TITLE):
     for stale in home.glob('gen-*'):
         if (stale/'building').is_file() and not stale.is_symlink():
             shutil.rmtree(stale)
+    donor = recipes(prior or legacy, title)
+    if not any(donor.glob('*.key')):
+        # Let the standard cache seed from compatible buckets or compile the
+        # renderer's built-in pipelines without creating an empty generation.
+        return None
     dest = Path(tempfile.mkdtemp(prefix='gen-', dir=home))
     (dest/'building').touch()
     atomic(dest/'title', title)
     target = recipes(dest, title)
     target.mkdir(parents=True)
     (dest/'mesa').mkdir()
-    donor = recipes(prior or legacy, title)
+    if prior and os.getenv('GOW137_INCREMENTAL') == '1':
+        # Only import the primary of a verified offline generation. Never
+        # restore unverified gameplay state into the serial IR3 search.
+        src, = (donor/'driver-v1').glob('*/0.bin')
+        dst = target / src.relative_to(donor)
+        dst.parent.mkdir(parents=True)
+        shutil.copyfile(src, dst)
+        if digest(dst) != slot(prior, title)['sha']:
+            raise ValueError('offline primary changed')
+        atomic(dest/'seed137', 'verified')
     if donor.is_dir():
         for src in donor.iterdir():
             if src.name != 'profile.bin' and src.suffix not in ('.meta','.spv','.key'):

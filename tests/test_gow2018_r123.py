@@ -100,6 +100,37 @@ class R73(unittest.TestCase):
         self.assertNotIn('GOW2018_IR3_83',game)
         self.assertTrue(all(game[k]=='1' for k in FLAGS))
 
+    def test_live_ordered_and_incremental137(self):
+        package = '1eca44a476b99fac62eaa96a7122479d845922bed57c23509fa0521e4c81b1ed'
+        library = '8253395062fa4af49591a5deaa4a89359ec68cb614dfcc901c7e25136773004f'
+        profile = dict(driver_key=package, identity=f'custom-{package}-{library}  path-gow131-ubo2',
+                       selection='gsr720q')
+        for preset in ('gsr720q','gsr720b','gsr720e','gsr720p'):
+            env = self.launch(**(profile | dict(selection=preset)))
+            self.assertEqual(env['GOW2018_IR3_83'], '1')
+            self.assertNotIn('GOW137_ORDERED',env)
+        game = self.launch('game',**profile)
+        self.assertEqual(game['GOW137_ORDERED'],'1')
+        self.assertEqual(game['GOW2018_REQUIRE_PIPELINES'],'1')
+        self.assertNotIn('GOW2018_IR3_83',game)
+        for level in ('1','2'):
+            self.assertNotIn('GOW137_ORDERED',self.launch('game',level=level,**profile))
+        # Each preset gets its own root106 in the launcher. This fixture uses
+        # one root for all calls, and tests the verified-copy path within it.
+        donor = self.publish()
+        env = self.launch(**profile)
+        self.assertEqual(env['GOW3_DRIVER_CACHE_LOAD'],'1')
+        dest = Path(env['GOW123_ROOT'])
+        self.assertEqual(cache.slot(dest),cache.slot(donor))
+        self.assertTrue((dest/'seed137').exists())
+
+    def test_no_recipes_runs_builtin_path(self):
+        (cache.recipes(self.root)/'a.key').unlink()
+        env=self.launch()
+        self.assertNotIn('GOW123_ROOT',env)
+        self.assertEqual(env['GOW3_PRECOMPILE_ONLY'],'1')
+        self.assertFalse(list(self.root.glob('r73/*/gen-*')))
+
     def test_eu_cache_isolation(self):
         from test_gow2018_regions import metadata
         us = self.publish()

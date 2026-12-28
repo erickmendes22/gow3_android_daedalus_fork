@@ -1,0 +1,1412 @@
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/gow129_gsr.inc b/gpu/shadps4/video_core/renderer_vulkan/gow129_gsr.inc
+index 7423eda..06f06e8 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/gow129_gsr.inc
++++ b/gpu/shadps4/video_core/renderer_vulkan/gow129_gsr.inc
+@@ -7,14 +7,8 @@ struct GsrParams129 {
+ };
+ static_assert(sizeof(GsrParams129)==56 && offsetof(GsrParams129,reset)==52);
+ 
+-bool TemporalUpscaler::InitGsr129(u32 w,u32 h,u32 ow,u32 oh) {
+-    if (instance.MaxPushDescriptors()<5) return false;
++bool TemporalUpscaler::BuildGsr137(Gsr129& g) {
+     const auto device=instance.GetDevice();
+-    const auto fp16=vk::Format::eR16G16B16A16Sfloat;
+-    const auto flags=instance.GetPhysicalDevice().getFormatProperties(fp16).optimalTilingFeatures;
+-    if (!(flags & vk::FormatFeatureFlagBits::eSampledImageFilterLinear)) return false;
+-    auto state=std::make_unique<Gsr129>();
+-    auto& g=*state;
+     const auto stage=vk::ShaderStageFlagBits::eCompute;
+     std::array<vk::DescriptorSetLayoutBinding,5> bindings{};
+     for (u32 i=0;i<5;++i)
+@@ -40,12 +34,24 @@ bool TemporalUpscaler::InitGsr129(u32 w,u32 h,u32 ow,u32 oh) {
+         g.sampler[i]=std::move(sampler.value);
+         const auto module=i ? CompileSPV(SGSR2_UPSCALE_COMP,device) :
+                               CompileSPV(SGSR2_CONVERT_COMP,device);
+-        auto pipeline=device.createComputePipelineUnique({},vk::ComputePipelineCreateInfo{
++        auto pipeline=device.createComputePipelineUnique(hostCache137,vk::ComputePipelineCreateInfo{
+             .stage={.stage=stage,.module=module,.pName="main"},.layout=*g.layout});
+         device.destroyShaderModule(module);
+         if (pipeline.result!=vk::Result::eSuccess) return false;
+         g.pipe[i]=std::move(pipeline.value);
+     }
++    return true;
++}
++
++bool TemporalUpscaler::InitGsr129(u32 w,u32 h,u32 ow,u32 oh) {
++    if (instance.MaxPushDescriptors()<5) return false;
++    const auto device=instance.GetDevice();
++    const auto fp16=vk::Format::eR16G16B16A16Sfloat;
++    const auto flags=instance.GetPhysicalDevice().getFormatProperties(fp16).optimalTilingFeatures;
++    if (!(flags & vk::FormatFeatureFlagBits::eSampledImageFilterLinear)) return false;
++    auto state=std::make_unique<Gsr129>();
++    auto& g=*state;
++    if (!BuildGsr137(g)) return false;
+     // Motion + depth clip, packed YCoCg and two independent temporal histories.
+     for (u32 i=0;i<4;++i) {
+         const auto format=i==1 ? vk::Format::eR32Uint : fp16;
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/gow137_queue.h b/gpu/shadps4/video_core/renderer_vulkan/gow137_queue.h
+new file mode 100644
+index 0000000..eed399b
+--- /dev/null
++++ b/gpu/shadps4/video_core/renderer_vulkan/gow137_queue.h
+@@ -0,0 +1,82 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#pragma once
++#include <atomic>
++#include <chrono>
++#include <condition_variable>
++#include <cstdio>
++#include <deque>
++#include <future>
++#include <mutex>
++#include <thread>
++#include <vector>
++#if defined(__ANDROID__)
++#include <pthread.h>
++#include <sched.h>
++#endif
++
++namespace Gow137 {
++// Never queue a draw or a pointer into guest state. Only driver creation is deferred.
++class Queue {
++    std::mutex mutex;
++    std::condition_variable work, idle;
++    std::deque<std::packaged_task<void()>> jobs;
++    unsigned active{};
++    bool stop{};
++    std::vector<std::thread> workers;
++
++    void Run(unsigned id) {
++#ifdef __ANDROID__
++        pthread_setname_np(pthread_self(), "GowVkBuild");
++        cpu_set_t mask;
++        CPU_ZERO(&mask);
++        for (int i=0; i<CPU_SETSIZE; ++i) if (i!=6 && i!=7) CPU_SET(i,&mask);
++        sched_setaffinity(0, sizeof(mask), &mask);
++#endif
++        (void)id;
++        std::unique_lock lock(mutex);
++        for (;;) {
++            work.wait(lock,[&]{return stop || !jobs.empty();});
++            if (jobs.empty()) return;
++            auto task = std::move(jobs.front());
++            jobs.pop_front();
++            ++active;
++            lock.unlock();
++            task();
++            task = {};
++            lock.lock();
++            if (!--active && jobs.empty()) idle.notify_all();
++        }
++    }
++public:
++    explicit Queue(unsigned count=2) {
++        workers.reserve(count);
++        for (unsigned i=0;i<count;++i) {
++            try { workers.emplace_back([this,i]{Run(i);}); }
++            catch (const std::system_error&) { break; }
++        }
++    }
++    ~Queue() {
++        { std::lock_guard lock(mutex); stop=true; }
++        work.notify_all();
++        for (auto& w:workers) w.join();
++    }
++    template<class F> std::shared_future<void> Submit(F&& fn) {
++        std::packaged_task<void()> task(std::forward<F>(fn));
++        auto ready=task.get_future().share();
++        {
++            std::lock_guard lock(mutex);
++            if (!workers.empty() && jobs.size()<24 && !stop) {
++                jobs.emplace_back(std::move(task));
++                work.notify_one();
++                return ready;
++            }
++        }
++        task(); // Saturation or worker creation failure: preserve the current draw.
++        return ready;
++    }
++    void Drain() {
++        std::unique_lock lock(mutex);
++        idle.wait(lock,[&]{return jobs.empty() && !active;});
++    }
++};
++}
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/host_passes/pp_pass.cpp b/gpu/shadps4/video_core/renderer_vulkan/host_passes/pp_pass.cpp
+index 8f05fdb..1043b70 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/host_passes/pp_pass.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/host_passes/pp_pass.cpp
+@@ -15,7 +15,7 @@
+ 
+ namespace Vulkan::HostPasses {
+ 
+-void PostProcessingPass::Create(vk::Device device, const vk::Format surface_format) {
++void PostProcessingPass::Create(vk::Device device, const vk::Format surface_format, vk::PipelineCache cache) {
+     boost::container::static_vector<vk::DescriptorSetLayoutBinding, 2> bindings{
+         {
+             .binding = 0,
+@@ -164,7 +164,7 @@ void PostProcessingPass::Create(vk::Device device, const vk::Format surface_form
+     };
+ 
+     pipeline = Check<"create post process pipeline">(device.createGraphicsPipelineUnique(
+-        /*pipeline_cache*/ {}, pipeline_info));
++        cache, pipeline_info));
+ 
+     // Once pipeline is compiled, we don't need the shader module anymore
+     device.destroyShaderModule(vs_module);
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/host_passes/pp_pass.h b/gpu/shadps4/video_core/renderer_vulkan/host_passes/pp_pass.h
+index 6aebb2d..7b40993 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/host_passes/pp_pass.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/host_passes/pp_pass.h
+@@ -20,7 +20,7 @@ public:
+         u32 srgb_input = 0;
+     };
+ 
+-    void Create(vk::Device device, vk::Format surface_format);
++    void Create(vk::Device device, vk::Format surface_format, vk::PipelineCache cache = {});
+ 
+     void Render(vk::CommandBuffer cmdbuf, vk::ImageView input, vk::Extent2D input_size,
+                 Frame& output, Settings settings);
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+index 2cdcdf4..7cc97b7 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+@@ -54,7 +54,8 @@ GraphicsPipeline::GraphicsPipeline(
+     vk::PipelineCache pipeline_cache, std::span<const Shader::Info*, MaxShaderStages> infos,
+     std::span<const Shader::RuntimeInfo, MaxShaderStages> runtime_infos,
+     std::optional<const Shader::Gcn::FetchShaderData> fetch_shader_,
+-    std::span<const vk::ShaderModule> modules, SerializationSupport& sdata, bool preloading)
++    std::span<const vk::ShaderModule> modules, SerializationSupport& sdata, bool preloading,
++    Gow137::Queue* queue137, std::atomic<u64>* dirty137)
+     : Pipeline{instance, scheduler, desc_heap, profile, pipeline_cache}, key{key_},
+       fetch_shader{std::move(fetch_shader_)} {
+     const auto started = Clock::now();
+@@ -107,55 +108,9 @@ GraphicsPipeline::GraphicsPipeline(
+         }
+     }
+ 
+-    const vk::PipelineVertexInputDivisorStateCreateInfo divisor_state = {
+-        .vertexBindingDivisorCount = static_cast<u32>(sdata.divisors.size()),
+-        .pVertexBindingDivisors = sdata.divisors.data(),
+-    };
+-
+-    const vk::PipelineVertexInputStateCreateInfo vertex_input_info = {
+-        .pNext = sdata.divisors.empty() ? nullptr : &divisor_state,
+-        .vertexBindingDescriptionCount = static_cast<u32>(sdata.vertex_bindings.size()),
+-        .pVertexBindingDescriptions = sdata.vertex_bindings.data(),
+-        .vertexAttributeDescriptionCount = static_cast<u32>(sdata.vertex_attributes.size()),
+-        .pVertexAttributeDescriptions = sdata.vertex_attributes.data(),
+-    };
+-
+-    const auto topology = LiverpoolToVK::PrimitiveType(key.prim_type);
+-    const vk::PipelineInputAssemblyStateCreateInfo input_assembly = {
+-        .topology = topology,
+-    };
+ 
+     const bool is_rect_list = key.prim_type == AmdGpu::PrimitiveType::RectList;
+     const bool is_quad_list = key.prim_type == AmdGpu::PrimitiveType::QuadList;
+-    const vk::PipelineTessellationStateCreateInfo tessellation_state = {
+-        .patchControlPoints = is_rect_list ? 3U : (is_quad_list ? 4U : key.patch_control_points),
+-    };
+-
+-    vk::StructureChain raster_chain = {
+-        vk::PipelineRasterizationStateCreateInfo{
+-            .depthClampEnable = key.depth_clamp_enable &&
+-                                (!key.depth_clip_enable || instance.IsDepthClipEnableSupported()),
+-            .rasterizerDiscardEnable = false,
+-            .polygonMode = LiverpoolToVK::PolygonMode(key.polygon_mode),
+-            .lineWidth = 1.0f,
+-        },
+-        vk::PipelineRasterizationProvokingVertexStateCreateInfoEXT{
+-            .provokingVertexMode = key.provoking_vtx_last == AmdGpu::ProvokingVtxLast::First
+-                                       ? vk::ProvokingVertexModeEXT::eFirstVertex
+-                                       : vk::ProvokingVertexModeEXT::eLastVertex,
+-        },
+-        vk::PipelineRasterizationDepthClipStateCreateInfoEXT{
+-            .depthClipEnable = key.depth_clip_enable,
+-        },
+-    };
+-
+-    if (!instance.IsProvokingVertexSupported()) {
+-        raster_chain.unlink<vk::PipelineRasterizationProvokingVertexStateCreateInfoEXT>();
+-    }
+-    if (!instance.IsDepthClipEnableSupported()) {
+-        raster_chain.unlink<vk::PipelineRasterizationDepthClipStateCreateInfoEXT>();
+-    }
+-
+     if (!preloading) {
+         const auto& fs_info = runtime_infos[u32(Shader::SwStage::Fragment)].hw.fs;
+         sdata.multisampling = {
+@@ -166,44 +121,6 @@ GraphicsPipeline::GraphicsPipeline(
+         };
+     }
+ 
+-    const vk::PipelineViewportDepthClipControlCreateInfoEXT clip_control = {
+-        .negativeOneToOne = key.clip_space == AmdGpu::ClipSpace::MinusWToW,
+-    };
+-
+-    const vk::PipelineViewportStateCreateInfo viewport_info = {
+-        .pNext = instance.IsDepthClipControlSupported() ? &clip_control : nullptr,
+-    };
+-
+-    boost::container::static_vector<vk::DynamicState, 32> dynamic_states = {
+-        vk::DynamicState::eViewportWithCount,  vk::DynamicState::eScissorWithCount,
+-        vk::DynamicState::eBlendConstants,     vk::DynamicState::eDepthTestEnable,
+-        vk::DynamicState::eDepthWriteEnable,   vk::DynamicState::eDepthCompareOp,
+-        vk::DynamicState::eDepthBiasEnable,    vk::DynamicState::eDepthBias,
+-        vk::DynamicState::eStencilTestEnable,  vk::DynamicState::eStencilReference,
+-        vk::DynamicState::eStencilCompareMask, vk::DynamicState::eStencilWriteMask,
+-        vk::DynamicState::eStencilOp,          vk::DynamicState::eCullMode,
+-        vk::DynamicState::eFrontFace,          vk::DynamicState::eRasterizerDiscardEnable,
+-        vk::DynamicState::eLineWidth,          vk::DynamicState::ePrimitiveRestartEnable,
+-    };
+-
+-    if (instance.IsDepthBoundsSupported()) {
+-        dynamic_states.push_back(vk::DynamicState::eDepthBoundsTestEnable);
+-        dynamic_states.push_back(vk::DynamicState::eDepthBounds);
+-    }
+-    if (instance.IsDynamicColorWriteMaskSupported()) {
+-        dynamic_states.push_back(vk::DynamicState::eColorWriteMaskEXT);
+-    }
+-    if (instance.IsVertexInputDynamicState()) {
+-        dynamic_states.push_back(vk::DynamicState::eVertexInputEXT);
+-    } else if (!sdata.vertex_bindings.empty()) {
+-        dynamic_states.push_back(vk::DynamicState::eVertexInputBindingStride);
+-    }
+-
+-    const vk::PipelineDynamicStateCreateInfo dynamic_info = {
+-        .dynamicStateCount = static_cast<u32>(dynamic_states.size()),
+-        .pDynamicStates = dynamic_states.data(),
+-    };
+-
+     boost::container::static_vector<vk::PipelineShaderStageCreateInfo, MaxShaderStages>
+         shader_stages;
+     auto stage = u32(Shader::SwStage::Vertex);
+@@ -280,321 +197,426 @@ GraphicsPipeline::GraphicsPipeline(
+         });
+     }
+ 
+-    const vk::PipelineShaderStageRequiredSubgroupSizeCreateInfo subgroup_size_ci = {
+-        .requiredSubgroupSize = 64,
+-    };
+-    for (auto& stage : shader_stages) {
+-        stage.pNext = instance.IsSubgroupSize64Supported() ? &subgroup_size_ci : nullptr;
+-    }
++    const auto* fragment = infos[u32(Shader::SwStage::Fragment)];
++    const u64 ps_hash = fragment ? fragment->pgm_hash : 0;
++    // Match both stages and the attachment layout. Exclude the old material list.
++    const auto* vertex = infos[u32(Shader::SwStage::Vertex)];
++    const u64 vs_hash = vertex ? vertex->pgm_hash : 0;
+ 
+-    const auto depth_format =
+-        instance.GetSupportedFormat(LiverpoolToVK::DepthFormat(key.z_format, key.stencil_format),
+-                                    vk::FormatFeatureFlagBits2::eDepthStencilAttachment);
+-    std::array<vk::Format, Shader::IR::NumRenderTargets> color_formats;
+-    for (s32 i = 0; i < key.num_color_attachments; ++i) {
+-        const auto& col_buf = key.color_buffers[i];
+-        const auto format = LiverpoolToVK::SurfaceFormat(col_buf.data_format, col_buf.num_format);
+-        const auto color_format =
+-            instance.GetSupportedFormat(format, vk::FormatFeatureFlagBits2::eColorAttachment);
+-        if (!instance.IsFormatSupported(color_format,
+-                                        vk::FormatFeatureFlagBits2::eColorAttachment)) {
+-            LOG_WARNING(Render_Vulkan,
+-                        "color buffer format {} does not support COLOR_ATTACHMENT_BIT",
+-                        vk::to_string(color_format));
+-        }
+-        color_formats[i] = color_format;
+-    }
++    // Stage A has finished reading mutable guest data. Rebuild all Vulkan pointer
++    // chains inside the job, using only owned values and cache-lifetime handles.
++    auto create137 = [this, &instance, started, device, debug_str, preloading, pipeline_cache,
++                      ps_hash, vs_hash, is_rect_list, is_quad_list]
++                     (const SerializationSupport& sdata, auto& shader_stages, bool deferred137) {
++        const vk::PipelineVertexInputDivisorStateCreateInfo divisor_state = {
++            .vertexBindingDivisorCount = static_cast<u32>(sdata.divisors.size()),
++            .pVertexBindingDivisors = sdata.divisors.data(),
++        };
+ 
+-    std::array<vk::SampleCountFlagBits, AmdGpu::NUM_COLOR_BUFFERS> color_samples;
+-    std::ranges::transform(key.color_samples, color_samples.begin(), [&instance](u8 num_samples) {
+-        return num_samples ? LiverpoolToVK::NumSamples(num_samples, instance.GetColorSampleCounts())
+-                           : vk::SampleCountFlagBits::e1;
+-    });
+-    const vk::AttachmentSampleCountInfoAMD mixed_samples = {
+-        .colorAttachmentCount = key.num_color_attachments,
+-        .pColorAttachmentSamples = color_samples.data(),
+-        .depthStencilAttachmentSamples =
+-            LiverpoolToVK::NumSamples(key.depth_samples, instance.GetDepthSampleCounts()),
+-    };
++        const vk::PipelineVertexInputStateCreateInfo vertex_input_info = {
++            .pNext = sdata.divisors.empty() ? nullptr : &divisor_state,
++            .vertexBindingDescriptionCount = static_cast<u32>(sdata.vertex_bindings.size()),
++            .pVertexBindingDescriptions = sdata.vertex_bindings.data(),
++            .vertexAttributeDescriptionCount = static_cast<u32>(sdata.vertex_attributes.size()),
++            .pVertexAttributeDescriptions = sdata.vertex_attributes.data(),
++        };
+ 
+-    const vk::PipelineRenderingCreateInfo pipeline_rendering_ci = {
+-        .pNext = instance.IsMixedDepthSamplesSupported() ? &mixed_samples : nullptr,
+-        .colorAttachmentCount = key.num_color_attachments,
+-        .pColorAttachmentFormats = color_formats.data(),
+-        .depthAttachmentFormat = key.z_format != AmdGpu::DepthBuffer::ZFormat::Invalid
+-                                     ? depth_format
+-                                     : vk::Format::eUndefined,
+-        .stencilAttachmentFormat = key.stencil_format != AmdGpu::DepthBuffer::StencilFormat::Invalid
+-                                       ? depth_format
+-                                       : vk::Format::eUndefined,
+-    };
++        const auto topology = LiverpoolToVK::PrimitiveType(key.prim_type);
++        const vk::PipelineInputAssemblyStateCreateInfo input_assembly = {
++            .topology = topology,
++        };
++
++        const vk::PipelineTessellationStateCreateInfo tessellation_state = {
++            .patchControlPoints = is_rect_list ? 3U : (is_quad_list ? 4U : key.patch_control_points),
++        };
+ 
+-    std::array<vk::PipelineColorBlendAttachmentState, AmdGpu::NUM_COLOR_BUFFERS> attachments;
+-    // gow3: GNM scales MIN/MAX operands, Vulkan does not (vk_blend_rewrite.h). A self-scaled
+-    // MIN/MAX is drawn twice: native, then this pipeline squares the destination.
+-    std::array<vk::PipelineColorBlendAttachmentState, AmdGpu::NUM_COLOR_BUFFERS> square_attachments;
+-    bool needs_square_pass = false;
+-    for (u32 i = 0; i < key.num_color_attachments; i++) {
+-        const auto& control = key.blend_controls[i];
+-        const auto target_format = key.color_buffers[i].num_format;
+-        BlendEquation color_equation{control.color_src_factor, control.color_func,
+-                                     control.color_dst_factor};
+-        BlendEquation alpha_equation{
+-            control.separate_alpha_blend ? control.alpha_src_factor : control.color_src_factor,
+-            control.separate_alpha_blend ? control.alpha_func : control.color_func,
+-            control.separate_alpha_blend ? control.alpha_dst_factor : control.color_dst_factor};
+-        const auto color_rewrite =
+-            RewriteScaledMinMaxBlend(color_equation, target_format, BlendChannel::Color);
+-        const auto alpha_rewrite =
+-            RewriteScaledMinMaxBlend(alpha_equation, target_format, BlendChannel::Alpha);
+-        const bool writes_color = bool(key.write_masks[i] & (vk::ColorComponentFlagBits::eR |
+-                                                             vk::ColorComponentFlagBits::eG |
+-                                                             vk::ColorComponentFlagBits::eB));
+-        const bool writes_alpha = bool(key.write_masks[i] & vk::ColorComponentFlagBits::eA);
+-        if (control.enable &&
+-            ((writes_color && color_rewrite == BlendRewriteResult::Unsupported) ||
+-             (writes_alpha && alpha_rewrite == BlendRewriteResult::Unsupported))) {
+-            LOG_WARNING(Render_Vulkan,
+-                        "Scaled MIN/MAX blend on attachment {} has no Vulkan equivalent "
+-                        "(format {}, color {}/{}/{}, alpha {}/{}/{})",
+-                        i, u32(target_format), u32(color_equation.src_factor),
+-                        u32(color_equation.function), u32(color_equation.dst_factor),
+-                        u32(alpha_equation.src_factor), u32(alpha_equation.function),
+-                        u32(alpha_equation.dst_factor));
++        vk::StructureChain raster_chain = {
++            vk::PipelineRasterizationStateCreateInfo{
++                .depthClampEnable = key.depth_clamp_enable &&
++                                    (!key.depth_clip_enable || instance.IsDepthClipEnableSupported()),
++                .rasterizerDiscardEnable = false,
++                .polygonMode = LiverpoolToVK::PolygonMode(key.polygon_mode),
++                .lineWidth = 1.0f,
++            },
++            vk::PipelineRasterizationProvokingVertexStateCreateInfoEXT{
++                .provokingVertexMode = key.provoking_vtx_last == AmdGpu::ProvokingVtxLast::First
++                                           ? vk::ProvokingVertexModeEXT::eFirstVertex
++                                           : vk::ProvokingVertexModeEXT::eLastVertex,
++            },
++            vk::PipelineRasterizationDepthClipStateCreateInfoEXT{
++                .depthClipEnable = key.depth_clip_enable,
++            },
++        };
++
++        if (!instance.IsProvokingVertexSupported()) {
++            raster_chain.unlink<vk::PipelineRasterizationProvokingVertexStateCreateInfoEXT>();
++        }
++        if (!instance.IsDepthClipEnableSupported()) {
++            raster_chain.unlink<vk::PipelineRasterizationDepthClipStateCreateInfoEXT>();
+         }
+-        const bool square_color =
+-            control.enable && writes_color && color_rewrite == BlendRewriteResult::Squared;
+-        const bool square_alpha =
+-            control.enable && writes_alpha && alpha_rewrite == BlendRewriteResult::Squared;
+-        needs_square_pass |= square_color || square_alpha;
+-
+-        const auto src_color = LiverpoolToVK::BlendFactor(color_equation.src_factor);
+-        const auto dst_color = LiverpoolToVK::BlendFactor(color_equation.dst_factor);
+-
+-        attachments[i] = vk::PipelineColorBlendAttachmentState{
+-            .blendEnable = control.enable,
+-            .srcColorBlendFactor = src_color,
+-            .dstColorBlendFactor = dst_color,
+-            .colorBlendOp = LiverpoolToVK::BlendOp(color_equation.function),
+-            .srcAlphaBlendFactor = LiverpoolToVK::BlendFactor(alpha_equation.src_factor),
+-            .dstAlphaBlendFactor = LiverpoolToVK::BlendFactor(alpha_equation.dst_factor),
+-            .alphaBlendOp = LiverpoolToVK::BlendOp(alpha_equation.function),
+-            .colorWriteMask =
+-                instance.IsDynamicColorWriteMaskSupported()
+-                    ? vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
+-                          vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA
+-                    : key.write_masks[i],
++
++        const vk::PipelineViewportDepthClipControlCreateInfoEXT clip_control = {
++            .negativeOneToOne = key.clip_space == AmdGpu::ClipSpace::MinusWToW,
+         };
+-        square_attachments[i] = vk::PipelineColorBlendAttachmentState{
+-            .blendEnable = true,
+-            .srcColorBlendFactor = vk::BlendFactor::eZero,
+-            .dstColorBlendFactor = square_color ? vk::BlendFactor::eDstColor : vk::BlendFactor::eOne,
+-            .colorBlendOp = vk::BlendOp::eAdd,
+-            .srcAlphaBlendFactor = vk::BlendFactor::eZero,
+-            .dstAlphaBlendFactor = square_alpha ? vk::BlendFactor::eDstAlpha : vk::BlendFactor::eOne,
+-            .alphaBlendOp = vk::BlendOp::eAdd,
+-            .colorWriteMask = attachments[i].colorWriteMask,
++
++        const vk::PipelineViewportStateCreateInfo viewport_info = {
++            .pNext = instance.IsDepthClipControlSupported() ? &clip_control : nullptr,
+         };
+ 
+-        // On GCN GPU there is an additional mask which allows to control color components exported
+-        // from a pixel shader. A situation possible, when the game may mask out the alpha channel,
+-        // while it is still need to be used in blending ops. For such cases, HW will default alpha
+-        // to 1 and perform the blending, while shader normally outputs 0 in the last component.
+-        // Unfortunatelly, Vulkan doesn't provide any control on blend inputs, so below we detecting
+-        // such cases and override alpha value in order to emulate HW behaviour.
+-        const auto has_alpha_masked_out =
+-            (key.cb_shader_mask.GetMask(i) & AmdGpu::ColorBufferMask::ComponentA) == 0;
+-        const auto has_src_alpha_in_src_blend = src_color == vk::BlendFactor::eSrcAlpha ||
+-                                                src_color == vk::BlendFactor::eOneMinusSrcAlpha;
+-        const auto has_src_alpha_in_dst_blend = dst_color == vk::BlendFactor::eSrcAlpha ||
+-                                                dst_color == vk::BlendFactor::eOneMinusSrcAlpha;
+-        if (has_alpha_masked_out && has_src_alpha_in_src_blend) {
+-            attachments[i].srcColorBlendFactor = src_color == vk::BlendFactor::eSrcAlpha
+-                                                     ? vk::BlendFactor::eOne
+-                                                     : vk::BlendFactor::eZero; // 1-A
++        boost::container::static_vector<vk::DynamicState, 32> dynamic_states = {
++            vk::DynamicState::eViewportWithCount,  vk::DynamicState::eScissorWithCount,
++            vk::DynamicState::eBlendConstants,     vk::DynamicState::eDepthTestEnable,
++            vk::DynamicState::eDepthWriteEnable,   vk::DynamicState::eDepthCompareOp,
++            vk::DynamicState::eDepthBiasEnable,    vk::DynamicState::eDepthBias,
++            vk::DynamicState::eStencilTestEnable,  vk::DynamicState::eStencilReference,
++            vk::DynamicState::eStencilCompareMask, vk::DynamicState::eStencilWriteMask,
++            vk::DynamicState::eStencilOp,          vk::DynamicState::eCullMode,
++            vk::DynamicState::eFrontFace,          vk::DynamicState::eRasterizerDiscardEnable,
++            vk::DynamicState::eLineWidth,          vk::DynamicState::ePrimitiveRestartEnable,
++        };
++
++        if (instance.IsDepthBoundsSupported()) {
++            dynamic_states.push_back(vk::DynamicState::eDepthBoundsTestEnable);
++            dynamic_states.push_back(vk::DynamicState::eDepthBounds);
+         }
+-        if (has_alpha_masked_out && has_src_alpha_in_dst_blend) {
+-            attachments[i].dstColorBlendFactor = dst_color == vk::BlendFactor::eSrcAlpha
+-                                                     ? vk::BlendFactor::eOne
+-                                                     : vk::BlendFactor::eZero; // 1-A
++        if (instance.IsDynamicColorWriteMaskSupported()) {
++            dynamic_states.push_back(vk::DynamicState::eColorWriteMaskEXT);
++        }
++        if (instance.IsVertexInputDynamicState()) {
++            dynamic_states.push_back(vk::DynamicState::eVertexInputEXT);
++        } else if (!sdata.vertex_bindings.empty()) {
++            dynamic_states.push_back(vk::DynamicState::eVertexInputBindingStride);
+         }
+-    }
+ 
+-    const vk::PipelineColorBlendStateCreateInfo color_blending = {
+-        .logicOpEnable =
+-            instance.IsLogicOpSupported() && key.logic_op != AmdGpu::ColorControl::LogicOp::Copy,
+-        .logicOp = LiverpoolToVK::LogicOp(key.logic_op),
+-        .attachmentCount = key.num_color_attachments,
+-        .pAttachments = attachments.data(),
+-        .blendConstants = std::array{1.0f, 1.0f, 1.0f, 1.0f},
+-    };
++        const vk::PipelineDynamicStateCreateInfo dynamic_info = {
++            .dynamicStateCount = static_cast<u32>(dynamic_states.size()),
++            .pDynamicStates = dynamic_states.data(),
++        };
+ 
+-    // Required by spec unless VK_EXT_extended_dynamic_state3 is supported.
+-    // In practice, we use dynamic state for all of it.
+-    constexpr vk::PipelineDepthStencilStateCreateInfo depth_stencil_info = {};
++        const vk::PipelineShaderStageRequiredSubgroupSizeCreateInfo subgroup_size_ci = {
++            .requiredSubgroupSize = 64,
++        };
++        for (auto& stage : shader_stages) {
++            stage.pNext = instance.IsSubgroupSize64Supported() ? &subgroup_size_ci : nullptr;
++        }
+ 
+-    const auto* fragment = infos[u32(Shader::SwStage::Fragment)];
+-    const u64 ps_hash = fragment ? fragment->pgm_hash : 0;
+-    // Match both stages and the attachment layout. Exclude the old material list.
+-    const auto* vertex = infos[u32(Shader::SwStage::Vertex)];
+-    const u64 vs_hash = vertex ? vertex->pgm_hash : 0;
+-    const bool flat55 = key.num_color_attachments == 1 && ps_hash == 0xf98b9d0a &&
+-        vs_hash == 0x7beef78d && !attachments[0].blendEnable;
+-    const bool selected_pair =
+-        (ps_hash == 0x0636fecd && vs_hash == 0x41a05242) ||
+-        (ps_hash == 0x0c0821f3 && vs_hash == 0x41a05242) ||
+-        (ps_hash == 0x3fc2e8e7 && vs_hash == 0x41a05242) ||
+-        (ps_hash == 0x47a2553a && vs_hash == 0x41a05242) ||
+-        (ps_hash == 0x5cadb8bf && vs_hash == 0x41a05242) ||
+-        (ps_hash == 0x62e900cc && vs_hash == 0x719ac81d) ||
+-        (ps_hash == 0x6dfae2f0 && vs_hash == 0x41a05242) ||
+-        (ps_hash == 0x74ee7cd0 && vs_hash == 0x41a05242) ||
+-        (ps_hash == 0x9ba4b2a3 && vs_hash == 0x719ac81d) ||
+-        (ps_hash == 0xa8f70e3b && vs_hash == 0x719ac81d) ||
+-        (ps_hash == 0xa9edd531 && vs_hash == 0x41a05242) ||
+-        (ps_hash == 0xb2db1629 && vs_hash == 0x2928a54d) ||
+-        (ps_hash == 0xbe9dcbe1 && vs_hash == 0x719ac81d) ||
+-        (ps_hash == 0xe55d6ae0 && vs_hash == 0x2928a54d) ||
+-        (ps_hash == 0xf3401786 && vs_hash == 0x41a05242) ||
+-        (ps_hash == 0xf4fcbb5a && vs_hash == 0x719ac81d) ||
+-        (ps_hash == 0xf6531655 && vs_hash == 0x41a05242) ||
+-        (ps_hash == 0xffa1cb1e && vs_hash == 0x719ac81d);
+-    static const bool expand56 = [] {
+-        const auto* setting = std::getenv("GOW2018_EXPAND56");
+-        return setting && setting[0]=='1';
+-    }();
+-    // Low-coverage pairs: no more than 126 FS invocations/frame in the R55 entry.
+-    const bool tiny57 = (ps_hash == 0xac0cf907 && vs_hash == 0x5f895df0) ||
+-                        (ps_hash == 0xd9b13d6c && vs_hash == 0x2213b4ba) ||
+-                        (ps_hash == 0xa9edd531 && (vs_hash == 0xa5dbcb6d || vs_hash == 0x8478bf93));
+-    const bool extra56 = expand56 && !tiny57 && (
+-        (ps_hash == 0x1001f50a && vs_hash == 0xcc6f5cb7) ||
+-        (ps_hash == 0x3fc2e8e7 && vs_hash == 0x8478bf93) ||
+-        (ps_hash == 0x5cadb8bf && vs_hash == 0x682fe85e) ||
+-        (ps_hash == 0x7141ab56 && vs_hash == 0x2213b4ba) ||
+-        (ps_hash == 0x74ee7cd0 && vs_hash == 0x682fe85e) ||
+-        (ps_hash == 0x9ba4b2a3 && vs_hash == 0xeb1b83a0) ||
+-        (ps_hash == 0xa8f70e3b && vs_hash == 0x5f895df0) ||
+-        (ps_hash == 0xa9edd531 && vs_hash == 0x682fe85e) ||
+-        (ps_hash == 0xa9edd531 && vs_hash == 0x8478bf93) ||
+-        (ps_hash == 0xa9edd531 && vs_hash == 0xa5dbcb6d) ||
+-        (ps_hash == 0xac0cf907 && vs_hash == 0x5f895df0) ||
+-        (ps_hash == 0xb8657b56 && vs_hash == 0x5f895df0) ||
+-        (ps_hash == 0xbd0dd279 && vs_hash == 0x5f895df0) ||
+-        (ps_hash == 0xc8c22d99 && vs_hash == 0x3fe585d4) ||
+-        (ps_hash == 0xd9b13d6c && vs_hash == 0x2213b4ba) ||
+-        (ps_hash == 0xf03d9e45 && vs_hash == 0x3fe585d4) ||
+-        (ps_hash == 0xf4fcbb5a && vs_hash == 0x5f895df0) ||
+-        (ps_hash == 0xffa1cb1e && vs_hash == 0x5f895df0));
+-    const bool matching = (selected_pair || extra56) && key.num_color_attachments == 5 &&
+-        pipeline_rendering_ci.depthAttachmentFormat == vk::Format::eD32SfloatS8Uint &&
+-        color_formats[0] == vk::Format::eR8G8B8A8Unorm &&
+-        color_formats[1] == vk::Format::eA2B10G10R10UnormPack32 &&
+-        color_formats[2] == vk::Format::eR8G8B8A8Unorm &&
+-        color_formats[3] == vk::Format::eR16G16B16A16Sfloat &&
+-        color_formats[4] == vk::Format::eR16G16Sfloat &&
+-        !attachments[0].blendEnable && !attachments[1].blendEnable &&
+-        !attachments[2].blendEnable && !attachments[3].blendEnable && !attachments[4].blendEnable;
+-    const bool coarse = instance.GowMaterialVrs() && (flat55 || matching) &&
+-        sdata.multisampling.rasterizationSamples == vk::SampleCountFlagBits::e1 &&
+-        !sdata.multisampling.sampleShadingEnable && !needs_square_pass;
+-    vk::PipelineFragmentShadingRateStateCreateInfoKHR shading{};
+-    shading.pNext = &pipeline_rendering_ci;
+-    shading.fragmentSize = vk::Extent2D{2, 2};
+-    shading.combinerOps[0] = vk::FragmentShadingRateCombinerOpKHR::eKeep;
+-    shading.combinerOps[1] = vk::FragmentShadingRateCombinerOpKHR::eKeep;
+-    vk::GraphicsPipelineCreateInfo pipeline_info = {
+-        .pNext = coarse ? static_cast<const void*>(&shading) : static_cast<const void*>(&pipeline_rendering_ci),
+-        .stageCount = static_cast<u32>(shader_stages.size()),
+-        .pStages = shader_stages.data(),
+-        .pVertexInputState = !instance.IsVertexInputDynamicState() ? &vertex_input_info : nullptr,
+-        .pInputAssemblyState = &input_assembly,
+-        .pTessellationState = &tessellation_state,
+-        .pViewportState = &viewport_info,
+-        .pRasterizationState = &raster_chain.get(),
+-        .pMultisampleState = &sdata.multisampling,
+-        .pDepthStencilState =
+-            !instance.IsExtendedDynamicState3Supported() ? &depth_stencil_info : nullptr,
+-        .pColorBlendState = &color_blending,
+-        .pDynamicState = &dynamic_info,
+-        .layout = *pipeline_layout,
+-    };
++        const auto depth_format =
++            instance.GetSupportedFormat(LiverpoolToVK::DepthFormat(key.z_format, key.stencil_format),
++                                        vk::FormatFeatureFlagBits2::eDepthStencilAttachment);
++        std::array<vk::Format, Shader::IR::NumRenderTargets> color_formats;
++        for (s32 i = 0; i < key.num_color_attachments; ++i) {
++            const auto& col_buf = key.color_buffers[i];
++            const auto format = LiverpoolToVK::SurfaceFormat(col_buf.data_format, col_buf.num_format);
++            const auto color_format =
++                instance.GetSupportedFormat(format, vk::FormatFeatureFlagBits2::eColorAttachment);
++            if (!instance.IsFormatSupported(color_format,
++                                            vk::FormatFeatureFlagBits2::eColorAttachment)) {
++                LOG_WARNING(Render_Vulkan,
++                            "color buffer format {} does not support COLOR_ATTACHMENT_BIT",
++                            vk::to_string(color_format));
++            }
++            color_formats[i] = color_format;
++        }
+ 
+-    const auto binary_directory = Common::FS::GetUserPath(Common::FS::PathType::CacheDir) /
+-        Common::ElfInfo::Instance().GameSerial() /
+-        (Gow57::useSky95(ps_hash) ? "pipeline-binaries-sky95" :
+-         Gow57::enabled() && (Gow57::material102(vs_hash) || key.num_color_attachments==5) ?
+-         (coarse ? "pipeline-binaries-r102-coarse" : "pipeline-binaries-r102") :
+-         Gow57::enabled() && (Gow57::targeted91(vs_hash) || Gow57::targeted91(ps_hash)) ?
+-         (coarse ? "pipeline-binaries-r91-coarse" : "pipeline-binaries-r91") :
+-         Gow57::enabled() && (Gow57::targeted90(vs_hash) || Gow57::targeted90(ps_hash)) ?
+-         (coarse ? "pipeline-binaries-r90-coarse" : "pipeline-binaries-r90") :
+-         Gow57::enabled() && (Gow57::targeted87(vs_hash) || Gow57::targeted87(ps_hash)) ?
+-         (coarse ? "pipeline-binaries-r87-coarse" : "pipeline-binaries-r87") :
+-         Gow57::enabled() ? (coarse ? "pipeline-binaries-r57-coarse" : "pipeline-binaries-r57") :
+-         (coarse ? "pipeline-binaries-pairs56-2x2" : "pipeline-binaries"));
+-    const bool pair59 = !needs_square_pass && !shader_stages.empty() &&
+-        shader_stages.front().stage == vk::ShaderStageFlagBits::eVertex &&
+-        Gow59V::pipeline89(vs_hash,ps_hash,key.num_color_attachments);
+-    const auto alternate59 = [&] {
+-        auto words = Gow59V::lookup(device, shader_stages.front().module, vs_hash);
+-        if (!ps_hash && !key.num_color_attachments && shader_stages.size()==1)
+-            Gow57::depth110(words,vs_hash);
+-        if (words.empty()) return;
+-        const vk::ShaderModuleCreateInfo ci{.codeSize=words.size()*sizeof(u32), .pCode=words.data()};
+-        auto module = device.createShaderModuleUnique(ci);
+-        if (module.result != vk::Result::eSuccess) return;
+-        auto stages59 = shader_stages;
+-        stages59.front().module = *module.value;
+-        auto info59 = pipeline_info;
+-        info59.pStages = stages59.data();
+-        auto alt = device.createGraphicsPipelineUnique(pipeline_cache,info59);
+-        if (alt.result == vk::Result::eSuccess) single59 = std::move(alt.value);
++        std::array<vk::SampleCountFlagBits, AmdGpu::NUM_COLOR_BUFFERS> color_samples;
++        std::ranges::transform(key.color_samples, color_samples.begin(), [&instance](u8 num_samples) {
++            return num_samples ? LiverpoolToVK::NumSamples(num_samples, instance.GetColorSampleCounts())
++                               : vk::SampleCountFlagBits::e1;
++        });
++        const vk::AttachmentSampleCountInfoAMD mixed_samples = {
++            .colorAttachmentCount = key.num_color_attachments,
++            .pColorAttachmentSamples = color_samples.data(),
++            .depthStencilAttachmentSamples =
++                LiverpoolToVK::NumSamples(key.depth_samples, instance.GetDepthSampleCounts()),
++        };
++
++        const vk::PipelineRenderingCreateInfo pipeline_rendering_ci = {
++            .pNext = instance.IsMixedDepthSamplesSupported() ? &mixed_samples : nullptr,
++            .colorAttachmentCount = key.num_color_attachments,
++            .pColorAttachmentFormats = color_formats.data(),
++            .depthAttachmentFormat = key.z_format != AmdGpu::DepthBuffer::ZFormat::Invalid
++                                         ? depth_format
++                                         : vk::Format::eUndefined,
++            .stencilAttachmentFormat = key.stencil_format != AmdGpu::DepthBuffer::StencilFormat::Invalid
++                                           ? depth_format
++                                           : vk::Format::eUndefined,
++        };
++
++        std::array<vk::PipelineColorBlendAttachmentState, AmdGpu::NUM_COLOR_BUFFERS> attachments;
++        // gow3: GNM scales MIN/MAX operands, Vulkan does not (vk_blend_rewrite.h). A self-scaled
++        // MIN/MAX is drawn twice: native, then this pipeline squares the destination.
++        std::array<vk::PipelineColorBlendAttachmentState, AmdGpu::NUM_COLOR_BUFFERS> square_attachments;
++        bool needs_square_pass = false;
++        for (u32 i = 0; i < key.num_color_attachments; i++) {
++            const auto& control = key.blend_controls[i];
++            const auto target_format = key.color_buffers[i].num_format;
++            BlendEquation color_equation{control.color_src_factor, control.color_func,
++                                         control.color_dst_factor};
++            BlendEquation alpha_equation{
++                control.separate_alpha_blend ? control.alpha_src_factor : control.color_src_factor,
++                control.separate_alpha_blend ? control.alpha_func : control.color_func,
++                control.separate_alpha_blend ? control.alpha_dst_factor : control.color_dst_factor};
++            const auto color_rewrite =
++                RewriteScaledMinMaxBlend(color_equation, target_format, BlendChannel::Color);
++            const auto alpha_rewrite =
++                RewriteScaledMinMaxBlend(alpha_equation, target_format, BlendChannel::Alpha);
++            const bool writes_color = bool(key.write_masks[i] & (vk::ColorComponentFlagBits::eR |
++                                                                 vk::ColorComponentFlagBits::eG |
++                                                                 vk::ColorComponentFlagBits::eB));
++            const bool writes_alpha = bool(key.write_masks[i] & vk::ColorComponentFlagBits::eA);
++            if (control.enable &&
++                ((writes_color && color_rewrite == BlendRewriteResult::Unsupported) ||
++                 (writes_alpha && alpha_rewrite == BlendRewriteResult::Unsupported))) {
++                LOG_WARNING(Render_Vulkan,
++                            "Scaled MIN/MAX blend on attachment {} has no Vulkan equivalent "
++                            "(format {}, color {}/{}/{}, alpha {}/{}/{})",
++                            i, u32(target_format), u32(color_equation.src_factor),
++                            u32(color_equation.function), u32(color_equation.dst_factor),
++                            u32(alpha_equation.src_factor), u32(alpha_equation.function),
++                            u32(alpha_equation.dst_factor));
++            }
++            const bool square_color =
++                control.enable && writes_color && color_rewrite == BlendRewriteResult::Squared;
++            const bool square_alpha =
++                control.enable && writes_alpha && alpha_rewrite == BlendRewriteResult::Squared;
++            needs_square_pass |= square_color || square_alpha;
++
++            const auto src_color = LiverpoolToVK::BlendFactor(color_equation.src_factor);
++            const auto dst_color = LiverpoolToVK::BlendFactor(color_equation.dst_factor);
++
++            attachments[i] = vk::PipelineColorBlendAttachmentState{
++                .blendEnable = control.enable,
++                .srcColorBlendFactor = src_color,
++                .dstColorBlendFactor = dst_color,
++                .colorBlendOp = LiverpoolToVK::BlendOp(color_equation.function),
++                .srcAlphaBlendFactor = LiverpoolToVK::BlendFactor(alpha_equation.src_factor),
++                .dstAlphaBlendFactor = LiverpoolToVK::BlendFactor(alpha_equation.dst_factor),
++                .alphaBlendOp = LiverpoolToVK::BlendOp(alpha_equation.function),
++                .colorWriteMask =
++                    instance.IsDynamicColorWriteMaskSupported()
++                        ? vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
++                              vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA
++                        : key.write_masks[i],
++            };
++            square_attachments[i] = vk::PipelineColorBlendAttachmentState{
++                .blendEnable = true,
++                .srcColorBlendFactor = vk::BlendFactor::eZero,
++                .dstColorBlendFactor = square_color ? vk::BlendFactor::eDstColor : vk::BlendFactor::eOne,
++                .colorBlendOp = vk::BlendOp::eAdd,
++                .srcAlphaBlendFactor = vk::BlendFactor::eZero,
++                .dstAlphaBlendFactor = square_alpha ? vk::BlendFactor::eDstAlpha : vk::BlendFactor::eOne,
++                .alphaBlendOp = vk::BlendOp::eAdd,
++                .colorWriteMask = attachments[i].colorWriteMask,
++            };
++
++            // On GCN GPU there is an additional mask which allows to control color components exported
++            // from a pixel shader. A situation possible, when the game may mask out the alpha channel,
++            // while it is still need to be used in blending ops. For such cases, HW will default alpha
++            // to 1 and perform the blending, while shader normally outputs 0 in the last component.
++            // Unfortunatelly, Vulkan doesn't provide any control on blend inputs, so below we detecting
++            // such cases and override alpha value in order to emulate HW behaviour.
++            const auto has_alpha_masked_out =
++                (key.cb_shader_mask.GetMask(i) & AmdGpu::ColorBufferMask::ComponentA) == 0;
++            const auto has_src_alpha_in_src_blend = src_color == vk::BlendFactor::eSrcAlpha ||
++                                                    src_color == vk::BlendFactor::eOneMinusSrcAlpha;
++            const auto has_src_alpha_in_dst_blend = dst_color == vk::BlendFactor::eSrcAlpha ||
++                                                    dst_color == vk::BlendFactor::eOneMinusSrcAlpha;
++            if (has_alpha_masked_out && has_src_alpha_in_src_blend) {
++                attachments[i].srcColorBlendFactor = src_color == vk::BlendFactor::eSrcAlpha
++                                                         ? vk::BlendFactor::eOne
++                                                         : vk::BlendFactor::eZero; // 1-A
++            }
++            if (has_alpha_masked_out && has_src_alpha_in_dst_blend) {
++                attachments[i].dstColorBlendFactor = dst_color == vk::BlendFactor::eSrcAlpha
++                                                         ? vk::BlendFactor::eOne
++                                                         : vk::BlendFactor::eZero; // 1-A
++            }
++        }
++
++        const vk::PipelineColorBlendStateCreateInfo color_blending = {
++            .logicOpEnable =
++                instance.IsLogicOpSupported() && key.logic_op != AmdGpu::ColorControl::LogicOp::Copy,
++            .logicOp = LiverpoolToVK::LogicOp(key.logic_op),
++            .attachmentCount = key.num_color_attachments,
++            .pAttachments = attachments.data(),
++            .blendConstants = std::array{1.0f, 1.0f, 1.0f, 1.0f},
++        };
++
++        // Required by spec unless VK_EXT_extended_dynamic_state3 is supported.
++        // In practice, we use dynamic state for all of it.
++        constexpr vk::PipelineDepthStencilStateCreateInfo depth_stencil_info = {};
++
++        const bool flat55 = key.num_color_attachments == 1 && ps_hash == 0xf98b9d0a &&
++            vs_hash == 0x7beef78d && !attachments[0].blendEnable;
++        const bool selected_pair =
++            (ps_hash == 0x0636fecd && vs_hash == 0x41a05242) ||
++            (ps_hash == 0x0c0821f3 && vs_hash == 0x41a05242) ||
++            (ps_hash == 0x3fc2e8e7 && vs_hash == 0x41a05242) ||
++            (ps_hash == 0x47a2553a && vs_hash == 0x41a05242) ||
++            (ps_hash == 0x5cadb8bf && vs_hash == 0x41a05242) ||
++            (ps_hash == 0x62e900cc && vs_hash == 0x719ac81d) ||
++            (ps_hash == 0x6dfae2f0 && vs_hash == 0x41a05242) ||
++            (ps_hash == 0x74ee7cd0 && vs_hash == 0x41a05242) ||
++            (ps_hash == 0x9ba4b2a3 && vs_hash == 0x719ac81d) ||
++            (ps_hash == 0xa8f70e3b && vs_hash == 0x719ac81d) ||
++            (ps_hash == 0xa9edd531 && vs_hash == 0x41a05242) ||
++            (ps_hash == 0xb2db1629 && vs_hash == 0x2928a54d) ||
++            (ps_hash == 0xbe9dcbe1 && vs_hash == 0x719ac81d) ||
++            (ps_hash == 0xe55d6ae0 && vs_hash == 0x2928a54d) ||
++            (ps_hash == 0xf3401786 && vs_hash == 0x41a05242) ||
++            (ps_hash == 0xf4fcbb5a && vs_hash == 0x719ac81d) ||
++            (ps_hash == 0xf6531655 && vs_hash == 0x41a05242) ||
++            (ps_hash == 0xffa1cb1e && vs_hash == 0x719ac81d);
++        static const bool expand56 = [] {
++            const auto* setting = std::getenv("GOW2018_EXPAND56");
++            return setting && setting[0]=='1';
++        }();
++        // Low-coverage pairs: no more than 126 FS invocations/frame in the R55 entry.
++        const bool tiny57 = (ps_hash == 0xac0cf907 && vs_hash == 0x5f895df0) ||
++                            (ps_hash == 0xd9b13d6c && vs_hash == 0x2213b4ba) ||
++                            (ps_hash == 0xa9edd531 && (vs_hash == 0xa5dbcb6d || vs_hash == 0x8478bf93));
++        const bool extra56 = expand56 && !tiny57 && (
++            (ps_hash == 0x1001f50a && vs_hash == 0xcc6f5cb7) ||
++            (ps_hash == 0x3fc2e8e7 && vs_hash == 0x8478bf93) ||
++            (ps_hash == 0x5cadb8bf && vs_hash == 0x682fe85e) ||
++            (ps_hash == 0x7141ab56 && vs_hash == 0x2213b4ba) ||
++            (ps_hash == 0x74ee7cd0 && vs_hash == 0x682fe85e) ||
++            (ps_hash == 0x9ba4b2a3 && vs_hash == 0xeb1b83a0) ||
++            (ps_hash == 0xa8f70e3b && vs_hash == 0x5f895df0) ||
++            (ps_hash == 0xa9edd531 && vs_hash == 0x682fe85e) ||
++            (ps_hash == 0xa9edd531 && vs_hash == 0x8478bf93) ||
++            (ps_hash == 0xa9edd531 && vs_hash == 0xa5dbcb6d) ||
++            (ps_hash == 0xac0cf907 && vs_hash == 0x5f895df0) ||
++            (ps_hash == 0xb8657b56 && vs_hash == 0x5f895df0) ||
++            (ps_hash == 0xbd0dd279 && vs_hash == 0x5f895df0) ||
++            (ps_hash == 0xc8c22d99 && vs_hash == 0x3fe585d4) ||
++            (ps_hash == 0xd9b13d6c && vs_hash == 0x2213b4ba) ||
++            (ps_hash == 0xf03d9e45 && vs_hash == 0x3fe585d4) ||
++            (ps_hash == 0xf4fcbb5a && vs_hash == 0x5f895df0) ||
++            (ps_hash == 0xffa1cb1e && vs_hash == 0x5f895df0));
++        const bool matching = (selected_pair || extra56) && key.num_color_attachments == 5 &&
++            pipeline_rendering_ci.depthAttachmentFormat == vk::Format::eD32SfloatS8Uint &&
++            color_formats[0] == vk::Format::eR8G8B8A8Unorm &&
++            color_formats[1] == vk::Format::eA2B10G10R10UnormPack32 &&
++            color_formats[2] == vk::Format::eR8G8B8A8Unorm &&
++            color_formats[3] == vk::Format::eR16G16B16A16Sfloat &&
++            color_formats[4] == vk::Format::eR16G16Sfloat &&
++            !attachments[0].blendEnable && !attachments[1].blendEnable &&
++            !attachments[2].blendEnable && !attachments[3].blendEnable && !attachments[4].blendEnable;
++        const bool coarse = instance.GowMaterialVrs() && (flat55 || matching) &&
++            sdata.multisampling.rasterizationSamples == vk::SampleCountFlagBits::e1 &&
++            !sdata.multisampling.sampleShadingEnable && !needs_square_pass;
++        vk::PipelineFragmentShadingRateStateCreateInfoKHR shading{};
++        shading.pNext = &pipeline_rendering_ci;
++        shading.fragmentSize = vk::Extent2D{2, 2};
++        shading.combinerOps[0] = vk::FragmentShadingRateCombinerOpKHR::eKeep;
++        shading.combinerOps[1] = vk::FragmentShadingRateCombinerOpKHR::eKeep;
++        vk::GraphicsPipelineCreateInfo pipeline_info = {
++            .pNext = coarse ? static_cast<const void*>(&shading) : static_cast<const void*>(&pipeline_rendering_ci),
++            .stageCount = static_cast<u32>(shader_stages.size()),
++            .pStages = shader_stages.data(),
++            .pVertexInputState = !instance.IsVertexInputDynamicState() ? &vertex_input_info : nullptr,
++            .pInputAssemblyState = &input_assembly,
++            .pTessellationState = &tessellation_state,
++            .pViewportState = &viewport_info,
++            .pRasterizationState = &raster_chain.get(),
++            .pMultisampleState = &sdata.multisampling,
++            .pDepthStencilState =
++                !instance.IsExtendedDynamicState3Supported() ? &depth_stencil_info : nullptr,
++            .pColorBlendState = &color_blending,
++            .pDynamicState = &dynamic_info,
++            .layout = *pipeline_layout,
++        };
++
++        const auto binary_directory = Common::FS::GetUserPath(Common::FS::PathType::CacheDir) /
++            Common::ElfInfo::Instance().GameSerial() /
++            (Gow57::useSky95(ps_hash) ? "pipeline-binaries-sky95" :
++             Gow57::enabled() && (Gow57::material102(vs_hash) || key.num_color_attachments==5) ?
++             (coarse ? "pipeline-binaries-r102-coarse" : "pipeline-binaries-r102") :
++             Gow57::enabled() && (Gow57::targeted91(vs_hash) || Gow57::targeted91(ps_hash)) ?
++             (coarse ? "pipeline-binaries-r91-coarse" : "pipeline-binaries-r91") :
++             Gow57::enabled() && (Gow57::targeted90(vs_hash) || Gow57::targeted90(ps_hash)) ?
++             (coarse ? "pipeline-binaries-r90-coarse" : "pipeline-binaries-r90") :
++             Gow57::enabled() && (Gow57::targeted87(vs_hash) || Gow57::targeted87(ps_hash)) ?
++             (coarse ? "pipeline-binaries-r87-coarse" : "pipeline-binaries-r87") :
++             Gow57::enabled() ? (coarse ? "pipeline-binaries-r57-coarse" : "pipeline-binaries-r57") :
++             (coarse ? "pipeline-binaries-pairs56-2x2" : "pipeline-binaries"));
++        const bool pair59 = !needs_square_pass && !shader_stages.empty() &&
++            shader_stages.front().stage == vk::ShaderStageFlagBits::eVertex &&
++            Gow59V::pipeline89(vs_hash,ps_hash,key.num_color_attachments);
++        const auto alternate59 = [&] {
++            auto words = Gow59V::lookup(device, shader_stages.front().module, vs_hash);
++            if (!ps_hash && !key.num_color_attachments && shader_stages.size()==1)
++                Gow57::depth110(words,vs_hash);
++            if (words.empty()) return;
++            const vk::ShaderModuleCreateInfo ci{.codeSize=words.size()*sizeof(u32), .pCode=words.data()};
++            auto module = device.createShaderModuleUnique(ci);
++            if (module.result != vk::Result::eSuccess) return;
++            auto stages59 = shader_stages;
++            stages59.front().module = *module.value;
++            auto info59 = pipeline_info;
++            info59.pStages = stages59.data();
++            auto alt = device.createGraphicsPipelineUnique(pipeline_cache,info59);
++            if (alt.result == vk::Result::eSuccess) single59 = std::move(alt.value);
++        };
++        const bool overlap59 = !deferred137 && pair59 && !preloading && std::getenv("GOW2018_REQUIRE_PIPELINES") &&
++            !std::getenv("GOW116_SERIAL") && !instance.GetPipelineBinaryGlobalKey().keySize;
++        auto [pipeline_result, pipe] = Gow116::paired(overlap59, [&] {
++            return CreateCachedGraphicsPipeline(device, pipeline_cache, pipeline_info, key,
++                                                instance.GetPipelineBinaryGlobalKey(), binary_directory);
++        }, alternate59);
++        if (coarse && pipeline_result != vk::Result::eSuccess) {
++            single59.reset(); // Retry the pair with the same non-VRS state.
++            std::fprintf(stderr, "GOW2018 VRS fallback ps=%llx\n", (unsigned long long)ps_hash);
++            pipeline_info.pNext = &pipeline_rendering_ci;
++            auto retry = device.createGraphicsPipelineUnique(pipeline_cache, pipeline_info);
++            auto [retry_result, retry_pipe] = std::move(retry);
++            pipeline_result = retry_result;
++            pipe = std::move(retry_pipe);
++        } else if (coarse) {
++            static std::atomic<unsigned> reported{};
++            if (reported.fetch_add(1, std::memory_order_relaxed) < 128)
++                std::fprintf(stderr, "GOW56 VRS ps=%llx vs=%llx expanded=%d\n", (unsigned long long)ps_hash, (unsigned long long)vs_hash, int(extra56));
++        }
++        ASSERT_MSG(pipeline_result == vk::Result::eSuccess, "Failed to create graphics pipeline: {}",
++                   vk::to_string(pipeline_result));
++        pipeline = std::move(pipe);
++        if (pair59 && !single59) alternate59();
++        SetObjectName(device, *pipeline, "Graphics Pipeline {}", debug_str);
++
++        if (needs_square_pass) {
++            auto square_blending = color_blending;
++            square_blending.logicOpEnable = false;
++            square_blending.pAttachments = square_attachments.data();
++            auto square_info = pipeline_info;
++            square_info.pColorBlendState = &square_blending;
++            auto [square_result, square] =
++                CreateCachedGraphicsPipeline(device, pipeline_cache, square_info, key,
++                                             instance.GetPipelineBinaryGlobalKey(), binary_directory);
++            ASSERT_MSG(square_result == vk::Result::eSuccess,
++                       "Failed to create the squaring pipeline: {}", vk::to_string(square_result));
++            square_pipeline = std::move(square);
++            SetObjectName(device, *square_pipeline, "Graphics Pipeline {} squaring pass", debug_str);
++        }
++        g_gow3_pipeline_total_ns += NsSince(started);
++        ++g_gow3_pipelines_built;
+     };
+-    const bool overlap59 = pair59 && !preloading && std::getenv("GOW2018_REQUIRE_PIPELINES") &&
+-        !std::getenv("GOW116_SERIAL") && !instance.GetPipelineBinaryGlobalKey().keySize;
+-    auto [pipeline_result, pipe] = Gow116::paired(overlap59, [&] {
+-        return CreateCachedGraphicsPipeline(device, pipeline_cache, pipeline_info, key,
+-                                            instance.GetPipelineBinaryGlobalKey(), binary_directory);
+-    }, alternate59);
+-    if (coarse && pipeline_result != vk::Result::eSuccess) {
+-        single59.reset(); // Retry the pair with the same non-VRS state.
+-        std::fprintf(stderr, "GOW2018 VRS fallback ps=%llx\n", (unsigned long long)ps_hash);
+-        pipeline_info.pNext = &pipeline_rendering_ci;
+-        auto retry = device.createGraphicsPipelineUnique(pipeline_cache, pipeline_info);
+-        auto [retry_result, retry_pipe] = std::move(retry);
+-        pipeline_result = retry_result;
+-        pipe = std::move(retry_pipe);
+-    } else if (coarse) {
+-        static std::atomic<unsigned> reported{};
+-        if (reported.fetch_add(1, std::memory_order_relaxed) < 128)
+-            std::fprintf(stderr, "GOW56 VRS ps=%llx vs=%llx expanded=%d\n", (unsigned long long)ps_hash, (unsigned long long)vs_hash, int(extra56));
+-    }
+-    ASSERT_MSG(pipeline_result == vk::Result::eSuccess, "Failed to create graphics pipeline: {}",
+-               vk::to_string(pipeline_result));
+-    pipeline = std::move(pipe);
+-    if (pair59 && !single59) alternate59();
+-    SetObjectName(device, *pipeline, "Graphics Pipeline {}", debug_str);
+-
+-    if (needs_square_pass) {
+-        auto square_blending = color_blending;
+-        square_blending.logicOpEnable = false;
+-        square_blending.pAttachments = square_attachments.data();
+-        auto square_info = pipeline_info;
+-        square_info.pColorBlendState = &square_blending;
+-        auto [square_result, square] =
+-            CreateCachedGraphicsPipeline(device, pipeline_cache, square_info, key,
+-                                         instance.GetPipelineBinaryGlobalKey(), binary_directory);
+-        ASSERT_MSG(square_result == vk::Result::eSuccess,
+-                   "Failed to create the squaring pipeline: {}", vk::to_string(square_result));
+-        square_pipeline = std::move(square);
+-        SetObjectName(device, *square_pipeline, "Graphics Pipeline {} squaring pass", debug_str);
++    if (!queue137) {
++        create137(sdata,shader_stages,false);
++        return;
+     }
+-    g_gow3_pipeline_total_ns += NsSince(started);
+-    ++g_gow3_pipelines_built;
++    driver137=queue137->Submit([create137, data=sdata, stages137=std::move(shader_stages),
++                               dirty137]() mutable {
++        const auto begin=Clock::now();
++        create137(data,stages137,true);
++        if (dirty137) dirty137->fetch_add(1,std::memory_order_release);
++        const auto us=NsSince(begin)/1000;
++        if (us>=2000) std::fprintf(stderr,"GOW137 driver us=%llu\n",(unsigned long long)us);
++    });
++    pending137.store(true,std::memory_order_release);
+ }
+ 
+-GraphicsPipeline::~GraphicsPipeline() = default;
++GraphicsPipeline::~GraphicsPipeline() { AwaitDriver137(); }
+ 
+ template <typename Attribute, typename Binding>
+ void GraphicsPipeline::GetVertexInputs(
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h
+index 698b7bf..15e3115 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #pragma once
++#include "gow137_queue.h"
+ 
+ #include <algorithm>
+ 
+@@ -94,7 +95,8 @@ public:
+                      std::span<const Shader::RuntimeInfo, MaxShaderStages> runtime_infos,
+                      std::optional<const Shader::Gcn::FetchShaderData> fetch_shader,
+                      std::span<const vk::ShaderModule> modules, SerializationSupport& sdata,
+-                     bool preloading);
++                     bool preloading, Gow137::Queue* queue137 = nullptr,
++                     std::atomic<u64>* dirty137 = nullptr);
+     ~GraphicsPipeline();
+ 
+     // gow3: switch from compiler-owned snapshots to live stage data on publication.
+@@ -115,10 +117,10 @@ public:
+     }
+ 
+     /// gow3: second draw squaring a self-scaled MIN/MAX blend, or null (vk_blend_rewrite.h).
+-    vk::Pipeline Single59() const noexcept { return *single59; }
++    vk::Pipeline Single59() const noexcept { AwaitDriver137(); return *single59; }
+ 
+     vk::Pipeline SquarePassHandle() const noexcept {
+-        return *square_pipeline;
++        AwaitDriver137(); return *square_pipeline;
+     }
+ 
+     /// Gets the attributes and bindings for vertex inputs.
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+index 5514fc2..d11b31a 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+@@ -342,6 +342,9 @@ struct PipelineCache::DriverCacheState {
+     // only increments on creation, never on the cache-hit path.
+     std::atomic<u64> generation{1};
+     std::filesystem::path File(size_t index) const {
++        // The signed-off offline primary remains immutable. Live additions
++        // go to a separate full snapshot with the same cache identity.
++        if (!index && Gow123::Restore()) return directory / "live.bin";
+         return directory / (std::to_string(index) + ".bin");
+     }
+     void Stop() {
+@@ -367,7 +370,7 @@ struct PipelineCache::DriverCacheState {
+                 continue;
+             }
+             if (DriverCacheFile::Save(File(index), bytes, identity)) {
+-                if (index == 0 && Gow123::Root() &&
++                if (index == 0 && Gow123::Root() && !Gow123::Restore() &&
+                     (DriverCacheFile::Load(File(0), identity) != bytes || !Gow123::Mark("saved")))
+                     return false;
+                 saved_hashes[index] = hash;
+@@ -401,7 +404,10 @@ std::vector<u8> PipelineCache::LoadDriverCache() {
+             std::printf("Driver pipeline cache: loading disabled for clean offline rebuild; saving remains enabled\n");
+             return {};
+         }
+-        return DriverCacheFile::Load(state.File(0), state.identity);
++        auto data = DriverCacheFile::Load(state.File(0), state.identity);
++        if (data.empty() && Gow123::Restore())
++            data = DriverCacheFile::Load(state.directory / "0.bin", state.identity);
++        return data;
+     } catch (...) {
+         driver_cache.reset();
+         return {};
+@@ -427,9 +433,7 @@ void PipelineCache::StartDriverCache() {
+         }
+     }
+     state.caches.push_back(*pipeline_cache);
+-    // Keep the optimized primary immutable. New game recipes are saved
+-    // separately by the database and rebuilt on the next offline pass.
+-    if (Gow123::Restore()) return;
++    // Restore checkpoints only after successful warm-up.
+     // Serial offline warm-up only populates the primary cache. Commit once
+     // after validation, without checkpointing empty worker slots over gameplay.
+     if (std::getenv("GOW3_PRECOMPILE_ONLY")) {
+@@ -447,7 +451,7 @@ void PipelineCache::StartDriverCache() {
+         std::unique_lock lock{wait_mutex};
+         u64 saved = 0;
+         while (!stop.stop_requested()) {
+-            state.wake.wait_for(lock, stop, std::chrono::seconds(30), [] { return false; });
++            state.wake.wait_for(lock, stop, std::chrono::seconds(12), [] { return false; });
+             if (stop.stop_requested()) break;
+             const auto requested = state.generation.load(std::memory_order_acquire);
+             if (synchronous && requested == saved) continue;
+@@ -462,7 +466,7 @@ void PipelineCache::StopDriverCache() {
+ }
+ 
+ bool PipelineCache::SaveDriverCache() {
+-    if (Gow123::Restore()) return false;
++    if (Gow123::Restore() && (!Gow123::live || !Gow123::restored || Gow123::failed.load())) return false;
+     if (!driver_cache) return false;
+     try { return driver_cache->Save(instance.GetDevice()); }
+     catch (...) {
+@@ -631,9 +635,16 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
+                  capture_count, count);
+     }
+     StartDriverCache();
++    if (std::getenv("GOW137_ORDERED") && std::getenv("GOW2018_REQUIRE_PIPELINES") &&
++        !std::getenv("GOW3_PRECOMPILE_ONLY") && !EmulatorSettings.IsShaderCollect() &&
++        !instance.GetPipelineBinaryGlobalKey().keySize) {
++        builds137 = std::make_unique<Gow137::Queue>(2);
++        std::fprintf(stderr,"GOW137 ordered driver builds enabled\n");
++    }
+ }
+ 
+ PipelineCache::~PipelineCache() {
++    builds137.reset();
+     StopDriverCache();
+     StopWarmUp();
+     FinishCompilations();
+@@ -1030,11 +1041,12 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
+         GraphicsPipeline::SerializationSupport sdata{};
+         it.value() = std::make_unique<GraphicsPipeline>(
+             instance, scheduler, desc_heap, profile, sel.graphics_key, *pipeline_cache, sel.infos,
+-            sel.runtime_infos, sel.fetch_shader, sel.modules, sdata, false);
++            sel.runtime_infos, sel.fetch_shader, sel.modules, sdata, false,
++            builds137.get(), driver_cache ? &driver_cache->generation : nullptr);
+ 
+         RegisterPipelineData(sel.graphics_key, pipeline_hash, sdata);
+         ++num_new_pipelines;
+-        if (driver_cache) driver_cache->generation.fetch_add(1, std::memory_order_release);
++        if (!builds137 && driver_cache) driver_cache->generation.fetch_add(1, std::memory_order_release);
+ 
+         if (EmulatorSettings.IsShaderCollect()) {
+             for (auto stage = 0; stage < MaxShaderStages; ++stage) {
+@@ -1624,6 +1636,7 @@ std::optional<vk::ShaderModule> PipelineCache::ReplaceShader(vk::ShaderModule mo
+                                                              std::span<const u32> spv_code) {
+     PublishShaders(true);
+     PublishGraphics(true);
++    if (builds137) builds137->Drain();
+     std::optional<vk::ShaderModule> new_module{};
+     for (const auto& [_, program] : program_cache) {
+         for (auto& m : program->modules) {
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.h b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.h
+index 4891aa6..08f8c0a 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.h
+@@ -137,11 +137,15 @@ public:
+         u32 loaded{};
+         u32 total{};
+         bool profile_compatible{};
++        bool host_only{};
++
+     };
+ 
+     explicit PipelineCache(const Instance& instance, Scheduler& scheduler,
+                            AmdGpu::Liverpool* liverpool, u32 sparse_page_shift);
+     ~PipelineCache();
++    vk::PipelineCache HostCache137() const { return *pipeline_cache; }
++    u32 hostCount137{};
+ 
+     /// Loads the pipelines of earlier sessions. gow3: called by the presenter once the window
+     /// can show a loading screen; `progress(done, total)` follows the pipelines read.
+@@ -231,6 +235,8 @@ private:
+     AmdGpu::Liverpool* liverpool;
+     DescriptorHeap desc_heap;
+     vk::UniquePipelineCache pipeline_cache;
++    std::unique_ptr<Gow137::Queue> builds137;
++    bool missingProfile137{};
+     struct DriverCacheState;
+     std::unique_ptr<DriverCacheState> driver_cache;
+     std::vector<u8> LoadDriverCache();
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.h b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.h
+index 8b74994..063a55b 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.h
+@@ -10,6 +10,10 @@
+ 
+ #include <boost/container/small_vector.hpp>
+ #include <vector>
++#include <future>
++#include <atomic>
++#include <chrono>
++#include <cstdio>
+ 
+ namespace Shader {
+ struct Info;
+@@ -35,6 +39,7 @@ public:
+     virtual ~Pipeline();
+ 
+     vk::Pipeline Handle() const noexcept {
++        AwaitDriver137();
+         return *pipeline;
+     }
+ 
+@@ -69,6 +74,18 @@ protected:
+     Scheduler& scheduler;
+     DescriptorHeap& desc_heap;
+     const Shader::Profile& profile;
++    // A ready handle is published once. Recording always waits before binding.
++    std::shared_future<void> driver137;
++    mutable std::atomic<bool> pending137{false};
++    void AwaitDriver137() const noexcept {
++        if (!pending137.load(std::memory_order_acquire)) return;
++        const auto begin = std::chrono::steady_clock::now();
++        driver137.get();
++        pending137.store(false,std::memory_order_release);
++        const auto us=std::chrono::duration_cast<std::chrono::microseconds>(
++            std::chrono::steady_clock::now()-begin).count();
++        if (us >= 1000) std::fprintf(stderr,"GOW137 bind wait us=%lld\n",(long long)us);
++    }
+     vk::UniquePipeline pipeline;
+     vk::UniquePipelineLayout pipeline_layout;
+     vk::UniqueDescriptorSetLayout desc_layout;
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
+index 2e1fa86..340f561 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "gow123_feedback.h"
+ #include "gow109_recipes.h"
++#include "common/elf_info.h"
+ #include <algorithm>
+ #include <atomic>
+ #include <chrono>
+@@ -935,7 +936,7 @@ bool PipelineCache::CheckCacheProfile() {
+     if (!db109.IsOpened() && !EmulatorSettings.IsPipelineCacheArchived() &&
+         std::getenv("GOW109_CACHE")) {
+         if (const auto* root = std::getenv("GOW3_GPU_USER_DIR")) {
+-            auto count = Gow109::Seed(root,profile);
++            auto count = Gow109::Seed(root,profile,std::string(Common::ElfInfo::Instance().GameSerial()));
+             if (count) std::fprintf(stderr,"GOW109 compatible recipe seed=%zu\n",count);
+         }
+     }
+@@ -947,7 +948,10 @@ bool PipelineCache::CheckCacheProfile() {
+     const bool offline = std::getenv("GOW3_PRECOMPILE_ONLY") != nullptr;
+     if (profile_data.empty()) {
+         Storage::DataBase::Instance().FinishPreload();
+-        if (offline) return false;
++        if (offline) {
++            missingProfile137 = true;
++            return false;
++        }
+ 
+         profile_data.resize(sizeof(profile));
+         std::memcpy(profile_data.data(), &profile, sizeof(profile));
+@@ -986,7 +990,14 @@ bool PipelineCache::CheckCacheProfile() {
+ 
+ PipelineCache::WarmUpResult PipelineCache::WarmUp(
+     const std::function<void(u32, u32)>& progress) {
++    missingProfile137 = false;
++    const auto cold137 = [&]() -> WarmUpResult {
++        if (!hostCount137 || Gow123::Root() || !std::getenv("GOW3_PRECOMPILE_ONLY")) return {};
++        std::fprintf(stderr,"GOW137 cold host=%u guest=0\n",hostCount137);
++        return {hostCount137, hostCount137, true, true};
++    };
+     if (!CheckCacheProfile()) {
++        if (missingProfile137) return cold137();
+         return {};
+     }
+ 
+@@ -1087,6 +1098,7 @@ PipelineCache::WarmUpResult PipelineCache::WarmUp(
+ 
+     Storage::DataBase::Instance().FinishPreload();
+     Gow123::Warm(num_pipelines, num_total_pipelines);
++    if (!num_total_pipelines && !expected) return cold137();
+     return {num_pipelines, num_total_pipelines, true};
+ }
+ 
+@@ -1453,6 +1465,7 @@ void PipelineCache::StopWarmUp() {
+ }
+ 
+ bool PipelineCache::Sync(bool persist_driver) {
++    if (builds137) builds137->Drain();
+     StopDriverCache();
+     StopWarmUp();
+     FinishCompilations();
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp
+index 34ca342..3077ee7 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp
+@@ -165,7 +165,13 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
+     if (!std::getenv("GOW3_ANDROID_PORT") || spatial2018) {
+         fsr_pass.Create(device, instance.GetAllocator(), num_images);
+     }
+-    pp_pass.Create(device, swapchain.GetSurfaceFormat().format);
++    auto& shared137 = rasterizer->GetPipelineCache();
++    const auto driver137 = shared137.HostCache137();
++    pp_pass.Create(device, swapchain.GetSurfaceFormat().format, driver137);
++    auto& up137 = rasterizer->GetUpscaler();
++    up137.SetCache137(driver137);
++    if (std::getenv("GOW3_PRECOMPILE_ONLY"))
++        shared137.hostCount137 = 1 + up137.Prepare137();
+     Gow3Overlay::Init(instance, swapchain.GetSurfaceFormat().format, num_images);
+ 
+     const bool binary_cache = EmulatorSettingsImpl::Flag("GOW3_PIPELINE_BINARIES", true) &&
+@@ -239,6 +245,7 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
+             if (report) {
+                 report << "status=" << status << '\n'
+                        << "loaded=" << warmup_result.loaded << '\n'
++                       << "host_only=" << int(warmup_result.host_only) << '\n'
+                        << "total=" << warmup_result.total << '\n';
+                 report.close();
+                 std::rename(temporary.c_str(), path.c_str());
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_temporal_upscaler.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_temporal_upscaler.cpp
+index 80dda2d..7b1e04f 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_temporal_upscaler.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_temporal_upscaler.cpp
+@@ -443,6 +443,58 @@ bool TemporalUpscaler::EnsureOutput112(u32 ow, u32 oh) {
+ 
+ #include "gow129_gsr.inc"
+ 
++// The post process pass, decoder and GSR2 have fully specified layouts even
++// before the first guest command buffer. Never synthesize guest descriptors.
++u32 TemporalUpscaler::Prepare137() {
++    unsigned w=0,h=0;
++    const auto* res=std::getenv("GOW3_RENDER_RES");
++    if (!gow_fsr || !res || std::sscanf(res,"%ux%u",&w,&h)!=2 || !w || !h) return 0;
++    const auto device=instance.GetDevice();
++    u32 built=0;
++    if (std::getenv("GOW2018_GSR2") && instance.MaxPushDescriptors()>=5 &&
++        (instance.GetPhysicalDevice().getFormatProperties(vk::Format::eR16G16B16A16Sfloat).optimalTilingFeatures &
++         vk::FormatFeatureFlagBits::eSampledImageFilterLinear)) {
++        Gsr129 tmp{};
++        if (BuildGsr137(tmp)) built+=2;
++    }
++    if (instance.MaxPushDescriptors()>=2) {
++        const std::array<vk::DescriptorSetLayoutBinding,3> bindings{{
++            {.binding=0,.descriptorType=vk::DescriptorType::eSampledImage,
++             .descriptorCount=1,.stageFlags=vk::ShaderStageFlagBits::eCompute},
++            {.binding=1,.descriptorType=vk::DescriptorType::eStorageImage,
++             .descriptorCount=1,.stageFlags=vk::ShaderStageFlagBits::eCompute},
++            {.binding=2,.descriptorType=vk::DescriptorType::eStorageImage,
++             .descriptorCount=1,.stageFlags=vk::ShaderStageFlagBits::eCompute},
++        }};
++        auto gow_decode_set = Check(device.createDescriptorSetLayoutUnique({
++            .flags=vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
++            .bindingCount=instance.MaxPushDescriptors() >= 3 ? 3u : 2u,.pBindings=bindings.data(),
++        }));
++        auto gow_decode_layout = Check(device.createPipelineLayoutUnique({
++            .setLayoutCount=1,.pSetLayouts=&*gow_decode_set,
++        }));
++        const auto words = Gow2018::Decode(w,h);
++        const auto module = CompileSPV(words,device);
++        auto made = device.createComputePipelineUnique(hostCache137,vk::ComputePipelineCreateInfo{
++            .stage={.stage=vk::ShaderStageFlagBits::eCompute,.module=module,.pName="main"},
++            .layout=*gow_decode_layout,
++        });
++        device.destroyShaderModule(module);
++        if (made.result != vk::Result::eSuccess) return built;
++        ++built;
++        if (instance.MaxPushDescriptors()>=3 && instance.IsStorageImageWriteWithoutFormatEnabled()) {
++            const auto spatial=Gow2018::Decode(w,h,true);
++            const auto shader=CompileSPV(spatial,device);
++            auto fused=device.createComputePipelineUnique(hostCache137,vk::ComputePipelineCreateInfo{
++                .stage={.stage=vk::ShaderStageFlagBits::eCompute,.module=shader,.pName="main"},
++                .layout=*gow_decode_layout});
++            device.destroyShaderModule(shader);
++            if (fused.result==vk::Result::eSuccess) ++built;
++        }
++    }
++    return built;
++}
++
+ bool TemporalUpscaler::EnsureResources(u32 w, u32 h, u32 ow, u32 oh, bool hdr) {
+     // DLSS, like FSR 4, has its own context: no portable FSR 3 context is made.
+     const bool use_fsr4 = UseFsr4() || UseDlss();
+@@ -608,7 +660,7 @@ bool TemporalUpscaler::EnsureResources(u32 w, u32 h, u32 ow, u32 oh, bool hdr) {
+         }));
+         const auto words = Gow2018::Decode(w,h);
+         const auto module = CompileSPV(words,device);
+-        auto made = device.createComputePipelineUnique({},vk::ComputePipelineCreateInfo{
++        auto made = device.createComputePipelineUnique(hostCache137,vk::ComputePipelineCreateInfo{
+             .stage={.stage=vk::ShaderStageFlagBits::eCompute,.module=module,.pName="main"},
+             .layout=*gow_decode_layout,
+         });
+@@ -620,7 +672,7 @@ bool TemporalUpscaler::EnsureResources(u32 w, u32 h, u32 ow, u32 oh, bool hdr) {
+         if (instance.MaxPushDescriptors() >= 3 && instance.IsStorageImageWriteWithoutFormatEnabled()) {
+             const auto spatial = Gow2018::Decode(w,h,true);
+             const auto shader = CompileSPV(spatial,device);
+-            auto fused = device.createComputePipelineUnique({},vk::ComputePipelineCreateInfo{
++            auto fused = device.createComputePipelineUnique(hostCache137,vk::ComputePipelineCreateInfo{
+                 .stage={.stage=vk::ShaderStageFlagBits::eCompute,.module=shader,.pName="main"},
+                 .layout=*gow_decode_layout,
+             });
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_temporal_upscaler.h b/gpu/shadps4/video_core/renderer_vulkan/vk_temporal_upscaler.h
+index 9bd60ec..5e9967b 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_temporal_upscaler.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_temporal_upscaler.h
+@@ -47,6 +47,8 @@ public:
+                      VideoCore::TextureCache& texture_cache, Runtime& runtime,
+                      CameraMotion& camera_motion, SceneTargets& scene_targets);
+     ~TemporalUpscaler();
++    void SetCache137(vk::PipelineCache cache) { hostCache137=cache; }
++    u32 Prepare137();
+ 
+     [[nodiscard]] bool Enabled() const noexcept {
+         return enabled;
+@@ -226,6 +228,8 @@ private:
+         bool started{};
+     };
+     std::unique_ptr<Gsr129> gsr129;
++    vk::PipelineCache hostCache137{};
++    bool BuildGsr137(Gsr129& g);
+     bool InitGsr129(u32 w,u32 h,u32 ow,u32 oh);
+     VideoCore::UniqueImage gow_rgb;
+     vk::UniqueImageView gow_rgb_view;
