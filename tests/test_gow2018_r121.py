@@ -80,11 +80,11 @@ int main(){
     for(auto& b:src)b=rng();
     Arena ar{(u64)src.data()};
     for(auto lengths: vector<vector<u64>>{{4_MB,4_MB},{4_MB,2_MB,3_MB+4096},
-            {4_MB,4_MB,4096},{1_MB,2_MB},{9_MB},vector<u64>(10,1_MB)}){
+            {4_MB,4_MB,4096},{1_MB,2_MB},{9_MB},{4_MB,4_MB,4_MB,4_MB},{4_MB,4_MB,4_MB,4_MB,1_MB},vector<u64>(10,1_MB)}){
         Memory m;
         BufferCache c{&m};
         Buffer b;
-        b.mapped_data.resize(16_MB,35);
+        b.mapped_data.resize(20_MB,35);
         Staging st{b.mapped_data.data()+4096,4096,&b};
         vector<Region> regions;
         auto expected=b.mapped_data;
@@ -107,7 +107,7 @@ int main(){
             assert(regions[i].dstOffset==before[i].dstOffset-ar.cpu_addr);
             assert(regions[i].size==before[i].size);
         }
-        bool active=Gow3Copy::Enabled() && lengths.size()>1 && n>=8_MB &&
+        bool active=Gow3Copy::Enabled() && lengths.size()>1 && n>=8_MB && n<=16_MB &&
                     *min_element(lengths.begin(),lengths.end())>=1_MB &&
                     *max_element(lengths.begin(),lengths.end())>1_MB;
         assert(m.calls==(active?chunks:lengths.size()));

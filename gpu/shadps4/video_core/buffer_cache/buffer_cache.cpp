@@ -885,7 +885,8 @@ const Buffer* BufferCache::UploadCopies(const Buffer* arena, std::span<vk::Buffe
         // Keep guest reads within each validated region and never cross a hole.
         static const bool split121 = std::getenv("GOW109_SURFACES") &&
                                      !std::getenv("GOW121_LEGACY_UPLOAD");
-        if (split121 && total_size_bytes >= 8_MB && copies.size() >= 2 &&
+        if (split121 && total_size_bytes >= 8_MB && total_size_bytes <= 16_MB &&
+            copies.size() >= 2 &&
             Gow3Copy::Enabled() &&
             std::any_of(copies.begin(), copies.end(), [](const auto& c) { return c.size > 1_MB; }) &&
             std::all_of(copies.begin(), copies.end(), [](const auto& c) {
