@@ -23,7 +23,7 @@ data = {v: read(Path(sys.argv[1])/(v+'.csv')) for v in variants}
 base = data['117']
 for rows in data.values():
     assert len(rows) == len(base) and len(rows) % 335 == 0
-    assert all(a[:3] == b[:3] and a[-1] == b[-1] for a,b in zip(base, rows))
+    assert all(a[:3] == b[:3] and a[15] == b[15] for a,b in zip(base, rows))
 for label, choose in [
     ('all', lambda r: True),
     ('12MiB', lambda r: r[2] == 12*2**20),

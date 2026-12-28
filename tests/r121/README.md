@@ -28,3 +28,11 @@ the first two or all three. Each run also exercises batches above the split
 limit. The burst subset uses the same seed and frame in every variant,
 selected by R117 removal count. Check the complete distribution as well.
 Outputs remain local. Absolute time and P99 depend on host scheduling.
+
+Set R121_CROSSOVER=16 when running replay.py to add a within-process
+randomized control. Every eight consecutive measured batches switch among
+all combinations of the three paths. The final block can be incomplete.
+The registry bitmap is maintained in all crossover batches. The last CSV
+column gives the bit mask (1 for lookup, 2 for partitioning, 4 for MRT).
+Compare similar byte counts separately. The crossover reuses state between
+batches and does not replace the identical-seed independent replays.

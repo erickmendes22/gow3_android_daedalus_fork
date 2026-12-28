@@ -1,7 +1,7 @@
 """Linux x86-64, gcc C++20. Run with a full checkout, cores 2..6 available.
 python3 tests/r121/replay.py OUT_DIR [SEEDS]
 CSV: seed,frame,bytes,evictions,hits,prepare_us,draw_us,writer_us,copy_wait_us,
-wait_us,total_us,populated_pct,locks,coordinator_cpu_us,mask_calls,mask_checksum.
+wait_us,total_us,populated_pct,locks,coordinator_cpu_us,mask_calls,mask_checksum,mode.
 Only the GC and specialization policies vary historically. CPU fixtures use
 mprotect, a simulated image registry, memcpy, mock Vulkan states and no driver.
 The recorder and copy pool gate submission. The writer is joined separately.
@@ -72,10 +72,10 @@ for i in range(seeds):
 rows = {v:list(csv.reader(open(v+'.csv'))) for v in variants}
 for v,r in rows.items():
     assert len(r)==335*seeds
-    assert [(x[:3],x[-1]) for x in r]==[(x[:3],x[-1]) for x in rows['110']]
+    assert [(x[:3],x[15]) for x in r]==[(x[:3],x[15]) for x in rows['110']]
     if v not in refs:
         assert [x[3:5] for x in r]==[x[3:5] for x in rows['120']]
-    print(v,'max evictions',max(int(x[3]) for x in r),'scans',sum(int(x[-2]) for x in r))
+    print(v,'max evictions',max(int(x[3]) for x in r),'scans',sum(int(x[14]) for x in r))
 # Match all samples by seed and frame. The controlled LRU fixture must expose
 # historical burstiness before any host timing is interpreted.
 def peak(policy):
@@ -87,3 +87,7 @@ assert peak('full') == peak('120') < peak('117')
 assert all(int(x[12]) == (0 if x[11]=='0' else 45 if x[11]=='50' else 89)
            for x in rows['full'])
 assert all(int(x[14]) == 2*int(y[14]) for x,y in zip(rows['120'], rows['full']))
+if os.getenv('R121_CROSSOVER'):
+    with open('cross.csv','w') as out_file:
+        for i in range(int(os.environ['R121_CROSSOVER'])):
+            sp.run(['taskset','-c','2,3','./l120',str(i),'-1'], stdout=out_file,check=True)

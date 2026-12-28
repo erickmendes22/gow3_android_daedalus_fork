@@ -25,7 +25,11 @@ static void pin(int c){cpu_set_t m;CPU_ZERO(&m);CPU_SET(c,&m);assert(!sched_seta
 double us(Clock::time_point t){return chrono::duration<double,micro>(Clock::now()-t).count();}
 int main(int argc,char**argv){
  setenv("GOW109_SURFACES","1",1);int seed=atoi(argv[1]);
- const bool defer = atoi(argv[2]) & 4;
+ const bool crossover=atoi(argv[2])==-1;
+ int mode=atoi(argv[2]);
+ bool defer=mode&4;
+ mt19937 choices(seed+771);
+ array<int,8> order{0,1,2,3,4,5,6,7};
  vector<RenderState> states(512);
  mt19937 mrt_rng(121);
  for(auto& x:states){
@@ -36,7 +40,7 @@ int main(int argc,char**argv){
  Scheduler scheduler{};
  scheduler.is_rendering=true;
  unsigned checks=0;
- filter=atoi(argv[2])&1;splitcopy=atoi(argv[2])&2;setenv("GOW3_COPY_THREADS","2",1);assert(Gow3Copy::Enabled());pin(6);arena=(char*)mmap(nullptr,4096ULL*mb,3,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+ filter=crossover || (mode&1);splitcopy=mode&2;setenv("GOW3_COPY_THREADS","2",1);assert(Gow3Copy::Enabled());pin(6);arena=(char*)mmap(nullptr,4096ULL*mb,3,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
  assert(arena!=MAP_FAILED);assert(madvise(arena,4096ULL*mb,MADV_NOHUGEPAGE)==0);
  Sim a;Draw draw;Work w;mt19937 rng(42),ix(91+seed);
  for(unsigned i=0;i<2048;++i)w.table.Add({16*i,16*i+15});
@@ -52,7 +56,7 @@ int main(int argc,char**argv){
  else{locked=0;for(int j=0;j<89;++j){
  ((volatile char*)source)[j*mb+mb-1]=0;
  auto addr=(j*100/89<rate?u64(id-1):u64(9000+j))*mb;
- if(filter&&!occupancy.possible(addr,8))continue;
+ if((mode&1)&&!occupancy.possible(addr,8))continue;
  lock_guard lk(a.mutex);++locked;atomic_signal_fence(memory_order_seq_cst);
  }tfault=us(t);written.release();}
  }};
@@ -67,6 +71,14 @@ int main(int argc,char**argv){
    for(int k=0;k<4;++k){a.now=100+a.gc_tick/240;a.now8=6400+64*a.gc_tick/240;a.collect();++a.gc_tick;}
  };
  if(frame<480||frame%2!=seed%2){collect();continue;}
+ if(crossover){
+    // Always maintain occupancy. Only the lookup toggles between batches.
+    unsigned slot=((frame-480)/2)%order.size();
+    if(slot==0)shuffle(order.begin(),order.end(),choices);
+    mode=order[slot];
+    defer=mode&4;
+    splitcopy=mode&2;
+ }
  bytes=(frame/2%10==0?79:frame/2%10==1?39:12)*mb;rate=(frame/3%3)*50;
  vector<Region> copies;for(u64 pos=0;pos<bytes;pos+=4*mb)copies.push_back({pos,(u64)src.data()+pos,min(4*mb,bytes-pos)});
  src[bytes-1]++;
@@ -96,7 +108,7 @@ int main(int argc,char**argv){
  assert(scans-prior==(defer?256:512));
  auto before=us(t);Gow3Copy::WaitAsync();auto copied=us(t);recorded.acquire();auto total=us(t);auto cost=cpu_us()-begin;written.acquire();
  assert(count_fault==89 && !memcmp(dst.data(),src.data(),bytes));
- printf("%d,%d,%zu,%lu,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%.3f,%u,%u\n",seed,frame,bytes,freed,hits,before,tdraw,tfault,copied-before,total-before,total,rate,locked,cost,scans-prior,checks);
+ printf("%d,%d,%zu,%lu,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%.3f,%u,%u,%d\n",seed,frame,bytes,freed,hits,before,tdraw,tfault,copied-before,total-before,total,rate,locked,cost,scans-prior,checks,mode);
  }
  quit=true;start.arrive_and_wait();for(auto&t:pool)t.join();
 }
