@@ -57,21 +57,25 @@ static u64 calibrate(unsigned count){
     s.run(false);
     return Common::FencedRDTSC()-before;
 }
-static Schedule::Task poll(Schedule& s,u64& end,bool optimized){
+static Schedule::Task poll(Schedule& s,u64& end,int mode){
     bool again=false;
     while(Common::FencedRDTSC()<end){
-        if(optimized)s.poll138.retry=again;
+        if(mode&4)s.poll138.retry=again;
+        const bool armed=(mode&8)&&again;
+        auto blocked=[&end]{return Common::FencedRDTSC()<end;};
+        if(armed)s.poll138.Arm(s.curr_qid,blocked);
         again=true;
         co_await suspend_always{};
+        if(armed)break;
     }
 }
 int main(int argc,char**argv){
     safety();pin(6);setenv("GOW3_PIPE_SPIN_US","5",1);
     Sink sink;mt19937 rng(138);
-    int log,w,draws,compiles,rel,wait;double ms,rel_ns,wait_ns;unsigned retries;
+    int log,w,draws,compiles,rel,wait;double ms,rel_ns,wait_ns;int retries;
     while(cin>>log>>w>>draws>>compiles>>ms>>rel>>rel_ns>>wait>>wait_ns>>retries){
       vector<u64> samples;
-      for(int i=0;i<7;i++)samples.push_back(calibrate(retries));
+      for(int i=0;i<7;i++)samples.push_back(retries<0 ? 0 : calibrate(retries));
       sort(samples.begin(),samples.end());
       const auto interval=samples[3];
       for(int skew:{0,1}){
@@ -84,11 +88,11 @@ int main(int argc,char**argv){
         }
         for(int rep=-1;rep<atoi(argv[1]);rep++){
             shuffle(jobs.begin(),jobs.end(),rng);
-            array<int,6> modes{0,1,2,3,4,7};shuffle(modes.begin(),modes.end(),rng);
+            array<int,7> modes{0,1,2,3,4,7,15};shuffle(modes.begin(),modes.end(),rng);
             for(int mode:modes){
                 auto run=[&](auto& pipe){
                     Schedule s;u64 end{};
-                    for(int i=0;i<3;i++)s.add(i,poll(s,end,mode&4),mode&4);
+                    if(retries>=0)for(int i=0;i<3;i++)s.add(i,poll(s,end,mode),mode&4);
                     // Warm the consumer before measuring a frame.
                     auto* dst=pipe.Begin(sizeof(Packet));Packet warm{++sink.issued,0};
                     memcpy(dst,&warm,sizeof warm);pipe.Commit(sizeof warm);pipe.Drain(1);
@@ -103,9 +107,11 @@ int main(int argc,char**argv){
                         else pipe.Drain(reason,false);
                         assert(sink.done==sink.issued);
                     }
-                    end=Common::FencedRDTSC()+interval;
-                    s.run(mode&4);
-                    assert(!s.num_submits && s.resumes127>=3);
+                    if(retries>=0){
+                        end=Common::FencedRDTSC()+interval;
+                        s.run(mode&4);
+                        assert(!s.num_submits && s.resumes127>=3);
+                    }
                     auto dt=Common::FencedRDTSC()-start,dc=cpu()-c;
                     if(rep>=0)printf("%d,%d,%d,%d,%d,%d,%d,%.4f,%.6f,%.6f,%llu,%llu,%llu\n",
                         log,w,draws,skew,rep,mode,compiles,ms,dc/1e6,dt/1e6,(unsigned long long)pipe.parked,(unsigned long long)interval,(unsigned long long)s.poll138.parks);

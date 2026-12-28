@@ -12,13 +12,14 @@ index 7e4ab4e..640cef9 100644
      }
 diff --git a/gpu/shadps4/video_core/amdgpu/gow138_wait.h b/gpu/shadps4/video_core/amdgpu/gow138_wait.h
 new file mode 100644
-index 0000000..66d8e5f
+index 0000000..95fcf3b
 --- /dev/null
 +++ b/gpu/shadps4/video_core/amdgpu/gow138_wait.h
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,70 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +#pragma once
 +#include <chrono>
++#include <cstdlib>
 +#include <cstdint>
 +#include <mutex>
 +
@@ -26,6 +27,32 @@ index 0000000..66d8e5f
 +// One owner (GpuComm). Only a second failed test of the same PM4 command
 +// counts as a retry. A coroutine that progressed cancels the entire streak.
 +struct Poll138 {
++    // Only GpuComm touches these slots. The callable lives in the suspended
++    // leaf coroutine, including when it is behind several indirect buffers.
++    // Clear before resume: the continuation may finish or arm another wait.
++    struct Probe {
++        void* context{};
++        bool (*blocked)(void*){};
++    };
++    Probe probes[64]{};
++    bool direct = !std::getenv("GOW139_NO_DIRECT_POLL");
++    std::uint64_t avoided{};
++    template<class F>
++    void Arm(unsigned q, F& fn) {
++        probes[q] = {&fn, [](void* ctx) { return (*static_cast<F*>(ctx))(); }};
++    }
++    bool Blocked(unsigned q) {
++        auto& p = probes[q];
++        if (!p.blocked) return false;
++        if (!p.blocked(p.context)) {
++            p = {};
++            return false;
++        }
++        ++avoided;
++        return true;
++    }
++    // submit_mutex protects sleeping on both the consumer and publisher.
++    bool sleeping{};
 +    bool retry{};
 +    std::uint64_t observed{}, mask{}, parks{}, retries{};
 +    unsigned streak{};
@@ -41,7 +68,9 @@ index 0000000..66d8e5f
 +        if (!changed()) {
 +            ++parks;
 +            // Guest memory writes need not signal this CV. Always re-test on timeout.
++            sleeping = true;
 +            cv.wait_for(lock, std::chrono::microseconds(20), changed);
++            sleeping = false;
 +        }
 +    }
 +};
@@ -58,7 +87,7 @@ index 0000000..66d8e5f
 +}
 +} // namespace AmdGpu
 diff --git a/gpu/shadps4/video_core/amdgpu/liverpool.cpp b/gpu/shadps4/video_core/amdgpu/liverpool.cpp
-index dde7f67..a57c04b 100644
+index dde7f67..597ee1c 100644
 --- a/gpu/shadps4/video_core/amdgpu/liverpool.cpp
 +++ b/gpu/shadps4/video_core/amdgpu/liverpool.cpp
 @@ -178,6 +178,7 @@ void Liverpool::Process(std::stop_token stoken) {
@@ -69,11 +98,50 @@ index dde7f67..a57c04b 100644
      std::array<Task::Handle, NumTotalQueues> active{};
      u64 resumes127{}, fronts127{}, queues127{};
      u32 submits127{};
-@@ -217,7 +218,18 @@ void Liverpool::Process(std::stop_token stoken) {
+@@ -206,18 +207,55 @@ void Liverpool::Process(std::stop_token stoken) {
+             const int next = ready_queues.Next(curr_qid);
+             if (next < 0) continue;
+             curr_qid = next;
++            // While a front is suspended it cannot be retired by another
++            // thread. Recheck commands and publication on every turn. Avoid
++            // touching coroutine frames, queue locks and completion state.
++            if (poll138.Blocked(curr_qid)) {
++                poll138.retry = true;
++                auto ready = ready_queues.Mask();
++                auto later = ready & (~u64{0} << (curr_qid + 1));
++                do {
++                    if (backoff138) {
++                        const auto submitted = num_submits.load();
++                        poll138.After(curr_qid, ready, submit_mutex, submit_cv, [&] {
++                            return num_commands.load() || num_submits.load()!=submitted ||
++                                   ready_queues.Mask()!=ready || stoken.stop_requested();
++                        });
++                    }
++                    if (num_commands) ProcessCommands();
++                    const auto now = ready_queues.Mask();
++                    if (now != ready) {
++                        ready = now;
++                        later = ready & (~u64{0} << (curr_qid + 1));
++                    }
++                    if (!later) later = ready;
++                    curr_qid = std::countr_zero(later);
++                    later &= later - 1;
++                } while (poll138.Blocked(curr_qid));
++            }
+             auto& queue = mapped_queues[curr_qid];
+             // Only this consumer can remove the front. A yield keeps the
+             // handle alive and producers can only append behind it.
+-            ++resumes127;
+-            queues127 |= u64{1} << next;
++            queues127 |= u64{1} << curr_qid;
+             auto& task = active[curr_qid];
+             if (!task) {
+                 ++fronts127;
                  std::scoped_lock lock{queue.m_access};
                  task = queue.submits.front();
              }
 +            poll138.retry = false;
++            ++resumes127;
              task.resume();
 +            if (poll138.retry && backoff138 && !task.done()) {
 +                const auto ready = ready_queues.Mask();
@@ -88,40 +156,53 @@ index dde7f67..a57c04b 100644
  
              if (task.done()) {
                  task.destroy();
-@@ -238,6 +250,10 @@ void Liverpool::Process(std::stop_token stoken) {
+@@ -238,6 +276,13 @@ void Liverpool::Process(std::stop_token stoken) {
                               static_cast<unsigned long long>(fronts127),
                               static_cast<unsigned long long>(resumes127 - fronts127),
                               static_cast<unsigned long long>(queues127));
 +                std::fprintf(stderr,"GOW138 poll retries=%llu parks=%llu\n",
 +                    static_cast<unsigned long long>(poll138.retries),
 +                    static_cast<unsigned long long>(poll138.parks));
++                std::fprintf(stderr,"GOW139 avoided coroutine resumes=%llu\n",
++                    static_cast<unsigned long long>(poll138.avoided));
++                poll138.avoided = 0;
 +                poll138.retries = poll138.parks = 0;
                  submits127 = 0;
                  resumes127 = fronts127 = queues127 = 0;
              }
-@@ -1442,7 +1458,10 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+@@ -1442,8 +1487,15 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                  if (mem_semaphore->IsSignaling()) {
                      mem_semaphore->Signal();
                  } else {
 +                    bool retry138 = false;
                      while (!mem_semaphore->Signaled()) {
 +                        poll138.retry = retry138;
++                        auto blocked139 = [mem_semaphore] { return !mem_semaphore->Signaled(); };
++                        const bool armed139 = retry138 && poll138.direct;
++                        if (armed139) poll138.Arm(curr_qid, blocked139);
 +                        retry138 = true;
                          YIELD_GFX();
++                        if (armed139) break;
                      }
                      mem_semaphore->Decrement();
-@@ -1458,7 +1477,10 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+                 }
+@@ -1458,8 +1510,15 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                      break;
                  }
                  const PM4CmdRewind* rewind = reinterpret_cast<const PM4CmdRewind*>(header);
 +                bool retry138 = false;
                  while (!rewind->Valid()) {
 +                    poll138.retry = retry138;
++                    auto blocked139 = [rewind] { return !rewind->Valid(); };
++                    const bool armed139 = retry138 && poll138.direct;
++                    if (armed139) poll138.Arm(curr_qid, blocked139);
 +                    retry138 = true;
                      YIELD_GFX();
++                    if (armed139) break;
                  }
                  break;
-@@ -1490,11 +1512,14 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+             }
+@@ -1490,12 +1549,24 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                  }
                  // Else the value may come from a fence that thread has yet to write: let it
                  // catch up before yielding to other queues.
@@ -132,11 +213,21 @@ index dde7f67..a57c04b 100644
                          continue;
                      }
 +                    poll138.retry = retry138;
++                    bool passed139 = false;
++                    auto blocked139 = [this, wait_reg_mem, &passed139] {
++                        passed139 = wait_reg_mem->Test(regs.reg_array);
++                        return !passed139 && (!rasterizer || rasterizer->DrawPipeIdle());
++                    };
++                    const bool armed139 = retry138 && poll138.direct;
++                    if (armed139) poll138.Arm(curr_qid, blocked139);
 +                    retry138 = true;
                      YIELD_GFX();
++                    if (passed139) break;
++                    if (armed139) rasterizer->DrainDrawPipe(static_cast<u32>(opcode));
                  }
                  break;
-@@ -1721,8 +1746,11 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+             }
+@@ -1721,8 +1792,11 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
                         rasterizer->DrawPipeReached(pending_fences.front().position)) {
                      pending_fences.pop_front();
                  }
@@ -150,29 +241,39 @@ index dde7f67..a57c04b 100644
              }
          }
          if (busy && !queued_label) {
-@@ -1841,7 +1869,10 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+@@ -1841,8 +1915,15 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
                  break;
              }
              const PM4CmdRewind* rewind = reinterpret_cast<const PM4CmdRewind*>(header);
 +            bool retry138 = false;
              while (!rewind->Valid()) {
 +                poll138.retry = retry138;
++                auto blocked139 = [rewind] { return !rewind->Valid(); };
++                const bool armed139 = retry138 && poll138.direct;
++                if (armed139) poll138.Arm(curr_qid, blocked139);
 +                retry138 = true;
                  YIELD_ASC(vqid);
++                if (armed139) break;
              }
              break;
-@@ -1944,7 +1975,10 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+         }
+@@ -1944,8 +2025,15 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
              if (mem_semaphore->IsSignaling()) {
                  mem_semaphore->Signal();
              } else {
 +                bool retry138 = false;
                  while (!mem_semaphore->Signaled()) {
 +                    poll138.retry = retry138;
++                    auto blocked139 = [mem_semaphore] { return !mem_semaphore->Signaled(); };
++                    const bool armed139 = retry138 && poll138.direct;
++                    if (armed139) poll138.Arm(curr_qid, blocked139);
 +                    retry138 = true;
                      YIELD_ASC(vqid);
++                    if (armed139) break;
                  }
                  mem_semaphore->Decrement();
-@@ -1958,7 +1992,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+             }
+@@ -1958,7 +2046,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
              // label targeting the same address is waiting on the recorder.
              if (rasterizer && !rasterizer->DrawPipeIdle() &&
                  wait_reg_mem->mem_space.Value() == PM4CmdWaitRegMem::MemSpace::Memory) {
@@ -181,7 +282,7 @@ index dde7f67..a57c04b 100644
                      !Gow3Toggle::Disabled(Gow3Toggle::PendingFenceWaits) &&
                      ForwardRelease86(*wait_reg_mem, pending_fences.back(), static_cast<u32>(vqid),
                                       rasterizer->DrawPipeHead()) &&
-@@ -1974,11 +2008,14 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+@@ -1974,12 +2062,24 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
                      rasterizer->DrainDrawPipe(static_cast<u32>(opcode));
                  }
              }
@@ -192,10 +293,38 @@ index dde7f67..a57c04b 100644
                      continue;
                  }
 +                poll138.retry = retry138;
++                bool passed139 = false;
++                auto blocked139 = [this, wait_reg_mem, &passed139] {
++                    passed139 = wait_reg_mem->Test(regs.reg_array);
++                    return !passed139 && (!rasterizer || rasterizer->DrawPipeIdle());
++                };
++                const bool armed139 = retry138 && poll138.direct;
++                if (armed139) poll138.Arm(curr_qid, blocked139);
 +                retry138 = true;
                  YIELD_ASC(vqid);
++                if (passed139) break;
++                if (armed139) rasterizer->DrainDrawPipe(static_cast<u32>(opcode));
              }
              break;
+         }
+@@ -2122,7 +2222,7 @@ void Liverpool::SubmitGfx(std::span<const u32> dcb, std::span<const u32> ccb) {
+     const bool wake = num_submits.fetch_add(1) == 0;
+     ready_queues.Publish(GfxQueueId);
+     work_retired = false;
+-    if (wake) submit_cv.notify_one();
++    if (wake || poll138.sleeping) submit_cv.notify_one();
+ }
+ 
+ void Liverpool::SubmitAsc(u32 gnm_vqid, std::span<const u32> acb) {
+@@ -2138,7 +2238,7 @@ void Liverpool::SubmitAsc(u32 gnm_vqid, std::span<const u32> acb) {
+     const bool wake = num_submits.fetch_add(1) == 0;
+     ready_queues.Publish(gnm_vqid);
+     work_retired = false;
+-    if (wake) submit_cv.notify_one();
++    if (wake || poll138.sleeping) submit_cv.notify_one();
+ }
+ 
+ } // namespace AmdGpu
 diff --git a/gpu/shadps4/video_core/amdgpu/liverpool.h b/gpu/shadps4/video_core/amdgpu/liverpool.h
 index 22457b8..7b97b0a 100644
 --- a/gpu/shadps4/video_core/amdgpu/liverpool.h
