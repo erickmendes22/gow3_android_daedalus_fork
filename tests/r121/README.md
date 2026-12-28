@@ -1,0 +1,30 @@
+# R121 host replay
+
+Use a full checkout with the three historical commits available locally.
+Linux on x86-64, g++ with C++20, Python 3, git, taskset, CPUs 2 through 6,
+and permission for mprotect and a 4 GiB anonymous virtual mapping are needed.
+Use an idle host. The output directory must be new.
+
+```sh
+python3 -m unittest discover -s tests -p test_gow2018_r121.py
+python3 tests/r121/replay.py /tmp/gow121 3
+python3 tests/r121/report.py /tmp/gow121
+```
+
+The harness extracts the GC and specialization logic from each snapshot.
+It substitutes a controlled clock, fake image metadata, host copy buffers and
+CPU render states. It uses the common project copy pool with two workers.
+The coordinator also helps drain copies. The writer faults on independent
+Linux pages and checks a simulated texture registry after each signal.
+Its completion is outside the submit timer. Time spent writing includes
+protection changes, scheduling and contention. No shader execution or Vulkan
+timing is simulated. The MRT fixture repeats every state once to exercise
+the early return. A scan counter makes the branch observable to the compiler.
+
+The R120 baseline uses the current GC and specialization code with all three
+new paths disabled. The isolated variants enable the bucket filter, upload
+partitioning or deferred MRT scan individually. The combined cases enable
+the first two or all three. Each run also exercises batches above the split
+limit. The burst subset uses the same seed and frame in every variant,
+selected by R117 removal count. Check the complete distribution as well.
+Outputs remain local. Absolute time and P99 depend on host scheduling.

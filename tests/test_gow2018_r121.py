@@ -166,7 +166,7 @@ int main(){
 }
 """)
 
-    def test_mrt_reload(self):
+    def mrt_source(self):
         path = 'gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp'
         with tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp) / path
@@ -185,7 +185,7 @@ int main(){
         body = body.split('    // Only keep bindings')[0]
         self.assertNotIn('EndRendering();',body[:1000])
         self.assertLess(body.index('CanContinue'), body.index('ReloadMask101'))
-        exercise(r"""
+        return (r"""
 #include <bits/stdc++.h>
 using u32=uint32_t;
 struct Attachment {
@@ -211,6 +211,10 @@ struct Scheduler {
         render_state=new_state;
     }
 };
+""")
+
+    def test_mrt_reload(self):
+        exercise(self.mrt_source()+r"""
 int main(){
     std::mt19937 rng(121);
     unsigned expected_scans=0;
