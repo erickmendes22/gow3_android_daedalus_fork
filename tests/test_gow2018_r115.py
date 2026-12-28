@@ -63,3 +63,13 @@ int main(){
             exe = Path(tmp)/'texture'
             subprocess.run(['c++','-std=c++20','-x','c++','-','-o',exe],input=code,text=True,check=True)
             subprocess.run([exe],check=True)
+
+    def test_material_variant_matches_depth_policy(self):
+        root = Path(__file__).resolve().parents[1]
+        patch = (root/'tools/android/bionic/gow2018-r59.patch').read_text()
+        start = patch.index('if (!needs_square_pass && Gow59V::pipeline89')
+        end = patch.index('SetObjectName(device, *pipeline', start)
+        self.assertIn('auto alt59 = device.createGraphicsPipelineUnique(pipeline_cache, pipeline_info);',
+                      patch[start:end])
+        self.assertNotIn('eFailOnPipelineCompileRequired',patch[start:end])
+        self.assertIn('alt59 : pipeline->Handle()',patch)
