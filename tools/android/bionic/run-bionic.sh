@@ -19,6 +19,22 @@ mkdir -p "$TMPDIR" "$HOME/.fex-emu" "$HOME/.cache/fex-emu" "$base/user" "$base/l
 setting() { sed -n "s/^$1=//p" "$GOW3_CONFIG" | tail -n 1; }
 chip=$("$runtime/bin/kgsl-chip-id" 2>/dev/null || true)
 export GOW3_ANDROID_PORT=1 GOW109_SURFACES=1 GOW109_CACHE=1
+# R138 RAM selection. MemTotal excludes swap and Android virtual RAM.
+ram_profile() {
+    case "$1" in ''|*[!0-9]*) echo stock; return ;; esac
+    if [ "$1" -gt 0 ] && [ "$1" -le 9437184 ]; then echo 8
+    elif [ "$1" -gt 9437184 ] && [ "$1" -le 13631488 ]; then echo 12
+    else echo stock; fi
+}
+ram_kib=
+if [ -r /proc/meminfo ]; then
+    while read -r key value unit; do
+        if [ "$key" = MemTotal: ]; then ram_kib=$value; break; fi
+    done < /proc/meminfo || :
+fi
+GOW138_RAM_PROFILE=$(ram_profile "$ram_kib")
+export GOW138_RAM_PROFILE
+echo "GOW138 RAM auto profile=$GOW138_RAM_PROFILE MemTotal_KiB=${ram_kib:-unknown}"
 # One immutable selection for both cache warmup and game startup.
 resolution=$(setting render_resolution)
 unset GOW129_VIEWPORT GOW2018_GSR2 GOW2018_FSR GOW3_RENDER_RES GOW3_OUTPUT_RES GOW2018_FSR_PRESET
@@ -248,7 +264,7 @@ export GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-1024}"
 [ -r "$runtime/parallel/libgow3gpu.so" ] || { echo 'Missing graphics runtime' >&2; exit 2; }
 export LD_LIBRARY_PATH="$runtime/parallel:$LD_LIBRARY_PATH"
 echo "GOW2018 readback: mode=$GOW3_READBACKS linearImages=$GOW3_READBACK_LINEAR asyncFault=$GOW2018_ASYNC_FAULT prefetch=$GOW2018_PREFETCH balanced=$GOW2018_BALANCED lightMask=$GOW2018_LIGHT_MASK hdrPipeline=$GOW2018_HDR_PIPELINE"
-echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R138-r73 ubo=$GOW3_UBO ib=$GOW2018_IB"
+echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R139-r73 ubo=$GOW3_UBO ib=$GOW2018_IB"
 echo "GOW2018 CPU memory fault window: ${GOW3_FAULT_WINDOW} KiB (scene-calibrated; override for A/B)"
 echo "GOW61 CPU counters: trace=$GOW61_TRACE (set GOW61_TRACE=1 to collect per-draw push/descriptor counts)"
 export GOW2018_FILTER_GEOMETRY=1 GOW3_DEFERRED_READBACK=1 GOW2018_WAIT_SITES=1
