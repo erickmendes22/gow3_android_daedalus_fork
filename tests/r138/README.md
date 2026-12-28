@@ -17,15 +17,3 @@ The replay models only the waiting component. It reconstructs two service distri
 Mode 0 is R137. Bit 1 enables long release parking, bit 2 enables long register wait parking and bit 4 enables scheduler backoff. Mode 7 combines those three. The functional checks exercise label eligibility separately. No credit is added for skipped drains, descriptor reuse or other changes. The mixed and low-compilation profiles must not be pooled.
 
 For device isolation, setting GOW138_NO_BATCH, GOW138_NO_PARK or GOW138_NO_BACKOFF disables that mechanism. Compare GOW138 poll counters, GOW127 resumes, Draw pipe waits, CPU per frame, FPS and P99 at matched load. Reject regressions in elapsed time. Do not publish logs or timings.
-
-For automatic RAM selection and cold queue checks after layers.py, run
-
-    python3 tests/r138/memory.py "$d"
-    python3 tests/r138/images.py "$d"
-    g++ -std=c++20 -O2 -pthread -I"$d/candidate/gpu/shadps4/video_core/renderer_vulkan" tests/r138/stall.cpp -o "$d/stall"
-    for p in 8 12 stock; do GOW138_RAM_PROFILE=$p "$d/stall" </dev/null; done
-
-The host harness injects each profile directly. Android selects it from MemTotal.
-For a private replay replace /dev/null with one driver duration per line in microseconds.
-The harness uses 1/10 durations, four outstanding jobs and ordered consumption.
-It does not simulate driver contention, guest loading, or device frame time.
