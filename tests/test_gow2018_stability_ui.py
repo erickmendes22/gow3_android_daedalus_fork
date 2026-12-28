@@ -84,7 +84,7 @@ class Stability(unittest.TestCase):
             env = self.policy("game", f"gow2018_visibility={visible}\ngow2018_bounds={bounds}\n")
             self.assertEqual(env["GOW3_PREDICATION"], "0")
             self.assertEqual(env["GOW94_BOUNDS"], "0")
-            self.assertEqual(env["GOW3_AFFINITY_PROFILE"], "1")
+            self.assertEqual(env["GOW3_AFFINITY_PROFILE"], "5")
         self.assertIn("visible92 && bounds94 && !skip92", (BIONIC / "gow2018-r93.patch").read_text())
 
     def test_legacy_overrides_do_not_change_automatic_settings(self):
@@ -97,7 +97,7 @@ class Stability(unittest.TestCase):
             self.assertNotIn("setting " + key, SCRIPT)
         for profile in range(5):
             env = self.policy("game", f"gow2018_isolation79={profile}\ngow2018_readback_mode=3\nanisotropy=16\nframes_queued=1\n")
-            for key, value in dict(GOW3_AFFINITY_PROFILE="1", GOW3_ANISOTROPY="0", GOW3_FRAMES_AHEAD="2",
+            for key, value in dict(GOW3_AFFINITY_PROFILE="5", GOW3_ANISOTROPY="0", GOW3_FRAMES_AHEAD="2",
                                    GOW2018_HDR_PIPELINE="1", GOW94_BOUNDS="0").items():
                 self.assertEqual(env[key], value)
 

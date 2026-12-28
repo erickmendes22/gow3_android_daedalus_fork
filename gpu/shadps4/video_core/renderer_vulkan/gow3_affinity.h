@@ -23,7 +23,7 @@ enum class Worker {
 };
 
 struct CpuSet {
-    std::array<int, 2> cpus;
+    std::array<int, 6> cpus;
     unsigned count;
 };
 
@@ -51,7 +51,10 @@ inline constexpr CpuSet Requested(int profile, Worker worker) {
         case Worker::VkRecorder: return {{7, -1}, 1};
         }
     }
-    if (profile == 4) {
+    // Keep the two submission workers isolated. The recorder can migrate
+    // across the Android general pool when one of its CPUs is busy.
+    if (profile == 5 && worker == Worker::VkRecorder) return {{0,1,2,3,4,5}, 6};
+    if (profile == 4 || profile == 5) {
         switch (worker) {
         case Worker::GpuComm: return {{6, -1}, 1};
         case Worker::DrawRec: return {{7, -1}, 1};
@@ -68,7 +71,7 @@ inline int SelectedProfile() {
     }
     char* end = nullptr;
     const long parsed = std::strtol(value, &end, 10);
-    return end && *end == '\0' && parsed >= 0 && parsed <= 4 ? static_cast<int>(parsed) : 0;
+    return end && *end == '\0' && parsed >= 0 && parsed <= 5 ? static_cast<int>(parsed) : 0;
 }
 
 #ifdef __ANDROID__

@@ -102,24 +102,33 @@ internal object GameSfo {
         if (!title.isNullOrEmpty()) return title
         return null
     }
+    private fun metadata(root: String?): Map<String,String>? {
+        if (root.isNullOrBlank()) return null
+        return read(File(root,"sce_sys/param.sfo")) ?: read(File(root,"sce_sys/PARAM.SFO"))
+    }
+
+    private fun id(data: Map<String,String>?): String? =
+        data?.get("TITLE_ID")?.trim()?.uppercase(java.util.Locale.ROOT)?.takeIf { it.isNotEmpty() }
+            ?: data?.get("CONTENT_ID")?.let { Regex("CUSA[0-9]{5}").find(it)?.value }
+
+    fun title(root: String?): String? = id(metadata(root))
+
     /** Console language ids: 7 = Portuguese, 17 = Brazilian Portuguese. */
     @JvmStatic
     fun portugueseLanguage(gameDirectory: String?, updateDirectory: String?): String {
-        val base = gameDirectory?.let { read(File(it, "sce_sys/param.sfo")) }
-        val update = updateDirectory?.let { read(File(it, "sce_sys/param.sfo")) }
-        val baseTitle = base?.get("TITLE_ID")?.trim()
-        // Updates may omit SUPPORTED_LANGUAGES. Inherit the base metadata, and never
-        // let an update belonging to another title change this game's language.
-        val values = if (base != null && update != null && !baseTitle.isNullOrEmpty() &&
-            update["TITLE_ID"]?.trim() == baseTitle)
-            base + update else base
-        val supported = values?.get("SUPPORTED_LANGUAGES")?.toLongOrNull()
-        val preferred = when (values?.get("TITLE_ID")?.trim()?.uppercase(java.util.Locale.ROOT)) {
-            "CUSA07408" -> 17 // Brazilian Portuguese
-            "CUSA01715", "CUSA01725" -> 7 // Portuguese (Portugal)
-            else -> if (supported != null && supported and (1L shl 7) != 0L) 7 else 17
+        val base = metadata(gameDirectory)
+        val baseTitle = id(base)
+        val update = metadata(updateDirectory)?.takeIf { baseTitle != null && id(it) == baseTitle }
+        // An update's mask may only describe the languages changed in that update.
+        val supported = listOfNotNull(base,update).fold(0L) { mask, sfo ->
+            mask or (sfo["SUPPORTED_LANGUAGES"]?.toLongOrNull() ?: 0L)
         }
-        if (supported != null) {
+        val preferred = when (baseTitle) {
+            "CUSA07408" -> return "17" // Brazilian Portuguese
+            "CUSA01715", "CUSA01725" -> 7 // Portuguese (Portugal)
+            else -> if (supported and (1L shl 7) != 0L) 7 else 17
+        }
+        if (supported != 0L) {
             if (supported and (1L shl preferred) != 0L) return preferred.toString()
             val alternative = if (preferred == 17) 7 else 17
             if (supported and (1L shl alternative) != 0L) return alternative.toString()

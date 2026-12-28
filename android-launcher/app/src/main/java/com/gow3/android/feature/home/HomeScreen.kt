@@ -50,6 +50,7 @@ internal fun HomeScreen(
     pkgInstallMessage: String?,
     pkgGeneration: Int,
     logs: com.gow3.android.data.LogManager,
+    saves: com.gow3.android.data.SaveManager,
 ) {
     val context = LocalContext.current
     val pt = context.resources.configuration.locales[0].language == "pt"
@@ -97,9 +98,9 @@ internal fun HomeScreen(
             PkgAction(if (pt) "Continuar sessão atual" else "Continue current session", {
                 ro.cobrabm.fexdroid.GameActivity.returnToSlot(context, false)
             }, !pkgInstallBusy, Modifier.fillMaxWidth())
-        } else LaunchButton(onStartGame, !pkgInstallBusy)
+        }
         Spacer(Modifier.height(12.dp))
-        var expanded by remember(gameDir) { mutableStateOf(gameDir.isNullOrBlank()) }
+        var expanded by remember(gameDir) { mutableStateOf(true) }
         val manage = if (pt) "Pastas e instalação" else "Folders and installation"
         if (!canLoad) PkgAction(manage + if (expanded) "  −" else "  +", { expanded = !expanded }, true, Modifier.fillMaxWidth())
         if (expanded && !canLoad) {
@@ -134,6 +135,7 @@ internal fun HomeScreen(
             }, true, Modifier.weight(1f))
             PkgAction(stringResource(R.string.log_export), { logs.exportFromGame() }, true, Modifier.weight(1f))
         }
+        com.gow3.android.feature.about.SaveActions(saves)
         Spacer(Modifier.height(24.dp))
     }
 }

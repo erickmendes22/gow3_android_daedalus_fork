@@ -49,7 +49,7 @@ public final class Gow3Present {
     /** Frames the game has presented to the app so far. */
     public static long frames() { return nativeFrames(); }
 
-    private static boolean used;
+    private static volatile boolean used;
     /** frames() for the status poll: 0 until the Bionic path was started. */
     public static long framesIfLoaded() { return used ? nativeFrames() : 0; }
 

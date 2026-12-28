@@ -69,10 +69,11 @@ internal fun ModsScreen() {
         if (noMirrors) Text(tr("Sem espelhos, o SSR também fica desligado.",
             "Turning off mirrors also disables SSR."), color = colors.textMuted)
         val internalHeight = when (res) {
-            "720p", "fsr1080q" -> 720
-            "540p", "fsr720q", "fsr1080p" -> 540
-            "480p", "fsr720b" -> 480
-            "360p", "fsr720p" -> 360
+            "fsr720b" -> 480
+            "fsr720e" -> 424
+            "720p", "gsr1080q", "fsr1080q" -> 720
+            "540p", "gsr720q", "gsr1080p", "fsr720q", "fsr1080p" -> 540
+            "360p", "gsr720p", "fsr720p" -> 360
             else -> 0
         }
         if (internalHeight > 0) {

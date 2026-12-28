@@ -5,11 +5,11 @@
     <!-- 品牌与关键动作按钮：双语同值，不翻译 -->
     <string name="gow2018_title">GOD OF WAR (2018)</string>
     <string name="title_remastered">2018</string>
-    <string name="launch_button">LAUNCH</string>
+    <string name="launch_button">开始游戏</string>
     <string name="start_game_button">START GAME</string>
 
     <!-- 导航 -->
-    <string name="nav_home">首页</string>
+    <string name="nav_home">主页</string>
     <string name="nav_about">关于</string>
 
     <!-- Home 页 -->
@@ -72,9 +72,9 @@
     <!-- About 页 -->
     <string name="about_title">God of War (2018) Android</string>
     <string name="about_version_fmt">版本 %1$s</string>
-    <string name="about_description">一个通过模拟将《战神 (2018) 重制版》体验带到 Android 的社区启动器。</string>
+    <string name="about_description">由 erickmendes22 维护的《战神》(2018) Android 版。基于 zFitness 及贡献者的项目。</string>
     <string name="about_third_party_licenses">第三方许可</string>
-    <string name="language_setting">语言</string>
+    <string name="language_setting">启动器语言</string>
     <string name="language_follow_system">跟随系统</string>
     <string name="language_zh">简体中文</string>
     <string name="language_en">English</string>
@@ -166,4 +166,39 @@
     <string name="gow2018_low">Disable TAA and sharpening</string>
     <string name="view_logs">VIEW LOGS</string>
     <string name="gow2018_patches">Game patches</string>
+    <string name="nav_files">文件</string>
+    <string name="resume_session">继续</string>
+    <string name="restore_session">加载状态</string>
+    <string name="session_only">仅本次会话</string>
+    <string name="graphics_title">图形</string>
+    <string name="custom_vulkan">自定义驱动</string>
+    <string name="auto_driver_label">自动</string>
+    <string name="warm_title">预编译着色器</string>
+    <string name="warm_note">启动前准备管线</string>
+    <string name="language_es">Español</string>
+    <string name="game_language">游戏语言</string>
+    <string name="game_language_note">可用语言取决于安装文件。重启游戏生效。</string>
+    <string name="follow_app">跟随启动器</string>
+    <string name="hud_format">显示模式</string>
+    <string name="hud_compact">精简</string>
+    <string name="hud_full">完整</string>
+    <string name="hud_only">仅 FPS</string>
+    <string name="nordic_credit">Android · Bionic · Vulkan · GSR2</string>
+    <string name="gow_ubo_vertex">顶点</string>
+    <string name="gow_ubo_both">顶点和片段</string>
+    <string name="gow_ubo_desc">为兼容的着色器使用统一缓冲区。重启后切换缓存。</string>
+    <string name="param_render_resolution_desc">输出分辨率。GSR2 支持 720p 和 1080p。</string>
+    <string name="nav_mods">补丁</string>
+    <string name="nav_settings">设置</string>
+    <string name="param_render_resolution">输出分辨率</string>
+    <string name="gow_gsr720q">GSR2 · 超高质量 · 960×540</string>
+    <string name="gow_gsr720p">GSR2 · 性能 · 640×360</string>
+    <string name="gow_gsr1080q">GSR2 · 质量 · 1280×720</string>
+    <string name="gow_gsr1080p">GSR2 · 性能 · 960×540</string>
+    <string name="gow_fsr720q">FSR 3.1 · 超高质量 · 960×540</string>
+    <string name="gow_fsr720p">FSR 3.1 · 性能 · 640×360</string>
+    <string name="gow_fsr1080q">FSR 3.1 · 质量 · 1280×720</string>
+    <string name="gow_fsr1080p">FSR 3.1 · 性能 · 960×540</string>
+    <string name="gow_fsr720b">FSR 3.1 · 质量 · 854×480</string>
+    <string name="gow_fsr720e">FSR 3.1 · 均衡 · 754×424</string>
 </resources>

@@ -20,5 +20,10 @@ int main() {
     const auto recorder = Requested(4, Worker::VkRecorder);
     assert(recorder.count == 2);
     assert(recorder.cpus[0] == 4 && recorder.cpus[1] == 5);
-    assert(Requested(5, Worker::GpuComm).count == 0);
+    assert(Requested(5, Worker::GpuComm).cpus[0] == 6);
+    assert(Requested(5, Worker::DrawRec).cpus[0] == 7);
+    const auto pool = Requested(5, Worker::VkRecorder);
+    assert(pool.count == 6);
+    for (int i=0;i<6;++i) assert(pool.cpus[i] == i);
+    assert(Requested(6, Worker::GpuComm).count == 0);
 }

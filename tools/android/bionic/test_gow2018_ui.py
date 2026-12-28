@@ -39,7 +39,7 @@ def tap(label):
                 shell('input','tap',str((x+u)//2),str((y+v)//2))
                 time.sleep(1)
                 return
-        if "540p" in label or label.startswith("EXPORT"):
+        if "720p" in label or "540p" in label or label.startswith("EXPORT"):
             area=next((n for n in nodes if n.get("scrollable")=="true" and
                        n.get("package")=="com.daedalus.gow2018"),None)
             if area is not None:
@@ -56,6 +56,7 @@ try:
     print(shell('am','start','-W','-n','com.daedalus.gow2018/com.gow3.android.MainActivity'))
     time.sleep(4)
     capture('initial')
+    tap('FILES|ARQUIVOS')
     tap('EXPORT LOGS|EXPORTAR LOGS')
     capture('document')
     tap('SAVE|SALVAR')
@@ -71,6 +72,8 @@ try:
     print('PASS: exported log archive with launcher events before game setup')
     tap('PATCHES')
     capture('patches')
+    tap('SETTINGS|AJUSTES')
+    tap('720p')
     tap('540p')
     capture('selected')
 finally:

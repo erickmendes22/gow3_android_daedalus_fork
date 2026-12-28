@@ -39,6 +39,11 @@ import java.util.regex.Pattern;
 
 /** God of War (2018)-only Android player. Keeps the game surface alive beneath its sliding drawer. */
 public final class GameActivity extends Activity {
+    @Override protected void attachBaseContext(android.content.Context base) {
+        android.content.res.Configuration c=new android.content.res.Configuration(base.getResources().getConfiguration());
+        c.setLocale(com.gow3.android.data.LanguageManager.resolve(base));
+        super.attachBaseContext(base.createConfigurationContext(c));
+    }
     /** The app's files (application id com.gow3.android), its Linux rootfs and gow3port runtime.
      *  Rootfs programs are launched through the in-tree loader when their PT_INTERP slot cannot
      *  hold the app-private path. */
@@ -59,7 +64,92 @@ public final class GameActivity extends Activity {
     private TextView status;
     private View resume;
     private LinearLayout gameSettingsItem, cheatsItem, graphicsItem, controllerItem, swapFaceItem;
-    private TouchControllerOverlay controllerOverlay;
+    private ControllerHost controllerOverlay;
+    private final class ControllerHost extends FrameLayout {
+        ActionPad action;
+        TouchControllerOverlay classic;
+        boolean old;
+        ControllerHost() {
+            super(GameActivity.this);
+            action=new ActionPad(getContext(),pad);
+            classic=new TouchControllerOverlay(getContext(),pad,!bionicRuntime() && "1".equals(setting("overlay_mouse")));
+            addView(action);addView(classic);
+            choose(getSharedPreferences("gow3",MODE_PRIVATE).getBoolean("classic18",!bionicRuntime()));
+        }
+        void choose(boolean value){
+            old=value;
+            classic.setVisibility(old?VISIBLE:GONE);
+            action.setVisibility(old?GONE:VISIBLE);
+            classic.setAlpha((100-getSharedPreferences("gow3",MODE_PRIVATE).getInt("pad_transparency",25))/100f);
+            action.invalidate();
+        }
+        void release(){if(old)classic.release();else action.release();}
+        void edit(Runnable done){if(old)classic.edit(done);else action.edit(done);}
+        void resetLayout(){if(old)classic.resetLayout();else action.resetLayout();}
+    }
+    private NordicHud performance;
+    private LinearLayout mainMenu, controlsPage, diagnosticPage, slotsPage, sessionPage, hudRow;
+    private android.widget.ScrollView drawerScroll;
+
+    private LinearLayout subPage(String title){
+        drawerItems=new LinearLayout(this);
+        drawerItems.setOrientation(LinearLayout.VERTICAL);
+        drawerItems.setPadding(dp(14),dp(16),dp(14),dp(16));
+        menuItem("ic_restore","Back",null,()->page(mainMenu));
+        section(title);
+        return drawerItems;
+    }
+    void showGraphics(LinearLayout graphics){
+        LinearLayout content=subPage("Graphics settings");
+        content.addView(graphics);
+        drawerItems=mainMenu;
+        page(content);
+    }
+    private void page(LinearLayout next){
+        drawerScroll.removeAllViews();
+        drawerScroll.addView(next);
+        drawerScroll.scrollTo(0,0);
+        next.requestFocus();
+    }
+    private void syncHud(){
+        if(performance==null)return;
+        String type=setting("hud_mode");
+        int mode=!"1".equals(setting("show_fps"))?3:"full".equals(type)?1:"fps".equals(type)?2:0;
+        performance.configure(mode,setting("overlay_corner"),setting("overlay_scale"));
+        setDetail(hudRow,new String[]{"Compact","Full","FPS only","Off"}[mode]);
+    }
+    private void selectHud(){
+        String[] labels={"Compact","Full","FPS only","Off"};
+        for(int i=0;i<labels.length;i++)labels[i]=UiText.get(this,labels[i]);
+        new AlertDialog.Builder(this).setTitle(UiText.get(this,"Performance HUD"))
+          .setSingleChoiceItems(labels,performance.current(),(dialog,index)->{
+              Map<String,String> changes=new java.util.HashMap<>();
+              changes.put("show_fps",index==3?"0":"1");
+              if(index!=3)changes.put("hud_mode",new String[]{"compact","full","fps"}[index]);
+              if(com.gow3.android.data.Gow3Ini.INSTANCE.write(new File(BASE,"gow3.ini"),changes))syncHud();
+              else android.widget.Toast.makeText(this,UiText.get(this,"The settings could not be saved."),1).show();
+              dialog.dismiss();
+          }).show();
+    }
+    private void transparency(){
+        android.widget.SeekBar slider=new android.widget.SeekBar(this);
+        slider.setMax(90);
+        android.content.SharedPreferences prefs=getSharedPreferences("gow3",MODE_PRIVATE);
+        slider.setProgress(prefs.getInt("pad_transparency",25));
+        String title=UiText.get(this,"Transparency");
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(title+" "+slider.getProgress()+"%")
+            .setView(slider).setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton(android.R.string.ok,(v,i)->{
+                prefs.edit().putInt("pad_transparency",slider.getProgress()).apply();
+                controllerOverlay.choose(controllerOverlay.old); closeDrawer();
+            }).create();
+        slider.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(android.widget.SeekBar s,int p,boolean user){dialog.setTitle(title+" "+p+"%");}
+            public void onStartTrackingTouch(android.widget.SeekBar s){}
+            public void onStopTrackingTouch(android.widget.SeekBar s){}
+        });
+        dialog.show();
+    }
     private PadBridge pad;
     private AudioBridge audio;
     private volatile Process xvfb, game;
@@ -326,10 +416,12 @@ public final class GameActivity extends Activity {
         screen.addView(status,frame(-1,-1,Gravity.CENTER));
         status.setClickable(false);
 
-        controllerOverlay=new TouchControllerOverlay(this,pad,!bionicRuntime() && "1".equals(setting("overlay_mouse")));
+        controllerOverlay=new ControllerHost();
         controllerOverlay.setVisibility(controllerEnabled() ? View.VISIBLE : View.GONE);
         screen.addView(controllerOverlay,frame(-1,-1,Gravity.CENTER));
 
+        performance=new NordicHud(this);
+        screen.addView(performance,frame(-1,-1,Gravity.CENTER));
         handle=new View(this);
         GradientDrawable grip=new GradientDrawable(); grip.setColor(0x80c6ad76); grip.setCornerRadius(dp(4));
         handle.setBackground(grip); handle.setContentDescription("Open game menu");
@@ -342,12 +434,12 @@ public final class GameActivity extends Activity {
 
         drawer=new LinearLayout(this); drawer.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable panel=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[]{0xff1b1d24,0xff121318});
+            new int[]{0xf509131c,0xf5112631});
         drawer.setBackground(panel);
         drawer.setElevation(dp(16)); drawer.setVisibility(View.GONE);
         drawerItems=new LinearLayout(this); drawerItems.setOrientation(LinearLayout.VERTICAL);
         drawerItems.setPadding(dp(14),dp(20),dp(14),dp(16));
-        android.widget.ScrollView drawerScroll=new android.widget.ScrollView(this);
+        drawerScroll=new android.widget.ScrollView(this);
         drawerScroll.setFillViewport(false);
         drawerScroll.addView(drawerItems);
         // A thin gold edge on the game side.
@@ -357,11 +449,14 @@ public final class GameActivity extends Activity {
         body.addView(edge,new LinearLayout.LayoutParams(dp(1),-1));
         drawer.addView(body,new LinearLayout.LayoutParams(-1,0,1));
 
-        TextView hint=text("Swipe left or press A to return",12,0xff8e9097);
+        mainMenu=drawerItems;
+        TextView hint=text("◇   GOD OF WAR   /   2018",13,0xffe5c28b);
+        hint.setLetterSpacing(.1f);
         hint.setPadding(dp(10),dp(2),0,dp(6));
         drawerItems.addView(hint,new LinearLayout.LayoutParams(-1,-2));
 
-        section("Game");
+        TextView heading=text("Game menu",21,0xfff5f2e9);
+        heading.setTypeface(Typeface.SERIF);heading.setPadding(dp(10),0,0,dp(12));drawerItems.addView(heading);
         resume=menuItem("ic_play","Resume game",null,() -> closeDrawer());
         /* Game settings 与 Cheats 两个入口已隐藏（对应 SettingsDialog.showGame()/showCheats() 也已
          * 注释掉）：它们写的 ini 键在本仓库的启动链路里没有消费方，作弊更是根本没装 hook——Android
@@ -376,13 +471,28 @@ public final class GameActivity extends Activity {
             new SettingsDialog(this,new File(BASE,"gow3.ini"),this::restartGame).showCheats();
         });
          */
-        section("Graphics");
+        resume.setBackgroundColor(0xff214454);
+        section("Display and controls");
         graphicsItem=menuItem("ic_tune","Graphics settings","",() -> {
-            closeDrawer();
             new SettingsDialog(this,new File(BASE,"gow3.ini"),this::restartGame).show();
         });
 
-        section("Controls");
+        hudRow=menuItem("ic_tune","Performance HUD","",this::selectHud);
+        menuItem("ic_gamepad","Controls",null,()->page(controlsPage));
+        section("Session");
+        menuItem("ic_restore","Temporary states",null,()->page(slotsPage));
+        menuItem("ic_settings","Diagnostics",null,()->page(diagnosticPage));
+        menuItem("ic_exit","Launcher and exit",null,()->page(sessionPage));
+
+        controlsPage=subPage("Controls");
+        menuItem("ic_gamepad","Controller style",null,()->{
+            String[] names={UiText.get(this,"Action"),UiText.get(this,"Classic")};
+            new AlertDialog.Builder(this).setSingleChoiceItems(names,controllerOverlay.old?1:0,(dialog,index)->{
+                getSharedPreferences("gow3",MODE_PRIVATE).edit().putBoolean("classic18",index==1).apply();
+                controllerOverlay.choose(index==1);dialog.dismiss();closeDrawer();
+            }).show();
+        });
+        menuItem("ic_tune","Transparency",null,this::transparency);
         controllerItem=menuItem("ic_gamepad","On-screen controller","",() -> {
             boolean enabled=!controllerEnabled();
             getSharedPreferences("gow3",MODE_PRIVATE).edit().putBoolean("controller_overlay",enabled).apply();
@@ -405,7 +515,7 @@ public final class GameActivity extends Activity {
             closeDrawer();
         });
 
-        section("Diagnostics");
+        diagnosticPage=subPage("Diagnostics");
         boolean capturePt="pt".equals(getResources().getConfiguration().getLocales().get(0).getLanguage());
         menuItem("ic_settings",capturePt?"Capturar diagnóstico gráfico":"Capture GPU diagnostics",
             capturePt?"Até 92 quadros · uma vez por execução":"Up to 92 frames · once per launch",
@@ -413,11 +523,12 @@ public final class GameActivity extends Activity {
         menuItem("ic_settings",getString(com.gow3.android.R.string.log_export),null,() -> {
             exportLogs.exportFromGame();
         });
-        section("Session");
+        slotsPage=subPage("Temporary states");
         saveSlot=menuItem("ic_settings",capturePt?"Salvar estado":"Save state",
                 capturePt?"Temporário · só nesta sessão":"Temporary · this session only",()->askSlot('S'));
         loadSlot=menuItem("ic_restore",capturePt?"Carregar estado":"Load state",null,()->askSlot('L'));
         dropSlot=menuItem("ic_exit",capturePt?"Excluir estado":"Delete state",null,()->askSlot('D'));
+        sessionPage=subPage("Launcher and exit");
         goHome=menuItem("ic_play",capturePt?"Abrir launcher":"Open launcher",
                 capturePt?"Manter sessão aberta":"Keep session running",()->{
                     if (!canLoadFromLauncher()) return;
@@ -433,6 +544,8 @@ public final class GameActivity extends Activity {
             .setTitle(UiText.get(this, "Quit God of War (2018)?")).setMessage(UiText.get(this, "Any unsaved progress will be lost."))
             .setNegativeButton(UiText.get(this, "Cancel"),null).setPositiveButton(UiText.get(this, "Quit"),(dialog,which) -> finish()).show());
 
+        drawerItems=mainMenu;
+        syncHud();
         // The version, pinned under the scrolling menu.
         String version="";
         try { version=" "+getPackageManager().getPackageInfo(getPackageName(),0).versionName; }
@@ -445,14 +558,14 @@ public final class GameActivity extends Activity {
     }
 
     private void restartGame() {
-        closeDrawer(); status.setText(UiText.get(this, "Restarting God of War (2018)…")); status.setVisibility(View.VISIBLE);
+        closeDrawer(); syncHud(); status.setText(UiText.get(this, "Restarting God of War (2018)…")); status.setVisibility(View.VISIBLE);
         if (!runtimeReady) { startPending(); return; }
         worker.execute(() -> { stopGame(); startGame(); });
     }
 
     /** A small gold heading above a group of menu rows. */
     private void section(String name) {
-        TextView t=text(name.toUpperCase(java.util.Locale.ROOT),11,0xffc6ad76);
+        TextView t=text(UiText.get(this,name).toUpperCase(java.util.Locale.ROOT),11,0xffc6ad76);
         t.setLetterSpacing(0.15f); t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setPadding(dp(10),dp(16),0,dp(6));
         drawerItems.addView(t,new LinearLayout.LayoutParams(-1,-2));
@@ -475,7 +588,7 @@ public final class GameActivity extends Activity {
 
         android.widget.ImageView image=new android.widget.ImageView(this);
         int id=getResources().getIdentifier(icon,"drawable",getPackageName());
-        if (id!=0) image.setImageResource(id);
+        if (id!=0) image.setImageResource(id); image.setColorFilter(0xffe5c28b);
         LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(dp(24),dp(24)); ip.rightMargin=dp(14);
         row.addView(image,ip);
 
@@ -483,7 +596,7 @@ public final class GameActivity extends Activity {
         TextView name=text(title,15,0xffe8dfc9);
         texts.addView(name);
         if (detail!=null) {
-            TextView second=text(detail,12,0xff8e9097); second.setTag("detail");
+            TextView second=text(detail,12,0xffa6e3f2); second.setTag("detail");
             texts.addView(second);
         }
         row.addView(texts,new LinearLayout.LayoutParams(0,-2,1));
@@ -525,7 +638,7 @@ public final class GameActivity extends Activity {
             if (res==null || res.isEmpty()) res="720p";
             setDetail(graphicsItem,res+" · "+("30".equals(setting("fps_limit")) ? "30" : "60")+" FPS");
         } else {
-            String upscaler="off".equals(setting("upscaler")) ? "No upscaling" : "FSR 3.1";
+            String upscaler=SettingsDialog.resolutionLabel(setting("render_resolution"));
             String limit=setting("fps_limit");
             setDetail(graphicsItem,upscaler+" · "+("0".equals(limit) ? "no FPS limit"
                 : (limit==null || !limit.matches("30|60|120|240") ? "30" : limit)+" FPS limit"));
@@ -537,7 +650,7 @@ public final class GameActivity extends Activity {
     private void openDrawer() {
         if (drawerOpen) return;
         drawerOpen=true; controllerOverlay.release(); pad.reset(); if (!bionicRuntime()) XInput.button(1,false);
-        refreshDrawer();
+        page(mainMenu);refreshDrawer();
         controllerOverlay.setVisibility(View.GONE);
         handle.setVisibility(View.GONE);
         scrim.animate().cancel(); drawer.animate().cancel();
@@ -574,7 +687,11 @@ public final class GameActivity extends Activity {
         super.onWindowFocusChanged(focus);
         if (focus) immersive(); else if (pad!=null) pad.reset();
     }
-    @Override public void onBackPressed() { if (drawerOpen) closeDrawer(); else openDrawer(); }
+    @Override public void onBackPressed() {
+        if(!drawerOpen)openDrawer();
+        else if(drawerScroll.getChildAt(0)!=mainMenu)page(mainMenu);
+        else closeDrawer();
+    }
 
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
         if (e.getActionMasked()==MotionEvent.ACTION_DOWN) {
@@ -608,7 +725,7 @@ public final class GameActivity extends Activity {
         }
         if (drawerOpen) {
             if (code==KeyEvent.KEYCODE_BUTTON_B || e.getScanCode()==305) {
-                if (e.getAction()==KeyEvent.ACTION_UP) closeDrawer(); return true;
+                if (e.getAction()==KeyEvent.ACTION_UP) onBackPressed(); return true;
             }
             if (code==KeyEvent.KEYCODE_BUTTON_A || e.getScanCode()==304) {
                 if (e.getAction()==KeyEvent.ACTION_UP && getCurrentFocus()!=null) getCurrentFocus().performClick();
@@ -628,7 +745,7 @@ public final class GameActivity extends Activity {
         return pad.motion(e) || super.dispatchGenericMotionEvent(e);
     }
     private boolean controllerEnabled() {
-        return getSharedPreferences("gow3",MODE_PRIVATE).getBoolean("controller_overlay",false);
+        return getSharedPreferences("gow3",MODE_PRIVATE).getBoolean("controller_overlay",true);
     }
     private boolean runtimeAlive() {
         Process owner=game;
@@ -641,7 +758,7 @@ public final class GameActivity extends Activity {
         if (audio!=null) audio.pause();
         super.onPause();
     }
-    @Override protected void onResume() { super.onResume(); Diagnostics.record(this,"Activity resume runtimeAlive="+runtimeAlive()); if (audio!=null) audio.resume(); }
+    @Override protected void onResume() { super.onResume(); syncHud(); Diagnostics.record(this,"Activity resume runtimeAlive="+runtimeAlive()); if (audio!=null) audio.resume(); }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         // Deterministic UI checks over ADB, using the same handlers as the actual controls.
@@ -670,7 +787,7 @@ public final class GameActivity extends Activity {
         if (bionicRuntime()) {
             GpuDriverManager.configureEnvironment(this,env);
             String mode=setting("render_resolution");
-            boolean full="fsr1080q".equals(mode) || "fsr1080p".equals(mode);
+            boolean full="native".equals(Resolution2018.output(mode));
             env.put("GOW3_SCREEN_W",full?"1920":"1280"); env.put("GOW3_SCREEN_H",full?"1080":"720");
             env.put("PATH","/system/bin"); env.put("TMPDIR",BASE+"/tmp"); env.put("XDG_RUNTIME_DIR",BASE+"/tmp");
             env.put("LD_LIBRARY_PATH",BASE+"/arm64/lib:"+BASE+"/arm64/python/lib");

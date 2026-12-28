@@ -62,7 +62,7 @@ class CopyIsolation(unittest.TestCase):
             subprocess.run(["g++", "-std=c++20", "-pthread", "-D__ANDROID__",
                             "-I.", "-I", ROOT, ROOT / "gpu/shim/gow3_copy.cpp",
                             "setup.o", "pool.cpp", "-o", "pool"], cwd=tmp, check=True)
-            for profile in "1234":
+            for profile in "12345":
                 env = dict(os.environ, GOW3_AFFINITY_PROFILE=profile)
                 env.pop("GOW3_COPY_THREADS", None)
                 for expected in ("2", "1"):

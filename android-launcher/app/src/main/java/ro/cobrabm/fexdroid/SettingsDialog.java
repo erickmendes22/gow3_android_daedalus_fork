@@ -1,4 +1,5 @@
 package ro.cobrabm.fexdroid;
+import com.gow3.android.R;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -59,12 +60,13 @@ final class SettingsDialog {
     };
     // One selector for all original and newly verified in-game resolutions.
     // The PS4 original uses the "native" storage key but appears as 1080p.
-    private static final String[] RESOLUTION_VALUES={"360p","540p","720p","native","fsr720q","fsr720b","fsr720e","fsr720p","fsr1080q","fsr1080p","gsr720q","gsr720b","gsr720e","gsr720p"};
-    static String resolutionLabel(String code) {
-        for (int i=0;i<RESOLUTION_VALUES.length;i++) if (RESOLUTION_VALUES[i].equals(code)) return RESOLUTION_NAMES[i];
-        return "720p";
+    private static final String[] RESOLUTION_VALUES={"360p","540p","720p","native"};
+    private static final String[] RESOLUTION_NAMES={"360p","540p","720p","1080p"};
+    static String resolutionLabel(String raw) {
+        String out=Resolution2018.output(raw);
+        return ("native".equals(out) ? "1080p" : out) +
+            ("off".equals(Resolution2018.quality(raw)) ? "" : Resolution2018.quality(raw).startsWith("f") ? " · FSR 3.1" : " · GSR2");
     }
-    private static final String[] RESOLUTION_NAMES={"360p","540p","720p","1080p","720p · FSR 3.1 Ultra Qualidade (960×540)","720p · FSR 3.1 Qualidade (854×480)","720p · FSR 3.1 Equilibrado (754×424)","720p · FSR 3.1 Desempenho (640×360)","1080p · FSR 3.1 Qualidade","1080p · FSR 3.1 Desempenho","720p · GSR2 Ultra Qualidade (960×540)","720p · GSR2 Qualidade (854×480)","720p · GSR2 Equilibrado (754×424)","720p · GSR2 Desempenho (640×360)"};
     // FPS 上限只给运行时 FPS_LIMITS 的取值（gow3_graphics.h 的 FpsLimits：30/60/120/240/0）。
     // 原来还提供 40/45，但 ParseFpsLimit 把不在表里的值一律映射成 0（不限制），等于"看着限帧、
     // 实际无限"，因此删除；取值域与 my-docs/gow3/LAUNCHER.md §3.2 及 Home 页 LaunchParams.kt 对齐。
@@ -171,8 +173,8 @@ final class SettingsDialog {
         switch (value) {
             case "426x240": return "240p";
             case "640x360": return "360p";
-            case "752x424": case "754x424": case "424p": return "fsr720e";
-            case "854x480": case "480p": return "fsr720b";
+            case "752x424": case "754x424": case "424p": return "720p";
+            case "854x480": case "480p": return "720p";
             case "960x540": return "540p";
             case "1280x720": return "720p";
             case "800p": case "1600x900": return "900p";
@@ -188,46 +190,82 @@ final class SettingsDialog {
     private void show2018() {
         LinearLayout box=new LinearLayout(activity);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(24),dp(4),dp(24),dp(8));
-        List<Runnable> collect=new ArrayList<>();
+        box.setPadding(dp(10),0,dp(10),dp(12));
         Map<String,String> changed=new LinkedHashMap<>();
+        class Entry {
+            String[] labels;
+            int selected;
+            TextView value;
+            Runnable onSelect;
+            Entry(String title,String[] names,int current) {
+                labels=names;
+                selected=current;
+                LinearLayout row=new LinearLayout(activity);
+                row.setOrientation(LinearLayout.VERTICAL);
+                row.setPadding(dp(4),dp(10),dp(4),dp(10));
+                TextView caption=new TextView(activity);
+                caption.setTextColor(0xffb1c2cd); caption.setTextSize(13);
+                caption.setText(UiText.get(activity,title));row.addView(caption);
+                value=new TextView(activity);
+                value.setTextColor(0xffa6e3f2);value.setTextSize(16);
+                value.setTypeface(Typeface.DEFAULT_BOLD);row.addView(value);
+                row.setFocusable(true);
+                row.setOnClickListener(v->{
+                    String[] local=labels.clone();
+                    for(int i=0;i<local.length;i++)local[i]=UiText.get(activity,local[i]);
+                    new AlertDialog.Builder(activity).setTitle(caption.getText())
+                        .setSingleChoiceItems(local,selected,(dialog,index)->{
+                            selected=index;update();if(onSelect!=null)onSelect.run();dialog.dismiss();
+                        }).show();
+                });
+                update();box.addView(row);
+                View divider=new View(activity);divider.setBackgroundColor(0xff324953);
+                box.addView(divider,new LinearLayout.LayoutParams(-1,dp(1)));
+            }
+            void update(){value.setText(UiText.get(activity,labels[selected])+"   ›");}
+        }
         class Options {
             void group(String title,String key,String[] names,String[] options,int fallback) {
-                heading(box,title);
-                int original=indexOf(options,get(key,options[fallback]),fallback);
-                RadioGroup buttons=choices(box,names,original);
-                collect.add(() -> {
-                    int selected=checkedIndex(buttons);
-                    if (selected>=0 && selected!=original) changed.put(key,options[selected]);
-                });
-            }
-            Switch flag(String title,String key,boolean fallback) {
-                boolean original="1".equals(get(key,fallback ? "1" : "0"));
-                Switch button=toggle(box,title,original);
-                collect.add(() -> {
-                    if (button.isChecked()!=original) changed.put(key,button.isChecked() ? "1" : "0");
-                });
-                return button;
+                Entry entry=new Entry(title,names,indexOf(options,get(key,options[fallback]),fallback));
+                entry.onSelect=()->changed.put(key,options[entry.selected]);
             }
         }
         Options options=new Options();
-        options.group("Render resolution","render_resolution",RESOLUTION_NAMES,RESOLUTION_VALUES,2);
+        String raw=get("render_resolution","720p");
+        Entry res=new Entry("Output resolution",RESOLUTION_NAMES,indexOf(RESOLUTION_VALUES,Resolution2018.output(raw),2));
+        String[] modes={"off","q","p","fq","fp","fb","fe"};
+        Entry quality=new Entry("GSR2 / FSR 3.1",new String[]{"Off","","","","","",""},indexOf(modes,Resolution2018.quality(raw),0));
+        res.onSelect=()->{
+            boolean hd=res.selected==2;
+            if(res.selected<2)quality.selected=0;
+            if(!hd && quality.selected>4)quality.selected=3;
+            int[] presets=hd?new int[]{R.string.gow_gsr720q,R.string.gow_gsr720p,
+                R.string.gow_fsr720q,R.string.gow_fsr720p,R.string.gow_fsr720b,R.string.gow_fsr720e}
+                :new int[]{R.string.gow_gsr1080q,R.string.gow_gsr1080p,R.string.gow_fsr1080q,R.string.gow_fsr1080p};
+            quality.labels=new String[res.selected<2?1:presets.length+1];
+            quality.labels[0]="Off";
+            for(int i=1;i<quality.labels.length;i++)quality.labels[i]=activity.getString(presets[i-1]);
+            quality.update();
+        };
+        res.onSelect.run();
         options.group("UBO (Turnip)","gow2018_ubo",
             new String[]{"Off","Vertex","Vertex + fragment"},new String[]{"0","1","2"},2);
         options.group("FPS limit","fps_limit",FPS_NAMES,FPS_VALUES,1);
-        options.flag("Show FPS","show_fps",false);
+        options.group("Show FPS","show_fps",new String[]{"Off","On"},new String[]{"0","1"},0);
         options.group("Shadows","gow2018_shadows",new String[]{"All shadows","Sun only","Off"},
                       new String[]{"all","sun","off"},1);
         options.group("Texture filter cap","gow2018_aniso_cap",new String[]{"Game default","4×","2×","1×"},
                       new String[]{"0","4","2","1"},0);
-        ScrollView scroll=new ScrollView(activity);
-        scroll.addView(box);
-        new AlertDialog.Builder(activity).setTitle(UiText.get(activity,"Graphics settings")).setView(scroll)
-            .setNegativeButton(UiText.get(activity,"Cancel"),null)
-            .setPositiveButton(UiText.get(activity,"Apply & restart"),(d,w) -> {
-                for (Runnable read:collect) read.run();
-                apply(changed);
-            }).show();
+        android.widget.Button commit=new android.widget.Button(activity);
+        commit.setText(UiText.get(activity,"Apply & restart"));
+        commit.setTextColor(0xffa6e3f2);commit.setBackgroundColor(0xff214454);
+        commit.setOnClickListener(v->{
+            changed.put("render_resolution",Resolution2018.encode(
+                RESOLUTION_VALUES[res.selected], modes[quality.selected]));
+            apply(changed);
+        });
+        box.addView(commit,new LinearLayout.LayoutParams(-1,dp(48)));
+        ((GameActivity)activity).showGraphics(box);
     }
 
     void show() {

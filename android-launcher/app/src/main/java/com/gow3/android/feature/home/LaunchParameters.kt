@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import ro.cobrabm.fexdroid.Resolution2018
 import com.gow3.android.R
 import com.gow3.android.data.LaunchParam
 import com.gow3.android.data.LaunchParams
@@ -106,8 +107,8 @@ internal fun LaunchSettings(ini: Map<String, String>, save: (String, String) -> 
     val context = LocalContext.current
     val groups = LaunchParams.all.filter { param ->
         when (param.key) {
-            "show_fps", "android_fullscreen", "render_resolution", "fps_limit" -> true
-            "overlay_corner", "overlay_scale" -> ini["show_fps"] == "1"
+            "gow2018_ubo", "show_fps", "android_fullscreen", "render_resolution", "fps_limit" -> true
+            "hud_mode", "overlay_corner", "overlay_scale" -> ini["show_fps"] == "1"
             else -> false
         }
     }.groupBy { it.groupRes }
@@ -123,7 +124,32 @@ internal fun LaunchSettings(ini: Map<String, String>, save: (String, String) -> 
         groups.forEach { (titleRes, params) ->
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text(context.getString(titleRes), color = LauncherColors.gold, fontFamily = FontFamily.Serif, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                params.forEach { param -> ParamRow(param, ini, save) }
+                params.forEach { param ->
+                    if (param.key != "render_resolution") ParamRow(param, ini, save)
+                    else {
+                        val raw = ini[param.key]
+                        val output = Resolution2018.output(raw)
+                        ParamRow(param, ini) { key, value ->
+                            save(key, Resolution2018.encode(value, Resolution2018.quality(raw)))
+                        }
+                        if (output == "720p" || output == "native") {
+                            val hd = output == "720p"
+                            val preset = LaunchParam("gsr",R.string.gsr_title,param.groupRes,listOf(
+                                com.gow3.android.data.LaunchOption("off",R.string.param_option_off),
+                                com.gow3.android.data.LaunchOption("q",if (hd) R.string.gow_gsr720q else R.string.gow_gsr1080q),
+                                com.gow3.android.data.LaunchOption("p",if (hd) R.string.gow_gsr720p else R.string.gow_gsr1080p),
+                                com.gow3.android.data.LaunchOption("fq",if (hd) R.string.gow_fsr720q else R.string.gow_fsr1080q),
+                                com.gow3.android.data.LaunchOption("fp",if (hd) R.string.gow_fsr720p else R.string.gow_fsr1080p)
+                            ) + if (hd) listOf(
+                                com.gow3.android.data.LaunchOption("fb",R.string.gow_fsr720b),
+                                com.gow3.android.data.LaunchOption("fe",R.string.gow_fsr720e)
+                            ) else emptyList(),"off")
+                            ParamRow(preset,mapOf("gsr" to Resolution2018.quality(raw))) { _, value ->
+                                save(param.key,Resolution2018.encode(output,value))
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -143,6 +169,7 @@ private fun ParamRow(param: LaunchParam, values: Map<String, String>, save: (Str
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.weight(1f),
         ) {
             Text(context.getString(param.labelRes), color = LauncherColors.textMuted, fontSize = 13.sp)
             if (param.descriptionRes != null) {
@@ -165,7 +192,7 @@ private fun ParamRow(param: LaunchParam, values: Map<String, String>, save: (Str
             )
         } else {
             var expanded by remember { mutableStateOf(false) }
-            Box {
+            Box(Modifier.widthIn(max=185.dp)) {
                 Text(
                     selectedLabel(context, values, param) + "  ▾",
                     color = LauncherColors.textPrimary,

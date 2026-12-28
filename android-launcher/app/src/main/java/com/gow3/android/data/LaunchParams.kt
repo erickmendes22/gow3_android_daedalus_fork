@@ -40,6 +40,9 @@ internal object LaunchParams {
             options = listOf(LaunchOption("0", R.string.param_option_off),
                 LaunchOption("1", R.string.param_option_on)), defaultValue = "0",
         ),
+        LaunchParam("hud_mode", R.string.hud_format,R.string.param_group_fps,
+            listOf(LaunchOption("compact",R.string.hud_compact),LaunchOption("full",R.string.hud_full),
+                LaunchOption("fps",R.string.hud_only)),"compact"),
         LaunchParam(
             key = "overlay_corner", labelRes = R.string.param_fps_position,
             groupRes = R.string.param_group_fps,
@@ -74,17 +77,6 @@ internal object LaunchParams {
                 LaunchOption("540p", R.string.param_resolution_540),
                 LaunchOption("720p", R.string.param_resolution_720),
                 LaunchOption("native", R.string.param_resolution_original),
-                LaunchOption("fsr720q", R.string.gow_fsr720q),
-                LaunchOption("fsr720b", R.string.gow_fsr720b),
-                LaunchOption("fsr720e", R.string.gow_fsr720e),
-                LaunchOption("fsr720p", R.string.gow_fsr720p),
-                LaunchOption("fsr1080q", R.string.gow_fsr1080q),
-                LaunchOption("fsr1080p", R.string.gow_fsr1080p),
-                LaunchOption("gsr720q", R.string.gow_gsr720q),
-                LaunchOption("gsr720b", R.string.gow_gsr720b),
-                LaunchOption("gsr720e", R.string.gow_gsr720e),
-                LaunchOption("gsr720p", R.string.gow_gsr720p),
-
             ),
             defaultValue = "720p",
             descriptionRes = R.string.param_render_resolution_desc,
@@ -144,19 +136,7 @@ internal object LaunchParams {
         val v = ini[param.key]?.trim()
         if (v.isNullOrEmpty()) return param.defaultValue
         if (param.key != "render_resolution") return v
-        // Existing installations may contain pixel-name duplicates. Show the
-        // single canonical option without waiting for a game launch to migrate.
-        return when (v) {
-            "1280x720" -> "720p"
-            "854x480", "480p" -> "fsr720b"
-            "960x540" -> "540p"
-            "752x424", "754x424", "424p" -> "fsr720e"
-            "640x360" -> "360p"
-            "426x240" -> "240p"
-            "800p", "1600x900" -> "900p"
-            "1080p" -> "native"
-            else -> v
-        }
+        return ro.cobrabm.fexdroid.Resolution2018.output(v)
     }
 
     /** 当前值对应的选项；未知值返回 null（由 UI 层回退到原始值）。 */

@@ -32,8 +32,8 @@ class Fsr2018(unittest.TestCase):
                 env=dict(os.environ,preset=preset),text=True)
             self.assertEqual(out.splitlines()[-1],f'{mode},{w}x{h},{ow}x{oh},fsr3,1,1,1')
             self.assertIn('gow_'+preset,values)
-            for path in ('com/gow3/android/data/LaunchParams.kt','ro/cobrabm/fexdroid/SettingsDialog.java'):
-                self.assertIn('"'+preset+'"',(APP/'java'/path).read_text())
+            for path in ('com/gow3/android/feature/home/LaunchParameters.kt','ro/cobrabm/fexdroid/SettingsDialog.java'):
+                self.assertIn('R.string.gow_'+preset,(APP/'java'/path).read_text())
 
     def test_surfaces(self):
         with patch.dict(os.environ,GOW2018_FSR='1'):

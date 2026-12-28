@@ -45,7 +45,7 @@ case "$resolution" in
 esac
 selection=$resolution
 case "$selection" in
-    gsr720q|gsr720b|gsr720e|gsr720p)
+    gsr720q|gsr720b|gsr720e|gsr720p|gsr1080q|gsr1080p)
         export GOW2018_GSR2=1
         resolution="fsr${selection#gsr}" ;;
 esac
@@ -250,9 +250,9 @@ if [ "$action" = game ] && [ "$GOW2018_BALANCED" = 0 ]; then
     fi
 fi
 export GOW2018_INLINE_CONSTANTS=1 GOW3_DRAW_PIPE=1
-affinity_profile=1
+affinity_profile=5
 export GOW3_AFFINITY_PROFILE="$affinity_profile"
-affinity_name='GpuComm 6 / DrawRec 7 / VkRecorder 5'
+affinity_name='GpuComm 6 / DrawRec 7 / VkRecorder 0-5'
 # The game-specific sampler cap is the only user-facing anisotropy setting.
 export GOW3_ANISOTROPY=0 GOW3_FRAMES_AHEAD=2
 echo "GOW2018 thread affinity: profile=$affinity_profile ($affinity_name)"
@@ -264,7 +264,7 @@ export GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-1024}"
 [ -r "$runtime/parallel/libgow3gpu.so" ] || { echo 'Missing graphics runtime' >&2; exit 2; }
 export LD_LIBRARY_PATH="$runtime/parallel:$LD_LIBRARY_PATH"
 echo "GOW2018 readback: mode=$GOW3_READBACKS linearImages=$GOW3_READBACK_LINEAR asyncFault=$GOW2018_ASYNC_FAULT prefetch=$GOW2018_PREFETCH balanced=$GOW2018_BALANCED lightMask=$GOW2018_LIGHT_MASK hdrPipeline=$GOW2018_HDR_PIPELINE"
-echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R144-r73 ubo=$GOW3_UBO ib=$GOW2018_IB"
+echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R145-r73 ubo=$GOW3_UBO ib=$GOW2018_IB"
 echo "GOW2018 CPU memory fault window: ${GOW3_FAULT_WINDOW} KiB (scene-calibrated; override for A/B)"
 echo "GOW61 CPU counters: trace=$GOW61_TRACE (set GOW61_TRACE=1 to collect per-draw push/descriptor counts)"
 export GOW2018_FILTER_GEOMETRY=1 GOW3_DEFERRED_READBACK=1 GOW2018_WAIT_SITES=1
@@ -425,7 +425,7 @@ if [ "$turnip" = custom ] && [ "${level:-0}" = 0 ] &&
     esac
     case "${selection:-720p}" in
         720p) ;;
-        gsr720q|gsr720b|gsr720e|gsr720p) [ "$companion135" = 135 ] || companion135=0 ;;
+        gsr720q|gsr720b|gsr720e|gsr720p|gsr1080q|gsr1080p) [ "$companion135" = 135 ] || companion135=0 ;;
         *) companion135=0 ;;
     esac
     if [ "$companion135" = 135 ]; then

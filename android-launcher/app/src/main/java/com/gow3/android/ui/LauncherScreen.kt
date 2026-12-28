@@ -48,7 +48,7 @@ import com.gow3.android.feature.mods.ModsScreen
 import com.gow3.android.feature.settings.SettingsScreen
 import com.gow3.android.ui.components.LauncherColors
 
-private enum class LauncherTab { HOME, MODS, SETTINGS, ABOUT }
+private enum class LauncherTab { HOME, FILES, MODS, SETTINGS, ABOUT, DRIVER }
 
 @Composable
 internal fun LauncherScreen(
@@ -86,6 +86,9 @@ internal fun LauncherScreen(
                     .fillMaxSize()
                     .background(Brush.radialGradient(listOf(LauncherColors.backgroundTop, LauncherColors.backgroundBottom), radius = 950f)),
             )
+            if (tab != LauncherTab.HOME || preparing) {
+                Image(painterResource(R.drawable.nordic_cover),null,Modifier.fillMaxSize().alpha(.10f),contentScale=ContentScale.Crop)
+            }
             // A tiny invisible surface lets Vulkan rebuild cached pipelines while the
             // launcher stays on screen. It is never routed through GameActivity.
             AndroidView(
@@ -111,10 +114,16 @@ internal fun LauncherScreen(
                     }
                 }
             } else when (tab) {
-                LauncherTab.HOME -> HomeScreen(onStartGame, onChooseGameFolder, onChooseUpdateFolder, onInstallBasePkg, onInstallUpdatePkg, pkgInstallBusy, pkgInstallMessage, pkgGeneration, logs)
+                LauncherTab.HOME -> NordicStart(pkgInstallBusy, onStartGame,
+                    { selectedTab=LauncherTab.SETTINGS.ordinal }, { selectedTab=LauncherTab.DRIVER.ordinal },
+                    onPrecompilePipelines, precompileMessage)
+                LauncherTab.DRIVER -> com.gow3.android.ui.components.ScreenColumn {
+                    com.gow3.android.feature.home.GpuDriverCard()
+                }
+                LauncherTab.FILES -> HomeScreen(onStartGame, onChooseGameFolder, onChooseUpdateFolder, onInstallBasePkg, onInstallUpdatePkg, pkgInstallBusy, pkgInstallMessage, pkgGeneration, logs, saves)
                 LauncherTab.MODS -> ModsScreen()
                 LauncherTab.SETTINGS -> SettingsScreen(onChangeLanguage, onPrecompilePipelines, precompileMessage)
-                LauncherTab.ABOUT -> AboutScreen(saves)
+                LauncherTab.ABOUT -> AboutScreen()
             }
         }
     }
@@ -132,7 +141,7 @@ private fun BottomNavigation(selectedTab: LauncherTab, onTabSelected: (LauncherT
             modifier = Modifier
                 .widthIn(max = 420.dp)
                 .background(LauncherColors.backgroundBottom)
-                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .padding(horizontal = 4.dp, vertical = 5.dp)
                 .clip(RoundedCornerShape(28.dp))
                 .background(LauncherColors.navSurface)
                 .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = 0.35f)), RoundedCornerShape(28.dp))
@@ -140,8 +149,9 @@ private fun BottomNavigation(selectedTab: LauncherTab, onTabSelected: (LauncherT
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
             NavItem(LauncherTab.HOME, selectedTab == LauncherTab.HOME, stringResource(R.string.nav_home), "⌂", onTabSelected)
+            NavItem(LauncherTab.FILES, selectedTab == LauncherTab.FILES, stringResource(R.string.nav_files), "▤", onTabSelected)
             NavItem(LauncherTab.MODS, selectedTab == LauncherTab.MODS, stringResource(R.string.nav_mods), "⚙", onTabSelected)
-            NavItem(LauncherTab.SETTINGS, selectedTab == LauncherTab.SETTINGS, stringResource(R.string.nav_settings), "☷", onTabSelected)
+            NavItem(LauncherTab.SETTINGS, selectedTab == LauncherTab.SETTINGS || selectedTab == LauncherTab.DRIVER, stringResource(R.string.nav_settings), "☷", onTabSelected)
             NavItem(LauncherTab.ABOUT, selectedTab == LauncherTab.ABOUT, stringResource(R.string.nav_about), "ⓘ", onTabSelected)
         }
     }

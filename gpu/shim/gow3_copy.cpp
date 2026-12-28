@@ -209,7 +209,7 @@ private:
 #ifdef __ANDROID__
         // Do this before processing any jobs, including those queued by a pinned creator.
         const char* profile = std::getenv("GOW3_AFFINITY_PROFILE");
-        if (profile && profile[0] >= '1' && profile[0] <= '4' && !profile[1]) {
+        if (profile && profile[0] >= '1' && profile[0] <= '5' && !profile[1]) {
             cpu_set_t pool{};
             if (sched_getaffinity(getpid(), sizeof(pool), &pool) == 0) {
                 for (int cpu = 6; cpu < CPU_SETSIZE; ++cpu) CPU_CLR(cpu, &pool);

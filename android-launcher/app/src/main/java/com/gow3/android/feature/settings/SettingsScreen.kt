@@ -83,6 +83,27 @@ internal fun SettingsScreen(
         if (failed) Text(stringResource(R.string.patch_save_failed), color = colors.gold)
 
         LanguageSetting(onChangeLanguage)
+        val prefs = context.getSharedPreferences("gow3",0)
+        var gameLang by remember { mutableStateOf(prefs.getString("game_language","auto")) }
+        val languages = linkedMapOf("auto" to stringResource(R.string.follow_app),
+            "17" to "Português (Brasil)", "7" to "Português (Portugal)", "1" to "English",
+            "20" to "Español (Latinoamérica)", "2" to "Français", "3" to "Español (España)",
+            "4" to "Deutsch", "5" to "Italiano", "8" to "Русский", "0" to "日本語", "11" to "简体中文")
+        var expanded by remember { mutableStateOf(false) }
+        Text(stringResource(R.string.game_language),color=colors.gold)
+        Box {
+            Text((languages[gameLang ?: "auto"] ?: "Auto")+"  ▾",Modifier.fillMaxWidth().clickable { expanded=true }.padding(12.dp),color=colors.textPrimary)
+            androidx.compose.material3.DropdownMenu(expanded=expanded,onDismissRequest={ expanded=false }) {
+                languages.forEach { (code,label) ->
+                    androidx.compose.material3.DropdownMenuItem(text={Text(label)},onClick={
+                        gameLang=code
+                        prefs.edit().putString("game_language",code).apply()
+                        expanded=false
+                    })
+                }
+            }
+        }
+        Text(stringResource(R.string.game_language_note),color=colors.textMuted,fontSize=12.sp)
 
     }
 }

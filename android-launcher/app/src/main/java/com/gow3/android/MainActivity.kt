@@ -239,8 +239,7 @@ class MainActivity : ComponentActivity() {
                 env["FXD_ROOT"] = root.absolutePath
                 env["GOW111_CANCEL"] = signal.absolutePath
                 env["GOW3_ANDROID_INPUT"] = "1"
-                env["GOW3_LANGUAGE"] = if (prefs.getString("language", "en") == "pt")
-                    com.gow3.android.data.GameSfo.portugueseLanguage(gameDir, updateDir) else "1"
+                env["GOW3_LANGUAGE"] = LanguageManager.gameLanguage(this@MainActivity)
                 if (gameDir != null) env["GOW3_GAME_DIR"] = gameDir
                 if (updateDir != null) env["GOW3_PATCH_DIR"] = updateDir
                 ro.cobrabm.fexdroid.GpuDriverManager.configureEnvironment(this, env)

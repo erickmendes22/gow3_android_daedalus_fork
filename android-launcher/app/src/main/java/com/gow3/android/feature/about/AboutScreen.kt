@@ -42,30 +42,8 @@ import com.gow3.android.ui.components.LauncherColors
 import com.gow3.android.ui.components.ScreenColumn
 
 @Composable
-internal fun AboutScreen(
-    saves: SaveManager,
-) {
+internal fun AboutScreen() {
     val context = LocalContext.current
-    var hasSaves by remember { mutableStateOf(SaveArchive.hasSaves(saves.savedataDir())) }
-
-    fun refresh() {
-        hasSaves = SaveArchive.hasSaves(saves.savedataDir())
-    }
-
-    fun toast(message: String) {
-        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-    }
-
-    // 玩家可能在应用退到后台期间备份/恢复存档、安装运行时或运行游戏，
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) refresh()
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
     ScreenColumn {
         Text(stringResource(R.string.about_title), color = LauncherColors.textPrimary, fontFamily = FontFamily.Serif, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Text(stringResource(R.string.about_version_fmt, context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""), color = LauncherColors.gold, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -73,6 +51,23 @@ internal fun AboutScreen(
         Spacer(Modifier.height(8.dp))
         ContactCard()
         GitHubCard()
+        Text(stringResource(R.string.nordic_credit), color=LauncherColors.gold)
+    }
+}
+
+@Composable
+internal fun SaveActions(saves: SaveManager) {
+    val context = LocalContext.current
+    var hasSaves by remember { mutableStateOf(SaveArchive.hasSaves(saves.savedataDir())) }
+    fun refresh() { hasSaves = SaveArchive.hasSaves(saves.savedataDir()) }
+    val owner=LocalLifecycleOwner.current
+    DisposableEffect(owner,saves) {
+        val observer=LifecycleEventObserver { _, event -> if (event==Lifecycle.Event.ON_RESUME) refresh() }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    fun toast(message: String) { Toast.makeText(context,message,Toast.LENGTH_SHORT).show() }
+    Column {
         SaveCard(
             hasSaves = hasSaves,
             onExport = {
@@ -107,6 +102,9 @@ internal fun LanguageSetting(onChange: (String) -> Unit) {
     val context = LocalContext.current
     val current = LanguageManager.read(context)
     val options = listOf(
+        R.string.language_follow_system to LanguageManager.FOLLOW_SYSTEM,
+        R.string.language_es to LanguageManager.ES,
+        R.string.language_zh to LanguageManager.ZH,
         R.string.language_en to LanguageManager.EN,
         R.string.language_pt to LanguageManager.PT,
     )
@@ -120,9 +118,9 @@ internal fun LanguageSetting(onChange: (String) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(stringResource(R.string.language_setting), color = LauncherColors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             options.forEach { (labelRes, value) ->
                 val selected = current == value
@@ -133,7 +131,7 @@ internal fun LanguageSetting(onChange: (String) -> Unit) {
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
-                        .weight(1f)
+                        .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (selected) LauncherColors.crimson else LauncherColors.navSurface)
                         .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = 0.45f)), RoundedCornerShape(8.dp))

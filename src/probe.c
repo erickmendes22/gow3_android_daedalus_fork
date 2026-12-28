@@ -653,7 +653,7 @@ void runtime_restart(void) {
 #include <errno.h>
 static void setup_affinity79(void) {
     const char *profile = getenv("GOW3_AFFINITY_PROFILE");
-    if (!profile || !profile[0] || profile[1] || profile[0]<'1' || profile[0]>'4') return;
+    if (!profile || !profile[0] || profile[1] || profile[0]<'1' || profile[0]>'5') return;
     // Size the copy pool from the launch mask, before narrowing the main thread.
     // A lazy first call from GpuComm or DrawRec would otherwise see only one CPU.
     cpu_set_t pool, actual, launch;

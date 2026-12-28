@@ -34,9 +34,14 @@ class Temporal129(unittest.TestCase):
                 name = backend+'720'+code
                 self.assertEqual(launch(name),[name,f'{h}p',f'{w}x{h}','1280x720',
                     str(int(backend=='gsr')),f'{w}x{h}','1','1','1'])
+                if backend=='gsr' and code in ('b','e'):
+                    self.assertNotIn('gow_'+name,strings)
+                    continue
                 self.assertIn(f'{w}×{h}',strings['gow_'+name])
-                for path in ('com/gow3/android/data/LaunchParams.kt','ro/cobrabm/fexdroid/SettingsDialog.java'):
-                    self.assertIn('"'+name+'"',(ANDROID/'java'/path).read_text())
+                for path in ('com/gow3/android/feature/home/LaunchParameters.kt','ro/cobrabm/fexdroid/SettingsDialog.java'):
+                    self.assertIn('R.string.gow_'+name,(ANDROID/'java'/path).read_text())
+        for key,size in [('gsr1080q','1280x720'),('gsr1080p','960x540')]:
+            self.assertEqual(launch(key)[2:5],[size,'1920x1080','1'])
         for key in ('752x424','754x424','424p'):
             self.assertEqual(launch(key),launch('fsr720e'))
         self.assertEqual(launch('854x480'),launch('fsr720b'))

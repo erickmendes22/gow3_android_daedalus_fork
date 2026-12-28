@@ -28,13 +28,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 internal object LauncherColors {
-    val backgroundTop = Color(0xFF163B50)
+    val backgroundTop = Color(0xFF102937)
     val backgroundBottom = Color(0xFF061018)
     val surface = Color(0xFF0F202D)
     val navSurface = Color(0xFF152F3D)
     val textPrimary = Color(0xFFEAF5F8)
     val textMuted = Color(0xFFA9C4D1)
-    val gold = Color(0xFF94D7EA)
+    val gold = Color(0xFFE5C28B)
     val crimson = Color(0xFF246784)
 }
 

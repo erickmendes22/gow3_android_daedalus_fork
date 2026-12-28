@@ -1160,7 +1160,7 @@ void SetLoading(bool active, u32 done, u32 total) {
 bool Visible() {
     const auto& s = Gow3Settings::Get();
     return initialized && (loading || background_total || menu_open || text_entry_active || choice_active ||
-                           choice_retiring || s.show_fps ||
+                           choice_retiring || (s.show_fps && !std::getenv("GOW3_ANDROID_PORT")) ||
                            (s.actor_watch_supported && s.enemy_health_bar));
 }
 
@@ -1280,7 +1280,7 @@ void Render(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D extent) {
     if (menu_open) {
         Menu();
     }
-    if (Gow3Settings::Get().show_fps && !menu_open) {
+    if (Gow3Settings::Get().show_fps && !menu_open && !std::getenv("GOW3_ANDROID_PORT")) {
         FpsCounter();
     }
     if (!loading && !menu_open) {
