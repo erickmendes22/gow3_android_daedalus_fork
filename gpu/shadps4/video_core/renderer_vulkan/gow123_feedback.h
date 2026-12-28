@@ -6,7 +6,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <vulkan/vulkan_core.h>
+// Configure Vulkan C and C++ headers together before the first Vulkan include.
+#include "vk_common.h"
 
 namespace Gow123 {
 inline const char* Root() {
