@@ -1170,12 +1170,31 @@ static void cache_region(size_t i) {
 uint64_t runtime_memory_clamp(uintptr_t address, uint64_t size) {
     const CachedRegion *c=(runtime_disabled_optimizations & 1) ? NULL : cached_region(address);
     if (c && c->kind!=KIND_RESERVED && size<=c->end-address) return size;
+    /* Keep the original eight-entry lookup for small hot sets. A descriptor
+     * may span several adjacent mappings. Cache only the verified mapped
+     * prefix, never its protection, backing, or a negative result. */
+    typedef struct { uint64_t generation; uintptr_t start, end; } Prefix;
+    static __thread Prefix prefixes[256];
+    const uintptr_t key=address >> 14;
+    Prefix *slot=&prefixes[(key ^ (key >> 8) ^ (key >> 16)) & 255];
+    const int enabled=!(runtime_disabled_optimizations & 1);
+    if (enabled) {
+        uint64_t epoch=__atomic_load_n(&table_generation,__ATOMIC_ACQUIRE);
+        if (!(epoch & 1) && slot->generation==epoch && slot->start<=address &&
+            address<slot->end && size<=slot->end-address) return size;
+    }
     read_lock();
-    { size_t i=vma_index(address); if (i<vma_count && vmas[i].start<=address) cache_region(i); }
+    size_t first=vma_index(address);
+    if (first<vma_count && vmas[first].start<=address) cache_region(first);
     uint64_t length=0;
-    for (size_t i=vma_index(address); i<vma_count && length<size; ++i) {
+    for (size_t i=first; i<vma_count && length<size; ++i) {
         if (vmas[i].start>address+length || vmas[i].kind==KIND_RESERVED) break;
         length=vmas[i].end-address;
+    }
+    if (enabled && length && !exclusive_depth) {
+        slot->start=vmas[first].start;
+        slot->end=address+length;
+        slot->generation=__atomic_load_n(&table_generation,__ATOMIC_RELAXED);
     }
     read_unlock();
     return length<size ? length : size;
