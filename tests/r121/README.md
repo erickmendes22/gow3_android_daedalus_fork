@@ -14,7 +14,7 @@ python3 tests/r121/report.py /tmp/gow121
 The harness extracts the GC and specialization logic from each snapshot.
 It substitutes a controlled clock, fake image metadata, host copy buffers and
 CPU render states. It uses the common project copy pool with two workers.
-The coordinator also helps drain copies. The writer faults on independent
+The two workers run on CPUs 2 and 3 individually. The coordinator on CPU 6 also helps drain copies. The writer faults on independent
 Linux pages and checks a simulated texture registry after each signal.
 Its completion is outside the submit timer. Time spent writing includes
 protection changes, scheduling and contention. No shader execution or Vulkan

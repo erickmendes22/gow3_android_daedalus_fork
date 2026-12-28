@@ -48,7 +48,7 @@ versions = [*refs, '120']
 for tool in ['gen.py','spec.py','pages.py']:
     sp.run([sys.executable,here/tool,*versions],check=True)
 Path('common').mkdir()
-Path('common/thread.h').write_text('namespace Common {inline void SetCurrentThreadName(const char*){}}')
+Path('common/thread.h').write_bytes((here/'pin.in').read_bytes())
 Path('mrt.inc').write_text(Regression121().mrt_source())
 buf = (gpu/'video_core/buffer_cache/buffer_cache.cpp').read_text()
 a = buf.index('        // Large streaming requests')
@@ -76,3 +76,14 @@ for v,r in rows.items():
     if v not in refs:
         assert [x[3:5] for x in r]==[x[3:5] for x in rows['120']]
     print(v,'max evictions',max(int(x[3]) for x in r),'scans',sum(int(x[-2]) for x in r))
+# Match all samples by seed and frame. The controlled LRU fixture must expose
+# historical burstiness before any host timing is interpreted.
+def peak(policy):
+    return max(int(r[3]) for r in rows[policy])
+
+
+assert peak('117') > max(peak('110'), peak('114'))
+assert peak('full') == peak('120') < peak('117')
+assert all(int(x[12]) == (0 if x[11]=='0' else 45 if x[11]=='50' else 89)
+           for x in rows['full'])
+assert all(int(x[14]) == 2*int(y[14]) for x,y in zip(rows['120'], rows['full']))
