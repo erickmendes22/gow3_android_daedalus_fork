@@ -1,0 +1,187 @@
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_draw_pipe.h b/gpu/shadps4/video_core/renderer_vulkan/vk_draw_pipe.h
+index c586edb..49607d9 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_draw_pipe.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_draw_pipe.h
+@@ -12,6 +12,12 @@
+ #pragma once
+ 
+ #include <cstdlib>
++#if defined(__linux__)
++#include <cerrno>
++#include <linux/futex.h>
++#include <sys/syscall.h>
++#include <unistd.h>
++#endif
+ #include "gow3_threads.h"
+ #include "video_core/renderer_vulkan/gow3_affinity.h"
+ 
+@@ -32,6 +38,27 @@ namespace Vulkan {
+ 
+ class DrawPipe {
+ public:
++    // One waiter per word. A release changes the generation before the
++    // wake. A late sleeper observes EAGAIN and retries the acquire load.
++    static void Park144(std::atomic<u32>& word, u32 seen) {
++#if defined(__linux__)
++        static_assert(std::atomic<u32>::is_always_lock_free && sizeof(word)==4);
++        while (word.load(std::memory_order_acquire)==seen) {
++            const long ret = syscall(SYS_futex,&word,FUTEX_WAIT_PRIVATE,seen,nullptr,nullptr,0);
++            if (ret==-1 && errno!=EINTR && errno!=EAGAIN) std::abort();
++        }
++#else
++        word.wait(seen, std::memory_order_acquire);
++#endif
++    }
++    static void Notify144(std::atomic<u32>& word) {
++#if defined(__linux__)
++        if (syscall(SYS_futex,&word,FUTEX_WAKE_PRIVATE,1,nullptr,nullptr,0)<0) std::abort();
++#else
++        word.notify_one();
++#endif
++    }
++
+     /// Runs a packet on stage B.
+     using Handler = void (*)(void* context, const u8* packet, u32 size);
+ 
+@@ -45,7 +72,7 @@ public:
+         thread.request_stop();
+         published.fetch_add(0, std::memory_order_seq_cst);
+         wake.fetch_add(1, std::memory_order_seq_cst);
+-        wake.notify_one();
++        Notify144(wake);
+     }
+ 
+     /// True on the draw recording thread.
+@@ -91,12 +118,13 @@ public:
+             }
+         }
+         header->payload = payload_size;
++        last_packet144 = head;
+         head += pending_size;
+         published.store(head, std::memory_order_seq_cst);
+         ++packets;
+         if (sleeping.load(std::memory_order_seq_cst)) {
+             wake.fetch_add(1, std::memory_order_seq_cst);
+-            wake.notify_one();
++            Notify144(wake);
+         }
+     }
+ 
+@@ -141,6 +169,23 @@ public:
+         ++drains_by_reason[slot];
+         const u64 start = Common::FencedRDTSC();
+         using Clock138 = std::chrono::steady_clock;
++        // A short register wait with just one committed packet left can
++        // complete before the park/wake round trip. Never extend a long FIFO.
++        static const bool tail144 = !std::getenv("GOW144_NO_TAIL");
++        bool extended = false;
++        if (tail144 && budget_us == RegisterSpinUs139 &&
++            consumed.load(std::memory_order_acquire) == last_packet144) {
++            ++single144;
++            if (cooldown144) {
++                --cooldown144;
++            } else {
++                extended = true;
++                ++extended144;
++                budget_us = 48;
++                tail_goal144.store(head, std::memory_order_relaxed);
++            }
++        }
++        const u64 before_park = parked;
+         const auto deadline = budget_us ? Clock138::now() + std::chrono::microseconds(budget_us)
+                                         : Clock138::time_point{};
+         for (u32 spins = 0; consumed.load(std::memory_order_acquire) != head; ++spins) {
+@@ -155,13 +200,23 @@ public:
+                 Begin(0);
+                 Commit(DrainMarker);
+                 --packets;
+-                completion.wait(seen, std::memory_order_acquire);
++                Park144(completion,seen);
+                 ++parked;
+                 break;
+             } else {
+                 std::this_thread::yield();
+             }
+         }
++        if (extended) {
++            if (parked == before_park) {
++                ++hit144;
++                misses144 = 0;
++            } else if (++misses144 >= 3) {
++                ++backoffs144;
++                misses144 = 0;
++                cooldown144 = 8;
++            }
++        }
+         const u64 waited = Common::FencedRDTSC() - start;
+         drain_cycles += waited;
+         cycles_by_reason[slot] += waited;
+@@ -181,6 +236,7 @@ public:
+ 
+     /// Statistics (stage A): packets, drains that had to wait, cycles waited, cycles stage B
+     /// spent running packets.
++    u64 single144{}, extended144{}, hit144{}, backoffs144{};
+     u64 parked = 0;
+     u64 packets = 0, drains = 0, drain_cycles = 0;
+     std::atomic<u64> busy_cycles{0};
+@@ -224,18 +280,21 @@ private:
+                     }
+                     return Gow3Threads::Available() >= 12 ? 200 : 50;
+                 }());
++                // The producer is already polling this exact last packet.
++                // Avoid spinning on both cores during the handoff.
++                const bool quiet = tail_goal144.load(std::memory_order_relaxed) == at;
+                 const auto spin_until = std::chrono::steady_clock::now() + spin_time;
+                 for (u32 spins = 1; available == at; ++spins) {
+                     if (stop.stop_requested()) {
+                         return;
+                     }
+                     COMMON_CPU_RELAX();
+-                    if (!(spins & 255) && std::chrono::steady_clock::now() >= spin_until) {
++                    if (quiet || (!(spins & 63) && std::chrono::steady_clock::now() >= spin_until)) {
+                         const u32 seen = wake.load(std::memory_order_seq_cst);
+                         sleeping.store(true, std::memory_order_seq_cst);
+                         if (published.load(std::memory_order_seq_cst) == at &&
+                             !stop.stop_requested()) {
+-                            wake.wait(seen, std::memory_order_seq_cst);
++                            Park144(wake,seen);
+                         }
+                         sleeping.store(false, std::memory_order_relaxed);
+                     }
+@@ -252,7 +311,7 @@ private:
+                 at += header->size;
+                 consumed.store(at, std::memory_order_release);
+                 completion.fetch_add(1, std::memory_order_release);
+-                completion.notify_one();
++                Notify144(completion);
+                 continue;
+             }
+             const u64 start = Common::FencedRDTSC();
+@@ -269,8 +328,12 @@ private:
+     void* context;
+     std::unique_ptr<u8[]> ring;
+     static constexpr u32 DrainMarker = ~u32{0};
++    // Hint only. A stale value can only affect whether the consumer spins.
++    alignas(64) std::atomic<u64> tail_goal144{~u64{0}};
+     alignas(64) std::atomic<u32> completion{0};
+     alignas(64) u64 cached_tail = 0;
++    unsigned misses144{}, cooldown144{};
++    u64 last_packet144{};
+     u64 head = 0; ///< stage A's write position
+     u32 pending_size = 0;
+     alignas(64) std::atomic<u64> published{0};
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+index c5eb467..5090884 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -1291,6 +1291,10 @@ void Rasterizer::PrintPipeStats() {
+                 100.0 * (busy - last_busy) / cycles);
+     std::printf("GOW83 long drains parked=%llu\n", (unsigned long long)draw_pipe->parked);
+     draw_pipe->parked = 0;
++    std::printf("GOW144 single=%llu extended=%llu completedWithoutPark=%llu backoffs=%llu\n",
++                (unsigned long long)draw_pipe->single144, (unsigned long long)draw_pipe->extended144,
++                (unsigned long long)draw_pipe->hit144, (unsigned long long)draw_pipe->backoffs144);
++    draw_pipe->single144 = draw_pipe->extended144 = draw_pipe->hit144 = draw_pipe->backoffs144 = 0;
+     Gow140::Report();
+     std::printf("GOW140 prefix=%llu attempts=%llu\n", (unsigned long long)draw_pipe->prefix_hits,
+                 (unsigned long long)draw_pipe->prefix_attempts);

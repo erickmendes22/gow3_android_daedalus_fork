@@ -145,6 +145,10 @@ fi
     git apply --check "$r143"
     git apply "$r143"
     trap 'git apply -R "$r143"; git apply -R "$r142"; git apply -R "$r141"; git apply -R "$r140"; git apply -R "$r138"; git apply -R "$r137"; git apply -R "$r130"; git apply -R "$r122"; git apply -R "$r93"; git apply -R "$r92"; git apply -R "$r86"; git apply -R "$r84"; git apply -R "$r83"; git apply -R "$r82"; git apply -R "$r68"; git apply -R "$r61"; git apply -R "$r60"; git apply -R "$r59"; git apply -R "$final57"; git apply -R "$next"; git apply -R "$work"; git apply -R "$extra"; git apply --recount -R "$variant"' EXIT
+    r144=tools/android/bionic/gow2018-r144.patch
+    git apply --check "$r144"
+    git apply "$r144"
+    trap 'git apply -R "$r144"; git apply -R "$r143"; git apply -R "$r142"; git apply -R "$r141"; git apply -R "$r140"; git apply -R "$r138"; git apply -R "$r137"; git apply -R "$r130"; git apply -R "$r122"; git apply -R "$r93"; git apply -R "$r92"; git apply -R "$r86"; git apply -R "$r84"; git apply -R "$r83"; git apply -R "$r82"; git apply -R "$r68"; git apply -R "$r61"; git apply -R "$r60"; git apply -R "$r59"; git apply -R "$final57"; git apply -R "$next"; git apply -R "$work"; git apply -R "$extra"; git apply --recount -R "$variant"' EXIT
     cmake --build "$build" --target gow3gpu --parallel "${GOW3_JOBS:-2}" -- -k 0
     (
         shader_dir=gpu/shadps4/video_core/renderer_vulkan
