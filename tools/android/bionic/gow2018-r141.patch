@@ -1,0 +1,586 @@
+diff --git a/gpu/shadps4/video_core/amdgpu/gow138_wait.h b/gpu/shadps4/video_core/amdgpu/gow138_wait.h
+index f1f2e7e..60abe9d 100644
+--- a/gpu/shadps4/video_core/amdgpu/gow138_wait.h
++++ b/gpu/shadps4/video_core/amdgpu/gow138_wait.h
+@@ -91,4 +91,25 @@ std::uint64_t Prefix140(const Fences& pending, unsigned queue,
+     }
+     return result<head ? result : 0;
+ }
++// A rejected batch used to drain the whole recorder even if its conflicting
++// prefix had just retired. Retry once only after observed FIFO progress.
++struct Gate141 {
++    std::uint64_t full{}, foreign{}, overlap{}, retried{}, recovered{};
++    template<class Fences, class Done>
++    bool Accept(Fences& pending, unsigned queue, std::uint64_t addr, unsigned bytes, Done done) {
++        if (Batch138(pending,queue,addr,bytes)) return true;
++        if (pending.size()>=4) ++full;
++        else {
++            bool other=false;
++            for (const auto& f : pending) other |= !f.release || f.source_queue!=queue;
++            if (other) ++foreign; else ++overlap;
++        }
++        if (pending.empty() || !done(pending.front().position)) return false;
++        ++retried;
++        do { pending.pop_front(); } while (!pending.empty() && done(pending.front().position));
++        if (!Batch138(pending,queue,addr,bytes)) return false;
++        ++recovered;
++        return true;
++    }
++};
+ } // namespace AmdGpu
+diff --git a/gpu/shadps4/video_core/amdgpu/liverpool.cpp b/gpu/shadps4/video_core/amdgpu/liverpool.cpp
+index ac8f0f3..9b1581a 100644
+--- a/gpu/shadps4/video_core/amdgpu/liverpool.cpp
++++ b/gpu/shadps4/video_core/amdgpu/liverpool.cpp
+@@ -281,6 +281,11 @@ void Liverpool::Process(std::stop_token stoken) {
+                     static_cast<unsigned long long>(poll138.parks));
+                 std::fprintf(stderr,"GOW139 avoided coroutine resumes=%llu\n",
+                     static_cast<unsigned long long>(poll138.avoided));
++                std::fprintf(stderr,"GOW141 ReleaseMem full=%llu foreignOrNonRelease=%llu overlap=%llu retries=%llu recovered=%llu\n",
++                             (unsigned long long)gate141.full,(unsigned long long)gate141.foreign,
++                             (unsigned long long)gate141.overlap,(unsigned long long)gate141.retried,
++                             (unsigned long long)gate141.recovered);
++                gate141 = {};
+                 poll138.avoided = 0;
+                 poll138.retries = poll138.parks = 0;
+                 submits127 = 0;
+@@ -1795,8 +1800,9 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+                 static const bool batch138 = !std::getenv("GOW138_NO_BATCH");
+                 const auto& release = *reinterpret_cast<const PM4CmdReleaseMem*>(header);
+                 queued_label = (batch138 || pending_fences.empty()) && CanQueueLabel(release) &&
+-                    Batch138(pending_fences, vqid, release.Address<VAddr>(),
+-                             release.data_sel.Value() == DataSelect::Data64 ? 8u : 4u);
++                    gate141.Accept(pending_fences, vqid, release.Address<VAddr>(),
++                                   release.data_sel.Value() == DataSelect::Data64 ? 8u : 4u,
++                                   [this](u64 pos) { return rasterizer->DrawPipeReached(pos); });
+             }
+         }
+         if (busy && !queued_label) {
+diff --git a/gpu/shadps4/video_core/amdgpu/liverpool.h b/gpu/shadps4/video_core/amdgpu/liverpool.h
+index 62e3ffa..6b707ab 100644
+--- a/gpu/shadps4/video_core/amdgpu/liverpool.h
++++ b/gpu/shadps4/video_core/amdgpu/liverpool.h
+@@ -89,6 +89,7 @@ struct Liverpool {
+         bool interrupt140{};
+     };
+     std::deque<PendingFence> pending_fences;
++    Gate141 gate141;
+     void NotePendingFences(const auto& event);
+     bool PendingFenceValue(VAddr address, u32& value);
+     void NotePendingWrite(const struct PM4CmdWriteData& write_data, u32 num_bytes);
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_gpu_profiler.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_gpu_profiler.cpp
+index bd035dc..0a7c933 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_gpu_profiler.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_gpu_profiler.cpp
+@@ -162,6 +162,7 @@ void GpuProfiler::BeginFrame() {
+     }
+     used[slice] = 0;
+     keys[slice].clear();
++    edges141[slice].clear();
+     if (statistics55 && !work[slice].empty())
+         device.resetQueryPool(*statistics55,slice*Per55,u32(work[slice].size()));
+     work[slice].clear();
+@@ -206,6 +207,15 @@ void GpuProfiler::Collect(u32 which) {
+         export55.finish(detail_frame[which],period_ns,valid,time55[which]);
+         return;
+     }
++    for (const auto& [i,tick] : edges141[which]) {
++        if (i+1 >= count || i+1 >= keys[which].size() || keys[which][i+1]!=0x5B318ull) continue;
++        const auto duration = [&](u32 j) {
++            return double((stamps[j+1]-stamps[j]) & timestamp_mask)*period_ns/1e6;
++        };
++        std::fprintf(stderr,"GOW141 edge frame=%u from=%llu to=%llu queueMs=%.6f prologueMs=%.6f\n",
++            samples59[which].frame,(unsigned long long)tick,(unsigned long long)(tick+1),
++            duration(i),i+2<count?duration(i+1):0.);
++    }
+     for (u32 i = 0; i + 1 < count; ++i) {
+         const double ms = double((stamps[i + 1] - stamps[i]) & timestamp_mask) * period_ns / 1e6;
+         const auto label59=described.find(keys[which][i]);
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_gpu_profiler.h b/gpu/shadps4/video_core/renderer_vulkan/vk_gpu_profiler.h
+index c52dbea..604bda3 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_gpu_profiler.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_gpu_profiler.h
+@@ -75,6 +75,15 @@ public:
+         WriteTimestamp(key);
+     }
+
++    // Existing marker was only closed by the next labelled pass. Split off
++    // unlabelled commands at the front of the following command buffer.
++    void Boundary141(u64 signal) {
++        if (paused || current != 0x5B317ull || !used[slice] || used[slice]+1 >= SliceQueries) return;
++        auto& list = edges141[slice];
++        if (list.size() < 16) list.emplace_back(used[slice]-1,signal);
++        Mark(0x5B318ull, [] {return std::string{"(submission prologue)"};});
++    }
++
+     /// The label of the open segment, for Resume after a nested segment (transfers).
+     [[nodiscard]] u64 Current() const noexcept {
+         return current;
+@@ -118,6 +127,7 @@ private:
+     double period_ns = 1.0;
+     u32 slice = 0;
+     std::array<std::vector<u64>, NumSlices> keys; ///< label of each timestamp but the last
++    std::array<std::vector<std::pair<u32,u64>>, NumSlices> edges141;
+     std::array<u32, NumSlices> used{};
+     std::array<bool, NumSlices> pending{};
+     std::array<u64, NumSlices> ticks{}; ///< scheduler tick of each pending slice's last timestamp
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp
+index 3077ee7..b40701e 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp
+@@ -361,6 +361,7 @@ Frame* Presenter::PrepareLastFrame() {
+         if (result == vk::Result::eTimeout) {
+             continue;
+         }
++        if (result != vk::Result::eTimeout) Gow140::Stop("present fence", int(result), frame->ready_tick, 0);
+         ASSERT_MSG(result == vk::Result::eTimeout,
+                    "Frame wait failed: {} producer={} present={} extent={}x{}",
+                    vk::to_string(result), frame->ready_tick, present_scheduler.CurrentTick(),
+@@ -472,7 +473,15 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup&
+         texture_cache.UpdateImage(image_id);
+     }
+
++    // Publish any pending recorder tail before waiting for a reusable frame.
++    // No raw command buffer is held yet. CommandBuffer() still joins the recorder.
++    draw_scheduler.KickRecording(true);
++    const auto acquire141 = Gow140::Now();
+     Frame* frame = GetRenderFrame();
++    const auto blocked141 = Gow140::Now() - acquire141;
++    if (blocked141 >= 500000)
++        std::fprintf(stderr,"GOW141 framePool tick=%llu waitNs=%llu\n",
++                     (unsigned long long)draw_scheduler.CurrentTick(),blocked141);
+
+     const auto frame_subresources = vk::ImageSubresourceRange{
+         .aspectMask = vk::ImageAspectFlagBits::eColor,
+@@ -764,13 +773,17 @@ void Presenter::PresentLoadingFrame() {
+     SubmitInfo info{};
+     AddImageAcquiredWait(info, swapchain.GetImageAcquiredSemaphore());
+     info.AddSignal(swapchain.GetPresentReadySemaphore());
++    const auto loading_tick = present_scheduler.CurrentTick();
+     present_scheduler.Flush(info);
++#ifdef __ANDROID__
++    swapchain.Present(present_scheduler, loading_tick);
++#else
+     {
+         std::scoped_lock submit_lock{Scheduler::submit_mutex};
+         swapchain.Present();
+     }
+-    // A few frames a second during start-up: waiting keeps semaphores and the swapchain simple.
+-    present_scheduler.Finish();
++#endif
++    present_scheduler.Wait(loading_tick);
+ }
+
+ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame) {
+@@ -788,6 +801,7 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
+     // image. Chain the same timeline into the frame fence before recycling.
+     const auto skip_frame = [&](const char* reason) {
+         const auto reset = instance.GetDevice().resetFences(frame->present_done);
++        if (reset != vk::Result::eSuccess) Gow140::Stop("skip reset", int(reset), frame->ready_tick, 0);
+         ASSERT_MSG(reset == vk::Result::eSuccess, "Reset skipped frame: {}", vk::to_string(reset));
+         SubmitInfo completion{};
+         completion.AddWait(frame->ready_semaphore, frame->ready_tick);
+@@ -825,6 +839,7 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
+
+     // Only reset with a matching signal submission, including the skip path above.
+     const auto reset_result = instance.GetDevice().resetFences(frame->present_done);
++    if (reset_result != vk::Result::eSuccess) Gow140::Stop("present reset", int(reset_result), frame->ready_tick, 0);
+     ASSERT_MSG(reset_result == vk::Result::eSuccess,
+                "Unexpected error resetting present done fence: {}", vk::to_string(reset_result));
+
+@@ -975,16 +990,23 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
+     info.AddWait(frame->ready_semaphore, frame->ready_tick);
+     info.AddSignal(swapchain.GetPresentReadySemaphore());
+     info.AddSignal(frame->present_done);
++    const auto blit_tick = scheduler.CurrentTick();
+     scheduler.Flush(info);
+     // Flush submitted the present-ready signal synchronously; no GPU completion wait.
+
+-    // Present to swapchain.
++    // AHB only exports a submitted signal and sends an IPC message. No
++    // vkQueuePresentKHR on this path. Do not hold the queue lock across IPC.
++#ifdef __ANDROID__
++    if (!swapchain.Present(scheduler, blit_tick) && window.GetWidth() && window.GetHeight())
++        swapchain.Recreate(window.GetWidth(), window.GetHeight());
++#else
+     {
+         std::scoped_lock submit_lock{Scheduler::submit_mutex};
+         if (!swapchain.Present() && window.GetWidth() != 0 && window.GetHeight() != 0) {
+             swapchain.Recreate(window.GetWidth(), window.GetHeight());
+         }
+     }
++#endif
+
+     free_frame();
+     if (!is_reusing_frame && is_game_frame) {
+@@ -1015,6 +1037,7 @@ Frame* Presenter::GetRenderFrame() {
+
+     // Wait for the presentation to be finished so all frame resources are free
+     while (wait() != vk::Result::eSuccess) {
++        if (result != vk::Result::eTimeout) Gow140::Stop("present fence", int(result), frame->ready_tick, 0);
+         ASSERT_MSG(result == vk::Result::eTimeout,
+                    "Frame wait failed: {} producer={} present={} extent={}x{}",
+                    vk::to_string(result), frame->ready_tick, present_scheduler.CurrentTick(),
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+index b821bdb..c5eb467 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -425,8 +425,9 @@ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime
+     }
+     // gow3: this thread joins the texture binding helper before it changes image state.
+     runtime.SetImageAccessHook(&JoinBindHelper, this);
+-    scheduler.SetSubmitCallback([this](Vulkan::SubmitInfo& info) {
++    scheduler.SetSubmitCallback([this](Vulkan::SubmitInfo&) {
+         runtime.FlushBarriers();
++    }, [this](Vulkan::SubmitInfo& info) {
+         buffer_cache.SubmitPendingArenaBinds(info);
+     });
+ }
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
+index 2f593b6..611120b 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
+@@ -546,7 +546,12 @@ void Scheduler::AllocateWorkerCommandBuffers() {
+ }
+
+ void Scheduler::SubmitExecution(SubmitInfo& info) {
+-    std::scoped_lock lk{submit_mutex};
++    std::scoped_lock serial141{submit_order141};
++    auto* timing141 = GpuProfiler::Get();
++    const bool sampled141 = timing141 && timing141->Records(this) && timing141->Sampling();
++    const bool trace141 = sampled141 || trace_next141;
++    trace_next141 = sampled141;
++    const auto start141 = trace141 ? Gow140::Now() : 0;
+     const u64 signal_value = work_semaphore.NextTick();
+
+     // BACHATA ARM64's bounded timeline policy: do not issue
+@@ -572,14 +577,11 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
+     }
+ #endif
+
+-    if (on_submit) {
+-        info.prior_draw_tick = signal_value > 1 ? signal_value - 1 : 0;
+-        on_submit(info);
+-    }
++    if (before_end141) before_end141(info);
+
+     EndRendering();
+     if (auto* profiler = GpuProfiler::Get(); profiler && profiler->Records(this)) {
+-        // Until the next submission's first timestamp: mostly the GPU waiting for it.
++        // End of buffer. Boundary141 closes this before the next prologue.
+         profiler->Mark(0x5B317ull, [] { return std::string{"(between submissions: GPU idle)"}; });
+     }
+     // Queue pending CPU batches before blocking on the recorder. The
+@@ -589,18 +591,28 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
+     const bool sample_submit = GpuProfiler::Get() && GpuProfiler::Get()->Records(this) &&
+                                GpuProfiler::Get()->Sampling();
+     using SubmitClock = std::chrono::steady_clock;
+-    const auto submit_start = sample_submit ? SubmitClock::now() : SubmitClock::time_point{};
++    const auto submit_start = trace141 ? SubmitClock::now() : SubmitClock::time_point{};
+     SyncRecording();
+-    const auto recorded = sample_submit ? SubmitClock::now() : submit_start;
++    const auto recorded = trace141 ? SubmitClock::now() : submit_start;
+     // Guest memory copies into staging read by this submission (copy threads).
+     WaitHostCopies();
+-    const auto copied = sample_submit ? SubmitClock::now() : submit_start;
++    const auto copied = trace141 ? SubmitClock::now() : submit_start;
+     Check(current_cmdbuf.end());
+     // Finish CPU recording before throttling. Never submit a ninth buffer.
+     if (bounded_submit && signal_value > MaxAndroidInFlightSubmissions) {
+         work_semaphore.Wait(signal_value - MaxAndroidInFlightSubmissions);
+     }
+
++    // Do not block a ready submission during recording, copy waits or throttle.
++    // Keep sparse -> consuming submission indivisible on shared VkQueue handles.
++    const auto ready141 = trace141 ? Gow140::Now() : 0;
++    std::unique_lock lk{submit_mutex};
++    const auto locked141 = trace141 ? Gow140::Now() : 0;
++    if (on_submit) {
++        info.prior_draw_tick = signal_value > 1 ? signal_value - 1 : 0;
++        on_submit(info);
++    }
++
+     const vk::Semaphore timeline = work_semaphore.Handle();
+     info.AddSignal(timeline, signal_value);
+
+@@ -631,7 +643,7 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
+     };
+
+     ImGui::Core::TextureManager::Submit();
+-    const auto ready = sample_submit ? SubmitClock::now() : submit_start;
++    const auto ready = trace141 ? SubmitClock::now() : submit_start;
+     const auto queue140 = instance.GetGraphicsQueue();
+     Gow140::Entry trace140{"draw", reinterpret_cast<uintptr_t>(static_cast<VkQueue>(queue140)),
+                            signal_value - 1, signal_value, work_semaphore.KnownGpuTick()};
+@@ -644,10 +656,21 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
+     Gow140::Checked(trace140, [&] {
+         return queue140.submit(submit_info, info.fence);
+     });
++    const auto after141 = trace141 ? SubmitClock::now() : submit_start;
++    lk.unlock();
++    if (trace141) {
++        const auto ns = [](auto t) {return (unsigned long long)
++            std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch()).count();};
++        std::fprintf(stderr,"GOW141 submit tick=%llu startNs=%llu recordUs=%llu copiesUs=%llu endThrottleUs=%llu "
++            "lockUs=%llu bindPrepUs=%llu submitUs=%llu waits=%u known=%llu\n",
++            (unsigned long long)signal_value,start141,(ns(recorded)-ns(submit_start))/1000,
++            (ns(copied)-ns(recorded))/1000,(ready141-ns(copied))/1000,(locked141-ready141)/1000,
++            (ns(ready)-locked141)/1000,(ns(after141)-ns(ready))/1000,info.num_wait_semas,trace140.known);
++    }
+     if (sample_submit) {
+         const auto us = [](auto dt) { return std::chrono::duration<double,std::micro>(dt).count(); };
+         GpuProfiler::Get()->NoteSubmit(us(recorded - submit_start), us(copied - recorded),
+-                                       us(ready - copied), us(SubmitClock::now() - ready));
++                                       us(ready - copied), us(after141 - ready));
+     }
+
+     // On Android, completion is cached and advanced by the bounded wait
+@@ -657,6 +680,9 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
+         work_semaphore.Refresh();
+     }
+     AllocateWorkerCommandBuffers();
++    if (sampled141) {
++        timing141->Boundary141(signal_value);
++    }
+
+     // Apply pending operations
+     PopPendingOperations();
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
+index ab98af1..4944d36 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
+@@ -731,7 +731,8 @@ public:
+     bool InRenderingScope() const noexcept { return is_rendering; }
+
+     /// Sets a function to be called on every scheduler submission.
+-    void SetSubmitCallback(SubmitFunc&& on_submit) {
++    void SetSubmitCallback(SubmitFunc&& prepare, SubmitFunc&& on_submit) {
++        before_end141 = std::move(prepare);
+         this->on_submit = std::move(on_submit);
+     }
+
+@@ -1060,6 +1061,11 @@ private:
+     Semaphore work_semaphore;
+     CommandPool command_pool;
+     DynamicState dynamic_state;
++    // Same scheduler submissions cannot overtake one another, but another
++    // scheduler may finish a ready blit while this one records its tail.
++    std::mutex submit_order141;
++    bool trace_next141{};
++    SubmitFunc before_end141{};
+     SubmitFunc on_submit{};
+     vk::CommandBuffer current_cmdbuf;
+     std::condition_variable_any event_cv;
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.cpp
+index 8a7a1bf..a7e09c9 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.cpp
+@@ -4,6 +4,9 @@
+ #ifdef __ANDROID__
+ #include <android/hardware_buffer.h>
+ #include <poll.h>
++#include <algorithm>
++#include <utility>
++#include "video_core/renderer_vulkan/vk_scheduler.h"
+ #include <unistd.h>
+ #include <chrono>
+ #include <cstdio>
+@@ -43,7 +46,32 @@ bool WaitSyncFile(int fd, int timeout_ms) {
+     do {
+         ready = poll(&pfd, 1, timeout_ms);
+     } while (ready < 0 && errno == EINTR);
+-    return ready > 0;
++    if (ready < 0 || (pfd.revents & (POLLERR | POLLNVAL | POLLHUP)))
++        Gow140::Stop("AHB release fence", ready < 0 ? -errno : pfd.revents, 0, 0);
++    return ready > 0 && (pfd.revents & POLLIN);
++}
++
++// Only reorder free slots. Do not consume, close or drop any fence. A ready
++// descriptor still goes through the normal import and image ownership barrier.
++template<class Free, class Buffers, class Ready>
++static bool PreferReady141(Free& free, const Buffers& buffers, Ready ready) {
++    if (free.size() < 2 || buffers[free.front()].release_fd < 0) return false;
++    for (auto it = free.begin(); it != free.end(); ++it) {
++        const int fd = buffers[*it].release_fd;
++        if (fd >= 0 && !ready(fd)) continue;
++        if (it == free.begin()) return false;
++        std::rotate(free.begin(), it, it + 1);
++        return true;
++    }
++    return false;
++}
++
++// Imported temporary payloads revert after their wait completes. A free
++// binary semaphore from any slot is equivalent, even if its AHB is displayed.
++template<class Ticks>
++static unsigned AcquireSlot141(const Ticks& ticks, unsigned index, u64 done) {
++    if (ticks[index] <= done) return index;
++    return unsigned(std::min_element(ticks.begin(), ticks.end()) - ticks.begin());
+ }
+
+ } // namespace
+@@ -110,6 +138,7 @@ void Swapchain::Create(u32 width_, u32 height_) {
+     }
+     const vk::Device device = instance.GetDevice();
+     buffers.resize(image_count);
++    acquire_ticks.assign(image_count, 0);
+     image_acquired.resize(image_count);
+     present_ready.resize(image_count);
+     for (u32 i = 0; i < image_count; ++i) {
+@@ -254,11 +283,13 @@ void Swapchain::Recreate(u32 width_, u32 height_) {
+
+ void Swapchain::Destroy() {
+     vk::Device device = instance.GetDevice();
+-    const auto wait_result = device.waitIdle();
+-    if (wait_result != vk::Result::eSuccess) {
+-        LOG_WARNING(Render_Vulkan, "Failed to wait for device to become idle: {}",
+-                    vk::to_string(wait_result));
++    if (!buffers.empty()) {
++        std::scoped_lock lock{Scheduler::submit_mutex};
++        const auto result = device.waitIdle();
++        if (result != vk::Result::eSuccess) Gow140::Stop("AHB idle", int(result), 0, 0);
+     }
++    consumer141 = nullptr;
++    acquire_ticks.clear();
+     for (Buffer& buffer : buffers) {
+         device.destroyImageView(buffer.view);
+         device.destroyImage(buffer.image);
+@@ -298,6 +329,10 @@ void Swapchain::HandleRelease(Gow3Present::Release& release) {
+         }
+         return;
+     }
++    if (std::find(free_queue.begin(), free_queue.end(), release.index) != free_queue.end()) {
++        if (release.fence_fd >= 0) close(release.fence_fd);
++        Gow140::Stop("duplicate AHB release", -1, release.index, generation);
++    }
+     Buffer& buffer = buffers[release.index];
+     if (buffer.release_fd >= 0) {
+         close(buffer.release_fd);
+@@ -338,6 +373,13 @@ bool Swapchain::AcquireNextImage() {
+             LOG_WARNING(Render_Vulkan, "AHB swapchain: no buffer released by the app for 5 s");
+         }
+     }
++    const bool preferred = PreferReady141(free_queue, buffers,
++                                          [](int fd) { return WaitSyncFile(fd, 0); });
++    const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
++        std::chrono::steady_clock::now() - wait_start).count();
++    if (elapsed >= 500 || (preferred && (frame_counter & 31) == 0))
++        std::fprintf(stderr, "GOW141 AHB frame=%llu releaseUs=%lld free=%zu preferred=%d\n",
++                     (unsigned long long)frame_counter, (long long)elapsed, free_queue.size(), int(preferred));
+     image_index = free_queue.front();
+     free_queue.pop_front();
+     ImportAcquire(image_index);
+@@ -353,6 +395,17 @@ void Swapchain::ImportAcquire(u32 index) {
+     }
+     buffer.release_fd = -1;
+     if (sync_import_ok) {
++        if (consumer141 && acquire_ticks[index]) {
++            const auto done = consumer141->GetWorkSemaphore()->KnownGpuTick();
++            const unsigned slot = AcquireSlot141(acquire_ticks, index, done);
++            if (acquire_ticks[slot] > done) {
++                // Exhaustion only. Never wait on the whole queue or on a future tick.
++                consumer141->Wait(acquire_ticks[slot]);
++            }
++            std::swap(image_acquired[slot], image_acquired[index]);
++            std::swap(acquire_ticks[slot], acquire_ticks[index]);
++            acquire_ticks[index] = 0;
++        }
+         const vk::ImportSemaphoreFdInfoKHR import_info{
+             .semaphore = image_acquired[index],
+             .flags = vk::SemaphoreImportFlagBits::eTemporary,
+@@ -364,6 +417,7 @@ void Swapchain::ImportAcquire(u32 index) {
+             buffer.acquire_imported = true; // the driver owns the fd now
+             return;
+         }
++        if (result == vk::Result::eErrorDeviceLost) Gow140::Stop("AHB import", int(result), 0, 0);
+         LOG_WARNING(Render_Vulkan,
+                     "Importing the release fence failed ({}): waiting for fences on the CPU instead",
+                     vk::to_string(result));
+@@ -376,30 +430,33 @@ void Swapchain::ImportAcquire(u32 index) {
+     close(fd);
+ }
+
+-int Swapchain::ExportPresentReady() {
++int Swapchain::ExportPresentReady(Scheduler& scheduler, u64 tick) {
+     const auto [result, fd] = instance.GetDevice().getSemaphoreFdKHR({
+         .semaphore = present_ready[image_index],
+         .handleType = vk::ExternalSemaphoreHandleTypeFlagBits::eSyncFd,
+     });
+     if (result != vk::Result::eSuccess) {
+-        // Without the fence the app would read a half-drawn buffer: wait for the GPU here.
+-        static bool logged = false;
+-        if (!logged) {
+-            logged = true;
+-            LOG_ERROR(Render_Vulkan,
+-                      "Exporting the present-ready semaphore as a sync file failed ({}): falling "
+-                      "back to waiting for the GPU on every frame",
+-                      vk::to_string(result));
+-        }
+-        const auto idle = instance.GetDevice().waitIdle();
+-        ASSERT_MSG(idle == vk::Result::eSuccess, "waitIdle failed: {}", vk::to_string(idle));
++        if (result == vk::Result::eErrorDeviceLost) Gow140::Stop("AHB export", int(result), tick, 0);
++        // Failed export did not consume the binary signal. Queue a real
++        // wait for that payload and retire only that submission, not the device.
++        SubmitInfo consume{};
++        consume.AddWait(present_ready[image_index], 0);
++        const auto consumed = scheduler.CurrentTick();
++        scheduler.Flush(consume);
++        scheduler.Wait(consumed);
++        std::fprintf(stderr,"GOW141 AHB export fallback tick=%llu result=%d\n",
++                     (unsigned long long)tick, int(result));
+         return -1;
+     }
+     return fd; // -1 is possible too: the semaphore was already signaled
+ }
+
+-bool Swapchain::Present() {
+-    const int fence_fd = ExportPresentReady();
++bool Swapchain::Present(Scheduler& scheduler, u64 tick) {
++    if ((consumer141 && consumer141 != &scheduler) || !tick || tick >= scheduler.CurrentTick())
++        Gow140::Stop("AHB owner", -1, tick, 0);
++    consumer141 = &scheduler;
++    if (buffers[image_index].acquire_imported) acquire_ticks[image_index] = tick;
++    const int fence_fd = ExportPresentReady(scheduler, tick);
+     ++frame_counter;
+     if (client.Connected()) {
+         if (!client.SendFrame(generation, image_index, frame_counter, width, height, fence_fd)) {
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.h b/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.h
+index dc9b1a2..fc8b7ee 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.h
+@@ -36,6 +36,7 @@ class WindowSDL;
+ namespace Vulkan {
+
+ class Instance;
++class Scheduler;
+
+ class Swapchain {
+ public:
+@@ -49,7 +50,7 @@ public:
+     /// Takes the next free buffer; false when the buffers must be recreated (0x0 size).
+     bool AcquireNextImage();
+     /// Hands the current buffer to the app.
+-    bool Present();
++    bool Present(Scheduler& scheduler, u64 tick);
+     vk::Image Image() const { return buffers[image_index].image; }
+     vk::ImageView ImageView() const { return buffers[image_index].view; }
+     vk::SurfaceFormatKHR GetSurfaceFormat() const { return surface_format; }
+@@ -98,7 +99,7 @@ private:
+     void CreateBuffer(u32 index);
+     void HandleRelease(Gow3Present::Release& release);
+     void PeerGone() const;
+-    int ExportPresentReady();
++    int ExportPresentReady(Scheduler& scheduler, u64 tick);
+     void ImportAcquire(u32 index);
+
+ private:
+@@ -108,6 +109,9 @@ private:
+     vk::SurfaceFormatKHR surface_format{vk::Format::eR8G8B8A8Unorm, vk::ColorSpaceKHR::eSrgbNonlinear};
+     vk::Extent2D extent{};
+     std::vector<Buffer> buffers;
++    // A semaphore belongs to its last queue wait, not to an AHB release.
++    Scheduler* consumer141{};
++    std::vector<u64> acquire_ticks;
+     std::vector<vk::Semaphore> image_acquired;
+     std::vector<vk::Semaphore> present_ready;
+     std::deque<u32> free_queue; ///< buffers the game may render into, in release order
