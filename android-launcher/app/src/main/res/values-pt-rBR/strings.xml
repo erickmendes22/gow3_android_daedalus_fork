@@ -259,7 +259,5 @@
     <string name="support_title">Apoie o desenvolvimento</string>
     <string name="support_note">As contribuições são voluntárias e ajudam nos testes de compatibilidade.</string>
     <string name="donate_label">Doar</string>
-    <string name="donate_channel">Canal de apoio</string>
-    <string name="donate_help">Consulte o canal da Daedalus para saber como apoiar o projeto.</string>
     <string name="credits_label">Créditos</string>
 </resources>

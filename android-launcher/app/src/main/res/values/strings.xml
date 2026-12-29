@@ -296,7 +296,5 @@
     <string name="support_title">Support development</string>
     <string name="support_note">Voluntary contributions support testing and compatibility work.</string>
     <string name="donate_label">Donate</string>
-    <string name="donate_channel">Support channel</string>
-    <string name="donate_help">Visit the Daedalus channel for information about supporting the project.</string>
     <string name="credits_label">Credits</string>
 </resources>

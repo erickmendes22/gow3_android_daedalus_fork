@@ -206,7 +206,5 @@
     <string name="support_title">支持开发</string>
     <string name="support_note">自愿捐款用于兼容性测试。</string>
     <string name="donate_label">捐赠</string>
-    <string name="donate_channel">支持渠道</string>
-    <string name="donate_help">访问 Daedalus 频道了解如何支持本项目。</string>
     <string name="credits_label">致谢</string>
 </resources>

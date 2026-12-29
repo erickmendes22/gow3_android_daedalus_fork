@@ -11,7 +11,7 @@ class Gow2018R72Tests(unittest.TestCase):
         gradle = (ROOT / "android-launcher/app/build.gradle.kts").read_text()
         launcher = (ROOT / "tools/android/bionic/run-bionic.sh").read_text()
         driver = json.loads((ROOT / "tools/android/bionic/driver.json").read_text())
-        self.assertIn("versionCode = 2016205", gradle)
+        self.assertIn("versionCode = 2016206", gradle)
         self.assertIn('versionName = "0.1.0"', gradle)
         self.assertIn("renderer=0.1.0", launcher)
         self.assertIn('GOW3_PIPE_SPIN_US="${GOW3_PIPE_SPIN_US:-5}"', launcher)
