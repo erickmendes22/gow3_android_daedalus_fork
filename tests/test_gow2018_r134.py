@@ -44,29 +44,43 @@ int main(){
 }
 """)
 
-    def test_session_sparse_compute_state(self):
-        path = Path(__file__).resolve().parents[1]/'gpu/shadps4/video_core/renderer_vulkan/session_graphics.inc'
-        source = path.read_text()
-        self.assertNotIn('num_mapped_queues', source)
-        save, restore = [s for s in source.splitlines() if 'f.programs[i]' in s]
-        check = next(s for s in source.splitlines() if 'static_assert(GPU::NumTotalQueues' in s)
+    def test_sparse_compute_state(self):
+        # R149 removed temporary checkpoints. Exercise live sparse queue
+        # indexing through the same accessor that the renderer calls.
+        core = Path(__file__).resolve().parents[1] / 'gpu/shadps4/video_core'
+        header = (core/'amdgpu/liverpool.h').read_text()
+        constants = header[header.index('static constexpr u32 GfxQueueId'):header.index('enum ContextRegs')]
+        accessor = header[header.index('inline ComputeProgram& GetCsRegs()'):header.index('struct AscQueueInfo')]
+        queues = next(line for line in header.splitlines() if 'mapped_queues{}' in line)
         execute("""
 #include <array>
 #include <cassert>
 using u32 = unsigned;
 struct GPU {
-    static constexpr u32 NumTotalQueues = 1 + 7*8;
-    struct Queue { u32 cs_state; };
-    std::array<Queue,NumTotalQueues> mapped_queues{};
+""" + constants + """
+    using ComputeProgram = u32;
+    struct GpuQueue { ComputeProgram cs_state{}; };
+    u32 curr_qid{};
+""" + queues + accessor + """
 };
 int main() {
     GPU gpu;
-    struct { std::array<u32,GPU::NumTotalQueues> programs{}; } f;
-    for (auto i : {0, 5, 56}) gpu.mapped_queues[i].cs_state = i+42;
-""" + check + save + """
-    for (auto& q : gpu.mapped_queues) q.cs_state = 100;
-""" + restore + """
-    for(u32 i=0;i<GPU::NumTotalQueues;i++)
-        assert(gpu.mapped_queues[i].cs_state == ((i==0 || i==5 || i==56) ? i+42 : 0));
+    static_assert(GPU::NumTotalQueues == 57);
+    for (auto i : {0u, 5u, 56u}) {
+        gpu.curr_qid = i;
+        gpu.GetCsRegs() = i + 42;
+    }
+    for (u32 i = 0; i < GPU::NumTotalQueues; ++i) {
+        gpu.curr_qid = i;
+        assert(&gpu.GetCsRegs() == &gpu.mapped_queues[i].cs_state);
+        assert(gpu.GetCsRegs() == ((i == 0 || i == 5 || i == 56) ? i + 42 : 0));
+    }
 }
 """)
+
+    def test_no_temporary_checkpoint_hooks(self):
+        root = Path(__file__).resolve().parents[1]
+        vk = root/'gpu/shadps4/video_core/renderer_vulkan'
+        self.assertNotIn('session_graphics.inc', (vk/'vk_rasterizer.cpp').read_text())
+        self.assertNotIn('session_runtime.inc', (root/'src/probe.c').read_text())
+        self.assertIn('runtime_savedata_resolve', (root/'src/runtime_savedata.c').read_text())
