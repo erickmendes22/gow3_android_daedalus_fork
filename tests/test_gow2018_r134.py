@@ -119,3 +119,11 @@ int main() {
     assert(img.reached_required_check);
 }
 """)
+
+    def test_parallel_image_patch(self):
+        # Fail before compiling the serial renderer if the R54 context drifts.
+        import subprocess
+        root = Path(__file__).resolve().parents[1]
+        subprocess.run(['git', 'apply', '--check',
+                        '--include=gpu/shadps4/video_core/texture_cache/image.cpp',
+                        'tools/android/bionic/gow2018-r54.patch'], cwd=root, check=True)

@@ -150,9 +150,9 @@
      backing->image = UniqueImage{instance.GetDevice(), instance.GetAllocator()};
 +    if (!info.props.is_block && !info.props.is_depth && info.num_samples == 1)
 +        image_ci.pNext = List54(instance, image_ci);
-     backing->image.Create(image_ci,optional);
-     if(optional && !GetImage()) return;
+     backing->image.Create(image_ci);
  
+     Vulkan::SetObjectName(instance.GetDevice(), GetImage(),
 @@ -249,6 +349,7 @@
          const auto view_id = backing->image_view_ids[backing->last_view];
          return (*slot_image_views)[view_id];
