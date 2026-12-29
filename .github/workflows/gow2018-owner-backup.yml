@@ -1,0 +1,63 @@
+name: GOW2018 owner signing backup
+on:
+  push:
+    branches: [gow2018-android]
+    paths: ['.github/workflows/gow2018-owner-backup.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  owner-backup:
+    if: github.event.before == '31e4941f43cc179d4db57ba3885980d51bc93134' && github.ref == 'refs/heads/gow2018-android' && github.repository == 'erickmendes22/gow3_android_daedalus_fork'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/cache/restore@v4
+        id: signing
+        with:
+          path: .local-deps/android/bionic-development.keystore
+          key: gow2018-development-signing-v1
+          fail-on-cache-miss: true
+      - name: Seal existing signing file for owner
+        env:
+          EXACT: ${{ steps.signing.outputs.cache-hit }}
+        run: |
+          set -eu
+          umask 077
+          test "$EXACT" = true
+          key=.local-deps/android/bionic-development.keystore
+          test -s "$key" && test ! -L "$key"
+          cat > "$RUNNER_TEMP/recipient.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEMzCCApugAwIBAgIURuHySx0OyMCchqfdMg9zmVO2bcMwDQYJKoZIhvcNAQEL
+          BQAwKTEnMCUGA1UEAwweR09XMjAxOCBvd25lciBtaWdyYXRpb24gYmFja3VwMB4X
+          DTI2MTIyOTAwMTMwMloXDTM2MTIyNjAwMTMwMlowKTEnMCUGA1UEAwweR09XMjAx
+          OCBvd25lciBtaWdyYXRpb24gYmFja3VwMIIBojANBgkqhkiG9w0BAQEFAAOCAY8A
+          MIIBigKCAYEAucer0UxkIV1+XD33QdEk/QeZKEQMMUc1lKEfCra3bZgQMM1t1Pln
+          UAund5kaKPshXrGy9cCHVTD8ALijdyt6Mp3aKZA3sCE2YuMbUEiNRiJgVI7Ktnd6
+          GVxvI/Ha5AcK78LuGs9w4MAPp9bolh3+gZbRUVZJAguFq/7t6RIkErQThZQXHQpg
+          X0GDRcZDzmx7+Uf4KzMHE+ues7BBaaUacsNOtq6alPURBOIMm4rFs/KAFx8Dm7BO
+          aA5CmC7cx0Nfwqb7N5x9mx62eZ/SA87N24sohbH2eQuqfeNj4cojW0t45Xjq5nM8
+          UyPqTGcyx4NrHbnEuycpsWGfnOpafB552NXJE0bPex9e9gvukG5uUAqlO8zhUwlH
+          Jvc9RgX8mPnprdfrBDBAPFQjJuy3Z6iS/frZ1igORG14No3Wuhynp6HjvcUbUX0m
+          BUL9365FfyI4l7S3VPtnmSnAnxQA6cBGQnYB/T2Uls/UNWxCCh8EI1djl0DLis88
+          wTYKDlIkVQL5AgMBAAGjUzBRMB0GA1UdDgQWBBTJddXtTjHgIc5tZOQdtlE8hO5Y
+          0zAfBgNVHSMEGDAWgBTJddXtTjHgIc5tZOQdtlE8hO5Y0zAPBgNVHRMBAf8EBTAD
+          AQH/MA0GCSqGSIb3DQEBCwUAA4IBgQB1Tjdy8G4YR6I47ef5cm+aIWUCfZ+HBCjY
+          PlwFi/XwQQ8/hKv/TaVkIzeyNrDssM5Fk4KegPjdJcl4PWk5BPtwbKxF7hTS2FnO
+          25yzYstfAR2IwbDYWUWxccrlbeVVwSBhuWqsOo6CaV2F27do3L5EnrUTJwq1a++e
+          gLAnlY3oeEssaKBJuj2jlkVigJLD5qdDB6q+/atOkyH98a3IZuFw+6dRutYMBVCV
+          ZGqu8sBk2UliFLKoRY66hOc8Ex7y4lV3lYmbFUL3JRMtTVzUNIyvuUJvvygXfA9Q
+          bhAVUHY7yqKZHg9WLfdBaEJMOCEzhM9G653QQ1ojsHGc//bIZ4zN5uFsSvRTMbbL
+          wy3gCS/4nnrfD6jNpywQyOClscjj6ZcX11r4r52BBpwGruGN2w8DFgxFnmfhUwmF
+          93VbdWehomVVsslaaSMxLjc7pvQOLBpGDD+UF3BNCsKjOL7UQkhIi7yUwtAh9En4
+          lCQPk2rQjYYnDWn/IEo62iO+6k0NAmI=
+          -----END CERTIFICATE-----
+          CERT
+          openssl cms -encrypt -binary -aes-256-gcm -in "$key" -outform DER -out "$RUNNER_TEMP/GOW2018-Assinatura.keystore.cms" -recip "$RUNNER_TEMP/recipient.pem" -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GOW2018-owner-sealed
+          path: ${{ runner.temp }}/GOW2018-Assinatura.keystore.cms
+          retention-days: 1
+          if-no-files-found: error
