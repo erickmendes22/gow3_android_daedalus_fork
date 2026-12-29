@@ -105,7 +105,7 @@ void UniqueImage::Destroy() {
     }
 }
 
-void UniqueImage::Create(const vk::ImageCreateInfo& image_ci) {
+void UniqueImage::Create(const vk::ImageCreateInfo& image_ci, bool optional) {
     this->image_ci = image_ci;
     ASSERT(!image);
     const auto start116 = std::chrono::steady_clock::now();
@@ -143,6 +143,8 @@ void UniqueImage::Create(const vk::ImageCreateInfo& image_ci) {
                      (long long)us116, (unsigned long long)(Gow116::allocated_bytes-before116),
                      image_ci_unsafe.extent.width,image_ci_unsafe.extent.height,
                      int(image_ci_unsafe.format),int(result));
+    // Upscalers can fall back when a scratch image cannot be allocated.
+    if (optional && result != VK_SUCCESS) return;
     ASSERT_MSG(result == VK_SUCCESS, "Failed allocating image with error {}",
                vk::to_string(vk::Result{result}));
     image = vk::Image{unsafe_image};

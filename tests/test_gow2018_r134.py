@@ -84,3 +84,38 @@ int main() {
         self.assertNotIn('session_graphics.inc', (vk/'vk_rasterizer.cpp').read_text())
         self.assertNotIn('session_runtime.inc', (root/'src/probe.c').read_text())
         self.assertIn('runtime_savedata_resolve', (root/'src/runtime_savedata.c').read_text())
+
+    def test_upscaler_scratch_image_allocation(self):
+        # Both required images and optional upscaler targets share Create.
+        cache = Path(__file__).resolve().parents[1]/'gpu/shadps4/video_core/texture_cache'
+        header = (cache/'image.h').read_text()
+        source = (cache/'image.cpp').read_text()
+        declaration = next(line for line in header.splitlines() if 'void Create(const vk::ImageCreateInfo&' in line)
+        definition = next(line for line in source.splitlines() if 'void UniqueImage::Create(' in line)
+        guard = source.split('void UniqueImage::Create(',1)[1].split('ASSERT_MSG(result == VK_SUCCESS',1)[0]
+        guard = guard[guard.rindex('if (optional'):]
+        execute("""
+#include <cassert>
+namespace vk { struct ImageCreateInfo {}; }
+struct UniqueImage {
+    int result = 0;
+    bool reached_required_check = false;
+""" + declaration + """
+};
+constexpr int VK_SUCCESS = 0;
+""" + definition + guard + """
+    reached_required_check = true;
+}
+int main() {
+    UniqueImage img;
+    img.result = -2;
+    img.Create({}, true);
+    assert(!img.reached_required_check);
+    img.Create({});
+    assert(img.reached_required_check);
+    img.reached_required_check = false;
+    img.result = VK_SUCCESS;
+    img.Create({}, true);
+    assert(img.reached_required_check);
+}
+""")
