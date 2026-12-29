@@ -23,7 +23,7 @@ def tap(label):
             continue
         if label.startswith(('FILES','EXPORT')):
             if any(n.get('package','').startswith('com.android.launcher') for n in nodes):
-                shell('am','start','-W','-n','com.daedalus.gow2018/com.gow3.android.MainActivity')
+                shell('am','start','-W','-n','com.daedalus.gow2018.mali/com.gow3.android.MainActivity')
                 time.sleep(3)
                 continue
             prompt=next((n for n in nodes if re.fullmatch('cancel|cancelar|ok|allow|permitir|got it|close|continue',n.get('text',''),re.I)),None)
@@ -41,7 +41,7 @@ def tap(label):
                 return
         if any(key in label for key in ("720p","540p","1080p","EXPORT","GRAPHICS","Quality","Performance","OFF")):
             area=next((n for n in nodes if n.get("scrollable")=="true" and
-                       n.get("package")=="com.daedalus.gow2018"),None)
+                       n.get("package")=="com.daedalus.gow2018.mali"),None)
             if area is not None:
                 x,y,u,v=map(int,re.findall(r'\d+',area.get('bounds')))
                 mid=str((x+u)//2)
@@ -53,7 +53,7 @@ def capture(name):
 try:
     print(shell('getprop','ro.product.cpu.abilist'))
     print(adb('install','-r','-g',str(next(Path('out/release').glob('*.apk')))))
-    print(shell('am','start','-W','-n','com.daedalus.gow2018/com.gow3.android.MainActivity'))
+    print(shell('am','start','-W','-n','com.daedalus.gow2018.mali/com.gow3.android.MainActivity'))
     time.sleep(4)
     capture('initial')
     tap('FILES|ARQUIVOS')

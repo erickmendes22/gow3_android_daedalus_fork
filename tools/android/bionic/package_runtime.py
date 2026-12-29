@@ -70,7 +70,7 @@ def main():
         jni = source/'apk-jni/arm64-v8a'
         jni.mkdir(parents=True,exist_ok=True)
         shutil.copy2(runtime/'lib/libgow3present.so',jni/'libgow3present.so')
-        manifest={'schema':1,'runtime_backend':'bionic','application_id':'com.daedalus.gow2018',
+        manifest={'schema':1,'runtime_backend':'bionic','application_id':'com.daedalus.gow2018.mali',
                   'java_package':'ro.cobrabm.fexdroid','runtime_name':'daedalus-gow2018-bionic-0.1.0',
                   'version':'0.1.0','min_api':30,
                   'driver':json.loads((ROOT/'tools/android/bionic/driver.json').read_text())}

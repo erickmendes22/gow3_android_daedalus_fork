@@ -188,7 +188,7 @@ public final class GameActivity extends Activity {
         immersive();
     }
 
-    private boolean bionicRuntime() { return "com.daedalus.gow2018".equals(getPackageName()); }
+    private boolean bionicRuntime() { return "com.daedalus.gow2018.mali".equals(getPackageName()); }
 
     private boolean runtimeReady;
 

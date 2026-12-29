@@ -19,11 +19,11 @@ android {
         versionName = "2.1.6-daedalus.4"
         manifestPlaceholders["appLabel"] = "@string/app_name"
         if (bionicRuntime) {
-            applicationId = "com.daedalus.gow2018"
+            applicationId = "com.daedalus.gow2018.mali"
             minSdk = 30
             versionCode = 2016207
             versionName = "0.1.0"
-            manifestPlaceholders["appLabel"] = "God of War (2018)"
+            manifestPlaceholders["appLabel"] = "God of War (2018) Mali"
         }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

@@ -45,7 +45,7 @@ public final class GpuDriverManager {
         if (!eligible()) throw new IOException("PanVK requires supported CSF Mali and Android 15+");
     }
 
-    public static boolean supported(Context context) { return "com.daedalus.gow2018".equals(context.getPackageName()); }
+    public static boolean supported(Context context) { return "com.daedalus.gow2018.mali".equals(context.getPackageName()); }
     private static File root(Context context) { return new File(context.getFilesDir(),"gpu-drivers"); }
     public static String selected(Context context) {
         String saved=context.getSharedPreferences("gow3",Context.MODE_PRIVATE).getString("gpu_driver","auto");

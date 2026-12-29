@@ -162,7 +162,7 @@ class MainActivity : ComponentActivity() {
 
     /** Compiles cached Vulkan pipelines behind the launcher, without opening GameActivity. */
     private fun startOfflinePipelineCompilation() {
-        if (packageName != "com.daedalus.gow2018") {
+        if (packageName != "com.daedalus.gow2018.mali") {
             precompileMessage.value = getString(R.string.pipeline_precompile_bionic_required)
             return
         }

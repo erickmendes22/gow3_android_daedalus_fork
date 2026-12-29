@@ -44,7 +44,7 @@ def validate_payload(payload, expected_hash):
                     raise ValueError(f'Runtime executable bit missing: {name}')
         identity = json.load(archive.extractfile('runtime-manifest.json'))
         if (identity.get('schema'),identity.get('runtime_backend'),identity.get('application_id')) != (
-                1,'bionic','com.daedalus.gow2018'):
+                1,'bionic','com.daedalus.gow2018.mali'):
             raise ValueError('Wrong Bionic runtime identity')
         spec = json.loads((Path(__file__).with_name("driver.json")).read_text())
         if identity["driver"]["library_sha256"] != spec["library_sha256"] or "adreno7xx_driver" in identity:
@@ -61,7 +61,7 @@ def main():
     p.add_argument('--aapt',required=True)
     a=p.parse_args()
     badging=subprocess.check_output([a.aapt,'dump','badging',str(a.apk)],text=True)
-    for expected in ["name='com.daedalus.gow2018'","sdkVersion:'30'","targetSdkVersion:'28'",
+    for expected in ["name='com.daedalus.gow2018.mali'","sdkVersion:'30'","targetSdkVersion:'28'",
                      "native-code: 'arm64-v8a'","versionName='0.1.0'"]:
         if expected not in badging:raise ValueError('APK identity mismatch: '+expected)
     with zipfile.ZipFile(a.apk) as apk:

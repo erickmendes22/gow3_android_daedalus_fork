@@ -76,7 +76,7 @@ public final class RuntimeInstaller {
             String identity = new String(Files.readAllBytes(path(root,"runtime-manifest.json").toPath()),
                     StandardCharsets.UTF_8);
             if (!identity.contains("\"schema\": 1") || !identity.contains("\"runtime_backend\": \"bionic\"") ||
-                    !identity.contains("\"application_id\": \"com.daedalus.gow2018\"") ||
+                    !identity.contains("\"application_id\": \"com.daedalus.gow2018.mali\"") ||
                     !identity.contains("\"java_package\": \"ro.cobrabm.fexdroid\""))
                 throw new IllegalStateException("Incompatible Bionic runtime identity");
             requireDirectory(root,"home/gow3port"); return;

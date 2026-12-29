@@ -262,7 +262,7 @@ final class SettingsDialog {
 
     void show() {
         load();
-        if ("com.daedalus.gow2018".equals(activity.getPackageName())) {
+        if ("com.daedalus.gow2018.mali".equals(activity.getPackageName())) {
             show2018();
             return;
         }

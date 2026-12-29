@@ -34,7 +34,7 @@ public class Context {
  public Context getAssets() { return this; }
  public InputStream open(String name) throws IOException { return new FileInputStream(new File(files.getParentFile(),"panvk.zip")); }
  public File getFilesDir() { return files; }
- public String getPackageName() { return "com.daedalus.gow2018"; }
+ public String getPackageName() { return "com.daedalus.gow2018.mali"; }
  public String getString(int id) { return "fixture error "+id; }
  public Prefs getSharedPreferences(String n,int mode) { return prefs; }
  public ContentResolver getContentResolver() { return new ContentResolver(); }
