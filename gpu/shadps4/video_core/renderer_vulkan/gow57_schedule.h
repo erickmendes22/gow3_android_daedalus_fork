@@ -449,17 +449,14 @@ inline bool sky95(std::vector<W>& code) {
         const W local=emit(169,20,{emit(80,23,{any,any,any,any}),color,490});
         if (!merge) {
             result=local;
+            found=any;
         } else {
             ops.insert(ops.end(),{(2u<<16)|249,merge,(2u<<16)|248,merge});
             result=emit(245,20,{result,predecessor,local,more});
+            // Carry the actual hit along the same edges as the colour.
+            // A miss returns the original texel, which can already have far Z.
+            if (radius!=8) found=emit(245,3,{found,predecessor,any,more});
             predecessor=merge;
-        }
-        // A dim far input already has far depth even on a miss. Only
-        // the first ring needs an explicit hit test for these pixels.
-        if (radius!=8) {
-            const W zOut=component(result,3);
-            found=radius==1 ? any :
-                emit(166,3,{emit(186,3,{zOut,farZ}),emit(184,3,{zOut,negFar})});
         }
     }
     ops.insert(ops.end(),{(2u<<16)|249,finish,(2u<<16)|248,finish});
@@ -482,7 +479,7 @@ inline bool sky95(std::vector<W>& code) {
     out.insert(out.begin()+fn,constants.begin(),constants.end());
     out[3]=next;
     code.swap(out);
-    std::fprintf(stderr,"GOW95 sky depth recovery shader=a78f6982 rings=4 rev=149\n");
+    std::fprintf(stderr,"GOW95 sky depth recovery shader=a78f6982 rings=4 rev=150\n");
     return true;
 }
 inline bool useSky95(uint64_t id) {

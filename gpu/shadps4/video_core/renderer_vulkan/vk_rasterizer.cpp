@@ -51,7 +51,7 @@ struct Probe17 {
     u32 input{}, event{}, count{}, compute{}, geometry{}, display{};
     u64 probeShader{}, sampleFlip{~u64{0}};
     u32 flipBase{};
-    unsigned alphaHalf{}, alphaFull{}, additive{}, opaqueFx{};
+    unsigned alphaHalf{}, alphaFull{}, additive{}, opaqueFx{}, skySamples{};
     bool done{}, temporal{};
     std::chrono::steady_clock::time_point started{};
     // Keep detailed bindings bounded, then follow fixed landmarks for 90 flips.
@@ -219,7 +219,7 @@ void Rasterizer::ProbePass(const Pipeline* pipeline, bool indirect, bool before)
         p.sampleFlip=flip101;
         p.flipBase=p.count;
         p.geometry=p.display=p.input=p.compute=0;
-        p.alphaHalf=p.alphaFull=p.additive=p.opaqueFx=0;
+        p.alphaHalf=p.alphaFull=p.additive=p.opaqueFx=p.skySamples=0;
         p.lastTarget=p.lastShader=0;
     }
     const bool cs=pipeline->IsCompute();
@@ -336,6 +336,21 @@ void Rasterizer::ProbePass(const Pipeline* pipeline, bool indirect, bool before)
         std::find(bound_images.begin(),bound_images.end(),cb_descs[0].first)==bound_images.end()) return;
     auto& im=texture_cache.GetImage(cb_descs[0].first);
     const auto address=im.info.guest_address;
+    // Only instrument the first detailed flip. Keep the next one as a
+    // control without extra render-pass breaks. Reserve the display slots.
+    if (p.sampleFlip==p.start && p.count-p.flipBase<30) {
+        const bool dome=shader==0xc3f80bc5ULL;
+        const bool resolve=shader==0x084b0697ULL;
+        if (dome || resolve) {
+            const unsigned bit=(dome ? 1u : 4u) << (before ? 0 : 1);
+            if (!(p.skySamples & bit)) {
+                const u32 prior=p.count;
+                p.Grid(instance,scheduler,im,dome ? (before ? "sky-before" : "sky-after")
+                                                  : (before ? "resolve-before" : "resolve-after"));
+                if (p.count!=prior) p.skySamples|=bit;
+            }
+        }
+    }
     // Capture normals before the first suspect draw and after draws 1, 5
     // and 10. Keep space for the final display samples.
     if (indirect && !blend && p.count-p.flipBase<30 &&
