@@ -3994,7 +3994,7 @@ void Rasterizer::UnmapMemory(VAddr addr, u64 size) {
     }
 }
 
-void Rasterizer::UpdateDynamicState(const GraphicsPipeline* pipeline, const bool is_indexed) const {
+void Rasterizer::UpdateDynamicState(const GraphicsPipeline* pipeline, const bool is_indexed) {
     if (upscaler->GowFsr() && db_desc.first && (pipeline->GetGraphicsKey().mrt_mask & 31) == 31 &&
         cb_descs[4].first)
         upscaler->GowGeometry(db_desc.first, cb_descs[4].first);
