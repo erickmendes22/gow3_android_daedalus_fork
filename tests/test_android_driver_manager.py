@@ -24,12 +24,15 @@ class DriverManagerTests(unittest.TestCase):
                 z.writestr('meta.json','{"libraryName":"libvulkan_panfrost.so"}')
                 z.writestr('libvulkan_panfrost.so',library())
             sources={
+'android/util/Log.java':'package android.util; public class Log { public static void w(String s,String msg,Throwable t){} }',
 'android/content/Context.java':'''package android.content;
 import java.io.*; import java.util.*;
 public class Context {
  public static final int MODE_PRIVATE=0;
  final File files; public final Prefs prefs=new Prefs();
  public Context(File files) { this.files=files; }
+ public Context getAssets() { return this; }
+ public InputStream open(String name) throws IOException { return new FileInputStream(new File(files.getParentFile(),"panvk.zip")); }
  public File getFilesDir() { return files; }
  public String getPackageName() { return "com.daedalus.gow2018"; }
  public String getString(int id) { return "fixture error "+id; }
@@ -81,7 +84,7 @@ class Harness {
   for (String mode:new String[]{"system","gen8","auto"}) {
    env.put("GOW3_VULKAN_DRIVER","old");
    GpuDriverManager.select(context,mode); GpuDriverManager.configureEnvironment(context,env);
-   assert env.get("GOW3_BIONIC_DRIVER").equals(mode);
+   assert env.get("GOW3_BIONIC_DRIVER").equals(mode.equals("auto")?"system":mode);
    assert !env.containsKey("GOW3_CUSTOM_VULKAN_DRIVER") && !env.containsKey("GOW3_VULKAN_DRIVER");
   }
   GpuDriverManager.select(context,"custom:"+id);

@@ -1,10 +1,10 @@
 name: GOW 2018 Android ARM64
 
-run-name: "GOW 2018 ARM64 · ${{ github.event.head_commit.message }}"
+run-name: "GOW 2018 Mali ARM64 · ${{ github.event.head_commit.message }}"
 
 on:
   push:
-    branches: [gow2018-android]
+    branches: [gow2018-mali]
     paths-ignore: [".github/workflows/gow2018-presets.yml"]
 
 permissions:

@@ -111,18 +111,39 @@ public final class GpuDriverManager {
         }
         return context.getString(message);
     }
+    private static DriverArchive.Installed bundledPanvk(Context context) throws Exception {
+        File store=root(context);
+        try {
+            DriverArchive.Installed cached=DriverArchive.read(store,PANVK_SHA256,Build.VERSION.SDK_INT);
+            DriverArchive.validateLibrary(cached.library);
+            return cached;
+        } catch (IOException unavailable) {
+            if (new File(store,PANVK_SHA256).isDirectory()) DriverArchive.remove(store,PANVK_SHA256);
+        }
+        try (InputStream input=context.getAssets().open("drivers/PanVK-android-v3.2-universal-2a9358a.zip")) {
+            return DriverArchive.install(store,input,Build.VERSION.SDK_INT,file -> {
+                JSONObject json=new JSONObject(new String(Files.readAllBytes(file.toPath()),StandardCharsets.UTF_8));
+                if (json.has("schemaVersion") && json.getInt("schemaVersion")!=1)
+                    throw new IOException("Unsupported PanVK metadata");
+                int api=json.has("minApi") ? Math.max(35,json.getInt("minApi")) : 35;
+                return new DriverArchive.Metadata("PanVK 3.2 Mali",json.getString("libraryName"),api);
+            },PANVK_SHA256);
+        }
+    }
+
     /** Explicit choices never fall back to a different driver after a load failure. */
     public static synchronized void configureEnvironment(Context context,Map<String,String> environment) throws IOException {
         String selection=selected(context);
         environment.remove("GOW3_CUSTOM_VULKAN_DRIVER"); environment.remove("GOW3_VULKAN_DRIVER");
-        if ("auto".equals(selection) && new File(root(context),PANVK_SHA256).isDirectory() && eligible()) {
+        if ("auto".equals(selection) && eligible()) {
             try {
-                DriverArchive.Installed candidate=DriverArchive.read(root(context),PANVK_SHA256,Build.VERSION.SDK_INT);
+                DriverArchive.Installed candidate=bundledPanvk(context);
                 DriverArchive.validateLibrary(candidate.library);
                 environment.put("GOW3_CUSTOM_VULKAN_DRIVER",candidate.library.getAbsolutePath());
                 environment.put("GOW3_BIONIC_DRIVER","custom");
                 return;
-            } catch (IOException damaged) {
+            } catch (Exception damaged) {
+                android.util.Log.w("GOW2018","Bundled PanVK unavailable, selecting system Vulkan",damaged);
                 environment.put("GOW3_BIONIC_DRIVER","system");
                 return;
             }

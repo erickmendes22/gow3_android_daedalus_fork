@@ -95,6 +95,10 @@ public final class DriverArchive {
         } catch (EOFException e) { throw invalid(); }
     }
     public static Installed install(File root,InputStream input,int api,MetadataReader reader) throws Exception {
+        return install(root,input,api,reader,null);
+    }
+    static Installed install(File root,InputStream input,int api,MetadataReader reader,
+                             String expectedId) throws Exception {
         root=root.getCanonicalFile();
         mkdir(root);
         File archive=File.createTempFile(".driver-", ".zip",root);
@@ -109,7 +113,9 @@ public final class DriverArchive {
                 }
             }
             StringBuilder hex=new StringBuilder(); for (byte b:digest.digest()) hex.append(String.format(Locale.ROOT,"%02x",b&255));
-            String id=hex.toString(); File metadata=null;
+            String id=hex.toString();
+            if (expectedId!=null && !expectedId.equals(id)) throw invalid();
+            File metadata=null;
             try (ZipFile zip=new ZipFile(archive)) {
                 Enumeration<? extends ZipEntry> entries=zip.entries(); Set<String> names=new HashSet<>();
                 int count=0; long total=0;

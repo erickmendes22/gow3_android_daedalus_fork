@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/gow2018-android' && !contains(github.event.head_commit.message, '[presets]') && !contains(github.event.head_commit.message, '[ui-test]')
+    if: github.ref == 'refs/heads/gow2018-mali' && !contains(github.event.head_commit.message, '[presets]') && !contains(github.event.head_commit.message, '[ui-test]')
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
@@ -170,6 +170,10 @@ jobs:
         with:
           path: .local-deps/android/bionic-development.keystore
           key: gow2018-development-signing-v1
+      - name: Verify and stage GoW3 PanVK for Mali
+        run: |
+          python -m unittest discover -s tests -p 'test_android_driver_manager.py'
+          bash tools/android/bionic/fetch_panvk.sh
       - name: Package, sign and validate experimental APK
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"
@@ -180,6 +184,7 @@ jobs:
             bash tools/android/bionic/build_apk.sh --package-only
           fi
           "$ANDROID_HOME/build-tools/$GOW3_BUILD_TOOLS/apksigner" verify --print-certs out/release/GOW2018-Android-*.apk | tee "$RUNNER_TEMP/gow-cert.txt"
+          unzip -p out/release/GOW2018-Android-*.apk assets/drivers/PanVK-android-v3.2-universal-2a9358a.zip | sha256sum | grep -Fq 68d4eccc1442cb0bef08228c90127388e68bf6087898abc492c717b9a06ca61f
           grep -Fq "Signer #1 certificate SHA-256 digest: 4280db3f354bb6e1c3554d6060e192c50f0b50276222cb3011178fab13dc0f45" "$RUNNER_TEMP/gow-cert.txt"
       - uses: actions/upload-artifact@v4
         with:
