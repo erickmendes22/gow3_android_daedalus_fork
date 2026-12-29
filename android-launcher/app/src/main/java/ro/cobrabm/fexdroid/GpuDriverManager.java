@@ -13,6 +13,38 @@ import java.util.*;
 /** Launcher selection and launch environment for the Bionic ICD/HAL loader. */
 public final class GpuDriverManager {
     private GpuDriverManager() {}
+    // Only the exact GoW3 V3 package is eligible for automatic reuse after import.
+    private static final String PANVK_SHA256="68d4eccc1442cb0bef08228c90127388e68bf6087898abc492c717b9a06ca61f";
+    static boolean supportedCsfMali(String renderer) {
+        if (renderer==null) return false;
+        return java.util.regex.Pattern.compile(
+            "(?i).*\\b(?:Mali|Immortalis)[- ]G(?:610|615|620|710|715|720|725|730)(?:\\b|[^0-9].*)")
+            .matcher(renderer).matches();
+    }
+    static boolean supportedPanvkDevice(int api,String hardware,String soc,
+                                        boolean kgsl,boolean mali,String renderer) {
+        hardware=hardware==null ? "" : hardware.toLowerCase(Locale.ROOT);
+        soc=soc==null ? "" : soc.toLowerCase(Locale.ROOT);
+        return api>=35 && mali && !kgsl && !hardware.contains("exynos") &&
+            !hardware.startsWith("s5e") && !soc.contains("samsung") &&
+            !hardware.equals("qcom") && !soc.contains("qualcomm") && !soc.equals("qti") &&
+            supportedCsfMali(renderer);
+    }
+
+    private static boolean panvk(String name,String library) {
+        String tag=(name+" "+library).toLowerCase(Locale.ROOT);
+        return tag.contains("panvk") || tag.contains("panfrost");
+    }
+
+    private static boolean eligible() {
+        if (Build.VERSION.SDK_INT<35 || !MaliRenderer.present()) return false;
+        return supportedPanvkDevice(Build.VERSION.SDK_INT,Build.HARDWARE,
+            Build.SOC_MANUFACTURER,false,true,MaliRenderer.query());
+    }
+    private static void requirePanvk() throws IOException {
+        if (!eligible()) throw new IOException("PanVK requires supported CSF Mali and Android 15+");
+    }
+
     public static boolean supported(Context context) { return "com.daedalus.gow2018".equals(context.getPackageName()); }
     private static File root(Context context) { return new File(context.getFilesDir(),"gpu-drivers"); }
     public static String selected(Context context) {
@@ -45,8 +77,15 @@ public final class GpuDriverManager {
             if (in==null) throw new IOException("Cannot open driver ZIP");
             result=DriverArchive.install(root(context),in,Build.VERSION.SDK_INT,file -> {
                 JSONObject json=new JSONObject(new String(Files.readAllBytes(file.toPath()),StandardCharsets.UTF_8));
-                if (json.getInt("schemaVersion")!=1) throw new IOException("Unsupported driver package schema");
-                return new DriverArchive.Metadata(json.getString("name"),json.getString("libraryName"),json.getInt("minApi"));
+                String library=json.getString("libraryName");
+                String name=json.optString("name",library);
+                boolean arm=panvk(name,library);
+                if (json.has("schemaVersion") ? json.getInt("schemaVersion")!=1 : !arm)
+                    throw new IOException("Unsupported driver package schema");
+                if (arm) requirePanvk();
+                int minApi=arm && !json.has("minApi") ? 35 : json.getInt("minApi");
+                return new DriverArchive.Metadata(arm ? name : json.getString("name"),
+                    library,arm ? Math.max(35,minApi) : minApi);
             });
         }
         select(context,"custom:"+result.id); return result;
@@ -76,8 +115,22 @@ public final class GpuDriverManager {
     public static synchronized void configureEnvironment(Context context,Map<String,String> environment) throws IOException {
         String selection=selected(context);
         environment.remove("GOW3_CUSTOM_VULKAN_DRIVER"); environment.remove("GOW3_VULKAN_DRIVER");
+        if ("auto".equals(selection) && new File(root(context),PANVK_SHA256).isDirectory() && eligible()) {
+            try {
+                DriverArchive.Installed candidate=DriverArchive.read(root(context),PANVK_SHA256,Build.VERSION.SDK_INT);
+                DriverArchive.validateLibrary(candidate.library);
+                environment.put("GOW3_CUSTOM_VULKAN_DRIVER",candidate.library.getAbsolutePath());
+                environment.put("GOW3_BIONIC_DRIVER","custom");
+                return;
+            } catch (IOException damaged) {
+                environment.put("GOW3_BIONIC_DRIVER","system");
+                return;
+            }
+        }
         if (selection.startsWith("custom:")) {
             DriverArchive.Installed driver=DriverArchive.read(root(context),selection.substring(7),Build.VERSION.SDK_INT);
+            if (PANVK_SHA256.equals(driver.id) || panvk(driver.name,driver.library.getName()))
+                requirePanvk();
             DriverArchive.validateLibrary(driver.library);
             environment.put("GOW3_BIONIC_DRIVER","custom");
             environment.put("GOW3_CUSTOM_VULKAN_DRIVER",driver.library.getAbsolutePath());

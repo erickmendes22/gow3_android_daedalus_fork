@@ -101,6 +101,8 @@ public:
         return graphics_queue;
     }
 
+    bool NeedsBackedArenas() const;
+
     vk::Queue GetSparseQueue() const {
         return sparse_queue;
     }

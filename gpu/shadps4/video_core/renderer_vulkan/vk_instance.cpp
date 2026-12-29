@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <cstdlib>
+#include "video_core/buffer_cache/gow_mali.h"
 #include "gow116_memory.h"
 #include "gow112_offline.h"
 #include "shader_recompiler/gow_image_caps.h"
@@ -213,6 +214,11 @@ std::string Instance::GetDriverVersionName() {
     return GetReadableVersion(version);
 }
 
+bool Instance::NeedsBackedArenas() const {
+    return VideoCore::GowMali::NeedsBacking(properties.vendorID, features.sparseBinding,
+                                             features.sparseResidencyBuffer);
+}
+
 bool Instance::CreateDevice() {
     const vk::StructureChain feature_chain = physical_device.getFeatures2<
         vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan11Features,
@@ -282,10 +288,20 @@ bool Instance::CreateDevice() {
                "Required Vulkan extension unavailable: {}", VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);
 
     const auto robustness2_features = feature_chain.get<vk::PhysicalDeviceRobustness2FeaturesEXT>();
-    ASSERT_MSG(robustness2_features.robustBufferAccess2,
-               "Required Vulkan feature unavailable: robustBufferAccess2");
-    ASSERT_MSG(robustness2_features.robustImageAccess2,
-               "Required Vulkan feature unavailable: robustImageAccess2");
+    const bool arm = properties.vendorID == 0x13b5;
+    const bool image_core =
+        feature_chain.get<vk::PhysicalDeviceVulkan13Features>().robustImageAccess;
+    if (!VideoCore::GowMali::Robust(arm, robustness2_features.robustBufferAccess2,
+                                    robustness2_features.robustImageAccess2,
+                                    features.robustBufferAccess, image_core)) {
+        LOG_CRITICAL(Render_Vulkan, "Required buffer/image robustness unavailable");
+        return false;
+    }
+    if (arm) {
+        LOG_INFO(Render_Vulkan, "ARM Vulkan: backed arenas={}, robust buffer2={}, image2={}",
+                 NeedsBackedArenas(), bool(robustness2_features.robustBufferAccess2),
+                 bool(robustness2_features.robustImageAccess2));
+    }
     ASSERT_MSG(robustness2_features.nullDescriptor,
                "Required Vulkan feature unavailable: nullDescriptor");
 
@@ -430,7 +446,8 @@ bool Instance::CreateDevice() {
     }
 
     u32 sparse_queue_family_index = queue_family_index;
-    if (!(family_properties[queue_family_index].queueFlags & vk::QueueFlagBits::eSparseBinding)) {
+    if (!NeedsBackedArenas() &&
+        !(family_properties[queue_family_index].queueFlags & vk::QueueFlagBits::eSparseBinding)) {
         const auto sparse_family = std::find_if(
             family_properties.begin(), family_properties.end(), [](const auto& family) {
                 return family.queueCount && (family.queueFlags & vk::QueueFlagBits::eSparseBinding);
@@ -590,8 +607,8 @@ bool Instance::CreateDevice() {
             .depthClipEnable = true,
         },
         vk::PhysicalDeviceRobustness2FeaturesEXT{
-            .robustBufferAccess2 = true,
-            .robustImageAccess2 = true,
+            .robustBufferAccess2 = robustness2_features.robustBufferAccess2,
+            .robustImageAccess2 = robustness2_features.robustImageAccess2,
             .nullDescriptor = true,
         },
         vk::PhysicalDeviceVertexInputDynamicStateFeaturesEXT{
