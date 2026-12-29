@@ -55,13 +55,6 @@ internal fun HomeScreen(
     val context = LocalContext.current
     val pt = context.resources.configuration.locales[0].language == "pt"
 
-    var canLoad by remember { mutableStateOf(ro.cobrabm.fexdroid.GameActivity.canLoadFromLauncher()) }
-    androidx.compose.runtime.LaunchedEffect(canLoad) {
-        while (canLoad) {
-            kotlinx.coroutines.delay(1000)
-            canLoad = ro.cobrabm.fexdroid.GameActivity.canLoadFromLauncher()
-        }
-    }
     var gameDir by remember(pkgGeneration) { mutableStateOf(currentGameDir(context)) }
     var updateDir by remember(pkgGeneration) { mutableStateOf(currentUpdateDir(context)) }
 
@@ -69,7 +62,6 @@ internal fun HomeScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                canLoad = ro.cobrabm.fexdroid.GameActivity.canLoadFromLauncher()
                 gameDir = currentGameDir(context)
                 updateDir = currentUpdateDir(context)
             }
@@ -90,20 +82,10 @@ internal fun HomeScreen(
             }
         }
         Spacer(Modifier.height(16.dp))
-        if (canLoad) {
-            PkgAction(if (pt) "Carregar estado" else "Load state", {
-                ro.cobrabm.fexdroid.GameActivity.returnToSlot(context, true)
-            }, !pkgInstallBusy, Modifier.fillMaxWidth())
-            Spacer(Modifier.height(8.dp))
-            PkgAction(if (pt) "Continuar sessão atual" else "Continue current session", {
-                ro.cobrabm.fexdroid.GameActivity.returnToSlot(context, false)
-            }, !pkgInstallBusy, Modifier.fillMaxWidth())
-        }
-        Spacer(Modifier.height(12.dp))
         var expanded by remember(gameDir) { mutableStateOf(true) }
         val manage = if (pt) "Pastas e instalação" else "Folders and installation"
-        if (!canLoad) PkgAction(manage + if (expanded) "  −" else "  +", { expanded = !expanded }, true, Modifier.fillMaxWidth())
-        if (expanded && !canLoad) {
+        PkgAction(manage + if (expanded) "  −" else "  +", { expanded = !expanded }, true, Modifier.fillMaxWidth())
+        if (expanded) {
             Spacer(Modifier.height(8.dp))
             GameFoldersCard(gameDir, updateDir, onChooseGameFolder, onChooseUpdateFolder)
             Spacer(Modifier.height(12.dp))

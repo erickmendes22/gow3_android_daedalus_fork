@@ -4,7 +4,6 @@
 #pragma once
 #include <cstdlib>
 #include "gow121_pages.h"
-struct GowCheckpoint;
 
 #include <algorithm>
 #include <array>
@@ -50,7 +49,6 @@ class BufferCache;
 class PageManager;
 
 class TextureCache {
-    friend struct ::GowCheckpoint;
     // Default values for garbage collection
     static constexpr s64 DEFAULT_PRESSURE_GC_MEMORY = 1_GB + 512_MB;
     static constexpr s64 DEFAULT_CRITICAL_GC_MEMORY = 3_GB;

@@ -399,38 +399,3 @@ uintptr_t runtime_audio_resolve(const char *name) { return RUNTIME_LOOKUP(export
 void runtime_audio_report(void) { printf("Runtime: audio ports opened=%zu, buffers output=%zu\n",ports_opened,buffers_out); }
 
 #endif
-
-#if defined(__ANDROID__) || defined(GOW_SLOT_TEST)
-#include "session_services.h"
-int slot_audio(SlotTxn *tx) {
-    HOLD(table_lock);
-    for(int i=0;i<PORTS;i++) {
-        Port *q=&ports[i]; SAME(q->used);
-        if(q->used) { HOLD(q->lock); SAME(q->sink);
-#ifndef GOW3_NO_SDL
-            SAME(q->stream);
-#else
-            if(q->ring) {
-                HOLD(q->ring_lock); SAME(q->ring_cap); SAME(q->ring);
-                COPY(q->ring_head); COPY(q->ring_len);
-                SLOT_TRY(slot_region(tx,q->ring,q->ring_cap,0));
-            }
-#endif
-             COPY(q->volume); COPY(q->last_output_us); }
-    }
-    return 0;
-}
-#endif
-
-#if defined(__ANDROID__) || defined(GOW_SLOT_TEST)
-void slot_audio_reset(void) {
-    for(int i=0;i<PORTS;i++) if(ports[i].used) {
-        Port *p=&ports[i];
-        p->next_deadline_ns=0; p->adjust_ns=0; p->window_count=0;
-#ifndef GOW3_NO_SDL
-        if(p->stream) SDL_ClearAudioStream(p->stream);
-#endif
-    }
-}
-#endif
-

@@ -422,11 +422,3 @@ static const RuntimeExport exports[]={
 };
 uintptr_t runtime_savedata_resolve(const char *name) { return RUNTIME_LOOKUP(exports,name); }
 void runtime_savedata_report(void) { printf("Runtime: save data mounts=%zu, memory writes=%zu\n",mounts_done,memory_writes); }
-
-#if defined(__ANDROID__) || defined(GOW_SLOT_TEST)
-#include "session_services.h"
-int slot_savedata(SlotTxn *tx) {
-    HOLD(lock); SAME(mounts_done); SAME(memory_writes);
-    return 0;
-}
-#endif

@@ -15,10 +15,6 @@
 
 #include <vulkan/vulkan_format_traits.hpp>
 
-#if defined(GOW_SESSION_LAB) || defined(__ANDROID__)
-#include "session_regions.h"
-#endif
-
 namespace Vulkan {
 
 static vk::ImageType ConvertImageType(AmdGpu::ImageType type) noexcept {
@@ -318,52 +314,6 @@ void Runtime::DownloadImage(VideoCore::Image* src, const VideoCore::Buffer* dst,
                      vk::AccessFlagBits2::eTransferWrite);
     }
 }
-
-#if defined(GOW_SESSION_LAB) || defined(__ANDROID__)
-// GPU-thread only. The caller owns two separate, live images, keeps them
-// alive until Finish(), and has already resolved dependencies and aliases.
-// No allocation or capture of the rest of the renderer is implied here.
-bool Runtime::CopySessionImage(VideoCore::Image* src, VideoCore::Image* dst) {
-    if (!src || !dst || !src->backing || !dst->backing || src->scene_proxy || dst->scene_proxy ||
-        !src->GetImage() || !dst->GetImage() || src->GetImage()==dst->GetImage()) return false;
-    const auto& a=src->backing->image.image_ci;
-    const auto& b=dst->backing->image.image_ci;
-    if (a.imageType!=b.imageType || !(a.usage & vk::ImageUsageFlagBits::eTransferSrc) ||
-        !(b.usage & vk::ImageUsageFlagBits::eTransferDst)) return false;
-    const auto& current=*src->backing;
-    if (current.subresource_states.empty()) {
-        if (current.state.layout==vk::ImageLayout::eUndefined) return false;
-    } else {
-        for (const auto& state : current.subresource_states)
-            if (state.layout==vk::ImageLayout::eUndefined) return false;
-    }
-    auto shape=[](const vk::ImageCreateInfo& ci,vk::ImageAspectFlags mask) {
-        return GowSession::Shape{ci.extent.width,ci.extent.height,ci.extent.depth,ci.arrayLayers,
-              ci.mipLevels,u32(ci.samples),u32(ci.format),u32(mask),ci.imageType==vk::ImageType::e3D};
-    };
-    boost::container::small_vector<vk::ImageCopy,8> copies;
-    if (!GowSession::regions(shape(a,src->aspect_mask),shape(b,dst->aspect_mask),
-            [&](u32 aspect,u32 mip,u32 layers,u32 w,u32 h,u32 d) {
-                vk::ImageCopy copy{};
-                copy.srcSubresource.aspectMask=static_cast<vk::ImageAspectFlagBits>(aspect);
-                copy.srcSubresource.mipLevel=mip;
-                copy.srcSubresource.layerCount=layers;
-                copy.dstSubresource=copy.srcSubresource;
-                copy.extent=vk::Extent3D(w,h,d);
-                copies.push_back(copy);
-            })) return false;
-    scheduler.EndRendering();
-    Transit(src,vk::ImageLayout::eTransferSrcOptimal,vk::PipelineStageFlagBits2::eCopy,
-            vk::AccessFlagBits2::eTransferRead);
-    Transit(dst,vk::ImageLayout::eTransferDstOptimal,vk::PipelineStageFlagBits2::eCopy,
-            vk::AccessFlagBits2::eTransferWrite);
-    FlushBarriers();
-    scheduler.Record([s=src->GetImage(),d=dst->GetImage(),copies](vk::CommandBuffer cmd) {
-        cmd.copyImage(s,vk::ImageLayout::eTransferSrcOptimal,d,vk::ImageLayout::eTransferDstOptimal,copies);
-    });
-    return true;
-}
-#endif
 
 void Runtime::CopyImage(VideoCore::Image* src, VideoCore::Image* dst) {
     const u32 num_mips = std::min(src->info.resources.levels, dst->info.resources.levels);

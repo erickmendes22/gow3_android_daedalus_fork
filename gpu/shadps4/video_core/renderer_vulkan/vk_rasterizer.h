@@ -3,7 +3,6 @@
 
 #pragma once
 #include <boost/container/small_vector.hpp>
-struct GowCheckpoint;
 
 #include "common/recursive_lock.h"
 #include "common/shared_first_mutex.h"
@@ -43,7 +42,6 @@ struct DrawPredication {
 };
 
 class Rasterizer {
-    friend struct ::GowCheckpoint;
 public:
     explicit Rasterizer(const Instance& instance, Scheduler& scheduler, Runtime& runtime,
                         AmdGpu::Liverpool* liverpool);

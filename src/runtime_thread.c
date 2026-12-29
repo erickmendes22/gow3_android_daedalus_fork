@@ -8,7 +8,6 @@
 #define _GNU_SOURCE
 #include "runtime.h"
 #include "guest_cpu.h"
-#include "session_wait.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -385,9 +384,7 @@ static ABI int32_t thread_join(GuestThread *t,void **result) {
     if (t->detached || t->joined) return ERR(22);
     t->joined=1;
     void *value=NULL;
-    SLOT_WAIT(t,0,result,0x100);
     int e=pthread_join(t->host,&value);
-    SLOT_WAKE();
     if (e) { fprintf(stderr,"STOP: host pthread_join failed: %d\n",e); exit(21); }
     if (result) *result=t->result;
     pthread_mutex_lock(&lock); ++joined_count; pthread_mutex_unlock(&lock);
@@ -504,15 +501,3 @@ void runtime_thread_report(void) {
     printf("Runtime: guest threads created=%zu, exited=%zu, joined=%zu\n",created,exited,joined_count);
     pthread_mutex_unlock(&lock);
 }
-
-#if defined(__ANDROID__) || defined(GOW_SLOT_TEST)
-#include "session_services.h"
-int slot_thread(SlotTxn *tx) {
-    HOLD(lock);
-    for(GuestThread *t=threads;t;t=t->next) {
-        SAME(t->finished); SAME(t->tls_block);
-        if(!t->finished && t->tls_block) SLOT_TRY(slot_region(tx,t->tls_block,tls_offset()+256,0));
-    }
-    return 0;
-}
-#endif

@@ -591,17 +591,3 @@ void runtime_file_report(void) {
     printf("Runtime: files opened=%zu, reads=%zu (%llu bytes), writes=%zu, not found=%zu\n",
            opens,reads,(unsigned long long)bytes_read,writes,missing);
 }
-
-#if defined(__ANDROID__) || defined(GOW_SLOT_TEST)
-#include "session_services.h"
-int slot_file(SlotTxn *tx) {
-    HOLD(lock);
-    for(int i=0;i<MAX_FILES;i++) {
-        File *q=&files[i]; SAME(q->used);
-        if(!q->used) continue;
-        SAME(q->path); SAME(q->dir); SAME(q->host); COPY(q->position);
-        if(!q->dir) SLOT_TRY(slot_cursor(tx,q->host));
-    }
-    return 0;
-}
-#endif

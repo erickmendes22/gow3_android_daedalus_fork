@@ -22,7 +22,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.gow3.android.R
 import com.gow3.android.data.*
 import com.gow3.android.ui.components.LauncherColors
-import ro.cobrabm.fexdroid.GameActivity
 import ro.cobrabm.fexdroid.GpuDriverManager
 import ro.cobrabm.fexdroid.Resolution2018
 import java.io.File
@@ -34,21 +33,18 @@ internal fun NordicStart(busy:Boolean, play:()->Unit, graphics:()->Unit, driver:
     val prefs=context.getSharedPreferences("gow3",Context.MODE_PRIVATE)
     val file=File(context.filesDir,"gow3port/gow3.ini")
     var ini by remember { mutableStateOf(Gow3Ini.read(file)) }
-    var slot by remember { mutableStateOf(GameActivity.canLoadFromLauncher()) }
     var title by remember { mutableStateOf(GameSfo.title(prefs.getString("game_dir",null))) }
     val owner=LocalLifecycleOwner.current
     DisposableEffect(owner) {
         val observer=LifecycleEventObserver { _,e ->
             if(e==Lifecycle.Event.ON_RESUME){
                 ini=Gow3Ini.read(file)
-                slot=GameActivity.canLoadFromLauncher()
                 title=GameSfo.title(prefs.getString("game_dir",null))
             }
         }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(slot){while(slot){kotlinx.coroutines.delay(1000);slot=GameActivity.canLoadFromLauncher()}}
     val raw=ini["render_resolution"]
     val output=Resolution2018.output(raw).let { if(it=="native") "1080p" else it }
     val quality=Resolution2018.quality(raw)
@@ -76,14 +72,13 @@ internal fun NordicStart(busy:Boolean, play:()->Unit, graphics:()->Unit, driver:
                     Box(Modifier.fillMaxWidth().height(58.dp).clip(shape)
                         .background(Brush.verticalGradient(listOf(Color(0xffffebba),Color(0xffc99c5a))))
                         .border(2.dp,Color(0xffffe4aa),shape)
-                        .clickable(enabled=!busy){if(slot)GameActivity.returnToSlot(context,false) else play()},
+                        .clickable(enabled=!busy){play()},
                         contentAlignment=Alignment.Center){
-                        Text("▶   "+stringResource(if(slot) R.string.resume_session else R.string.launch_button),
+                        Text("▶   "+stringResource(R.string.launch_button),
                             color=Color(0xff142129),fontSize=18.sp,letterSpacing=2.sp,fontWeight=FontWeight.Bold)
                     }
                 }
             }
-            if(slot) NordicLink(R.drawable.ic_restore,stringResource(R.string.restore_session),stringResource(R.string.session_only),true){GameActivity.returnToSlot(context,true)}
             NordicLink(R.drawable.ic_tune,stringResource(R.string.graphics_title),if (quality=="off") output else stringResource(Resolution2018.presets(Resolution2018.output(raw))[if (quality=="q") 1 else 2]),true,graphics)
             val selection=GpuDriverManager.selected(context)
             NordicLink(R.drawable.ic_settings,stringResource(R.string.gpu_driver_title),when {
@@ -95,7 +90,7 @@ internal fun NordicStart(busy:Boolean, play:()->Unit, graphics:()->Unit, driver:
                 else->selection
             },true,driver)
             NordicLink(R.drawable.ic_frames,stringResource(R.string.warm_title),
-                status?:stringResource(R.string.warm_note),!busy && !slot,warm)
+                status?:stringResource(R.string.warm_note),!busy,warm)
         }
     }
 }

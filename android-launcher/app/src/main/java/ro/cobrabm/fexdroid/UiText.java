@@ -100,8 +100,7 @@ final class UiText {
         PT.put("Compact", "Compacta"); ES.put("Compact", "Compacta");
         PT.put("Full", "Completa"); ES.put("Full", "Completa");
         PT.put("FPS only", "Somente FPS"); ES.put("FPS only", "Solo FPS");
-        PT.put("Launcher and exit", "Launcher e saída"); ES.put("Launcher and exit", "Inicio y salida");
-        PT.put("Temporary states", "Estados temporários"); ES.put("Temporary states", "Estados temporales");
+        PT.put("Restart or quit", "Reiniciar ou sair"); ES.put("Restart or quit", "Reiniciar o salir");
         PT.put("Transparency", "Transparência"); ES.put("Transparency", "Transparencia");
         PT.put("Back", "Voltar"); ES.put("Back", "Volver");
         PT.put("Battery", "Bateria"); ES.put("Battery", "Batería");

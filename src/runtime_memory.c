@@ -1,6 +1,3 @@
-#if defined(__ANDROID__) && !defined(GOW_SESSION_LAB)
-#define GOW_SESSION_LAB 1
-#endif
 /* PS4 virtual memory: direct (physical) pool, flexible memory, reservations,
  * protection changes and queries. One sparse memfd backs the whole direct
  * pool, so any mapping of any physical range aliases the same storage.
@@ -1282,17 +1279,3 @@ void runtime_memory_report(void) {
     printf("Runtime: flexible maps=%zu, in use=%" PRIu64 ", protects=%zu, queries=%zu, regions=%zu\n",
            flexible_maps, flexible_bytes, protects, queries, vma_count);
 }
-
-
-#if defined(GOW_SESSION_LAB) && defined(__linux__)
-#include "runtime_pool_slot.inc"
-int runtime_session_pool(int load,void *context) {
-    (void)context;
-    const uint64_t limit=POOL_SIZE+FLEX_SPAN;
-    slot_quiesced=1;
-    int rc=load?load_stopped_pool(limit):save_stopped_pool(limit);
-    slot_quiesced=0;
-    return rc;
-}
-void runtime_session_drop_pool(void) { delete_pool_slot(); }
-#endif

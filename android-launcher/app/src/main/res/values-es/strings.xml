@@ -7,9 +7,6 @@
     <string name="gow_gsr1080p">Rendimiento</string>
     <string name="nav_files">ARCHIVOS</string>
     <string name="launch_button">JUGAR</string>
-    <string name="resume_session">CONTINUAR</string>
-    <string name="restore_session">Cargar estado</string>
-    <string name="session_only">Solo esta sesión</string>
     <string name="graphics_title">Gráficos</string>
     <string name="custom_vulkan">Controlador personalizado</string>
     <string name="auto_driver_label">Automático</string>

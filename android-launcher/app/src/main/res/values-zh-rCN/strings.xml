@@ -167,9 +167,6 @@
     <string name="view_logs">VIEW LOGS</string>
     <string name="gow2018_patches">Game patches</string>
     <string name="nav_files">文件</string>
-    <string name="resume_session">继续</string>
-    <string name="restore_session">加载状态</string>
-    <string name="session_only">仅本次会话</string>
     <string name="graphics_title">图形</string>
     <string name="custom_vulkan">自定义驱动</string>
     <string name="auto_driver_label">自动</string>

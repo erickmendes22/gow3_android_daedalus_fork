@@ -230,9 +230,6 @@
     <string name="gow_gsr1080q">Qualidade</string>
     <string name="gow_gsr1080p">Desempenho</string>
     <string name="nav_files">ARQUIVOS</string>
-    <string name="resume_session">CONTINUAR</string>
-    <string name="restore_session">Carregar estado</string>
-    <string name="session_only">Somente nesta sessão</string>
     <string name="graphics_title">Gráficos</string>
     <string name="custom_vulkan">Driver personalizado</string>
     <string name="auto_driver_label">Automático</string>

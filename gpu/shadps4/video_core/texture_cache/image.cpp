@@ -105,7 +105,7 @@ void UniqueImage::Destroy() {
     }
 }
 
-void UniqueImage::Create(const vk::ImageCreateInfo& image_ci, bool optional) {
+void UniqueImage::Create(const vk::ImageCreateInfo& image_ci) {
     this->image_ci = image_ci;
     ASSERT(!image);
     const auto start116 = std::chrono::steady_clock::now();
@@ -143,7 +143,6 @@ void UniqueImage::Create(const vk::ImageCreateInfo& image_ci, bool optional) {
                      (long long)us116, (unsigned long long)(Gow116::allocated_bytes-before116),
                      image_ci_unsafe.extent.width,image_ci_unsafe.extent.height,
                      int(image_ci_unsafe.format),int(result));
-    if(optional && result!=VK_SUCCESS) return;
     ASSERT_MSG(result == VK_SUCCESS, "Failed allocating image with error {}",
                vk::to_string(vk::Result{result}));
     image = vk::Image{unsafe_image};
@@ -151,7 +150,7 @@ void UniqueImage::Create(const vk::ImageCreateInfo& image_ci, bool optional) {
 }
 
 Image::Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime_,
-             Common::SlotVector<ImageView>& slot_image_views_, const ImageInfo& info_, bool optional)
+             Common::SlotVector<ImageView>& slot_image_views_, const ImageInfo& info_)
     : guest_begin{info_.guest_address}, guest_end{info_.guest_address + info_.guest_size},
       info{info_}, runtime{&runtime_}, slot_image_views{&slot_image_views_} {
     Gow3Stats::Timer timer{Gow3Stats::t_image_create};
@@ -236,8 +235,7 @@ Image::Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime_,
     backing = &backing_images.emplace_back();
     backing->num_samples = info.num_samples;
     backing->image = UniqueImage{instance.GetDevice(), instance.GetAllocator()};
-    backing->image.Create(image_ci,optional);
-    if(optional && !GetImage()) return;
+    backing->image.Create(image_ci);
 
     Vulkan::SetObjectName(instance.GetDevice(), GetImage(),
                           "Image {}x{}x{} {} {} {:#x}:{:#x} L:{} M:{} S:{}", info.size.width,

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
-struct GowCheckpoint;
 
 #include <cstdlib>
 #include "gow127_ready.h"
@@ -39,7 +38,6 @@ namespace AmdGpu {
 union PM4Header;
 
 struct Liverpool {
-    friend struct ::GowCheckpoint;
     static constexpr u32 GfxQueueId = 0u;
     static constexpr u32 NumGfxRings = 1u;     // actually 2, but HP is reserved by system software
     static constexpr u32 NumComputePipes = 7u; // actually 8, but #7 is reserved by system software

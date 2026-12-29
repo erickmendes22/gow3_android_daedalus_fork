@@ -63,7 +63,7 @@ struct UniqueImage {
         return *this;
     }
 
-    void Create(const vk::ImageCreateInfo& image_ci, bool optional=false);
+    void Create(const vk::ImageCreateInfo& image_ci);
 
     void Destroy();
 
@@ -86,7 +86,7 @@ public:
 
 struct Image {
     explicit Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime,
-                   Common::SlotVector<ImageView>& slot_image_views, const ImageInfo& info, bool optional=false);
+                   Common::SlotVector<ImageView>& slot_image_views, const ImageInfo& info);
     ~Image();
 
     Image(const Image&) = delete;

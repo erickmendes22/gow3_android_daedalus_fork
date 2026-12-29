@@ -102,7 +102,7 @@ public final class GameActivity extends Activity {
         void resetLayout(){if(old)classic.resetLayout();else action.resetLayout();}
     }
     private NordicHud performance;
-    private LinearLayout mainMenu, controlsPage, diagnosticPage, slotsPage, sessionPage, hudRow;
+    private LinearLayout mainMenu, controlsPage, diagnosticPage, sessionPage, hudRow;
     private android.widget.ScrollView drawerScroll;
 
     private LinearLayout subPage(String title){
@@ -165,10 +165,6 @@ public final class GameActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        if ("load-slot".equals(getIntent().getStringExtra("ui_action")) ||
-             "return-slot".equals(getIntent().getStringExtra("ui_action"))) {
-            finish(); return;
-        }
         Diagnostics.recoverCapture(this);
         Diagnostics.record(this,"Game activity created");
         FILES=getFilesDir().getAbsolutePath();
@@ -193,116 +189,6 @@ public final class GameActivity extends Activity {
     }
 
     private boolean bionicRuntime() { return "com.daedalus.gow2018".equals(getPackageName()); }
-
-    // The slot belongs to this exact subprocess and is never persisted in preferences.
-    private static java.lang.ref.WeakReference<GameActivity> running=new java.lang.ref.WeakReference<>(null);
-    private Process slotOwner,loadAfterAttach;
-    private LinearLayout saveSlot,loadSlot,dropSlot,goHome;
-    private long requestNumber, pendingRequest;
-    private char slotAction;
-    private boolean hasSlot;
-    private boolean ptSlot() {
-        return "pt".equals(getResources().getConfiguration().getLocales().get(0).getLanguage());
-    }
-    private boolean slotLive() {
-        return !destroyed && slotOwner!=null && slotOwner==game && slotOwner.isAlive();
-    }
-    public static boolean canLoadFromLauncher() {
-        GameActivity a=running.get();
-        return a!=null && a.slotLive() && a.hasSlot && a.pendingRequest==0;
-    }
-    public static void returnToSlot(android.content.Context context,boolean load) {
-        if (!canLoadFromLauncher()) return;
-        context.startActivity(new Intent(context,GameActivity.class)
-            .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-            .putExtra("ui_action",load?"load-slot":"return-slot"));
-    }
-    private void updateSlotRows() {
-        if (saveSlot==null) return;
-        boolean live=slotLive(), enabled=live && pendingRequest==0;
-        for (LinearLayout row:new LinearLayout[]{saveSlot,loadSlot,dropSlot,goHome}) {
-            row.setVisibility(live?View.VISIBLE:View.GONE);
-            setRowEnabled(row,enabled && (row==saveSlot || hasSlot));
-        }
-    }
-    private void slotResult(Process owner,String line) {
-        if (game!=owner || destroyed) return;
-        if ("GOW.SLOT READY".equals(line)) {
-            if (owner==slotOwner) return;
-            slotOwner=owner; pendingRequest=0; hasSlot=false;
-            running=new java.lang.ref.WeakReference<>(this);
-            updateSlotRows(); return;
-        }
-        String[] fields=line.split(" ");
-        if (owner!=slotOwner || fields.length!=4 || pendingRequest==0) return;
-        try {
-            if (Long.parseLong(fields[1])!=pendingRequest) return;
-            int code=Integer.parseInt(fields[2]);
-            boolean ok=code==0;
-            pendingRequest=0; hasSlot="1".equals(fields[3]);
-            updateSlotRows();
-            if (ok) {
-                pad.reset();
-                closeDrawer();
-            }
-            boolean pt=ptSlot();
-            String message;
-            if (ok) {
-                if(slotAction=='S') message=pt?"Estado salvo nesta sessão":"State saved for this session";
-                else if(slotAction=='L') message=pt?"Estado carregado":"State loaded";
-                else message=pt?"Estado excluído":"State deleted";
-            } else {
-                switch(code) {
-                    case 110: case 16:
-                        message=pt?"O jogo não conseguiu pausar todas as tarefas. Tente novamente com a cena estável.":"Game still busy. Try again once the scene settles.";
-                        break;
-                    case 116:
-                        message=pt?"A sessão mudou. Não foi possível restaurar o estado.":"Session changed. Unable to restore state.";
-                        break;
-                    case 28: case 12:
-                        message=pt?"Espaço ou memória insuficiente para o estado.":"Insufficient storage or memory for state.";
-                        break;
-                    default:
-                        message=pt?"Não foi possível concluir a operação.":"State request failed.";
-                }
-                message+=" ("+code+")";
-            }
-            Diagnostics.record(this,"Session operation rc="+code+" slot="+hasSlot+" action="+slotAction);
-            android.widget.Toast.makeText(this,message,android.widget.Toast.LENGTH_LONG).show();
-        } catch (NumberFormatException ignored) {}
-    }
-    private void askSlot(char op) {
-        if (!slotLive() || pendingRequest!=0 || (op!='S' && !hasSlot)) return;
-        if (op=='S' && !hasSlot) { issueSlot(op); return; }
-        String q=op=='S' ? (ptSlot()?"Substituir o estado anterior?":"Replace the previous state?")
-            : op=='D' ? (ptSlot()?"Excluir este estado?":"Delete this state?")
-            : (ptSlot()?"Voltar ao estado salvo e perder o progresso posterior?":"Restore this state and lose later progress?");
-        NordicPanel.confirm(this,q,null,getString(android.R.string.ok),()->issueSlot(op));
-    }
-    private void issueSlot(char op) {
-        if (!slotLive() || pendingRequest!=0 || (op!='S' && !hasSlot)) return;
-        Process owner=slotOwner;
-        final long id=++requestNumber;
-        pendingRequest=id; slotAction=op; pad.reset(); updateSlotRows();
-        if (op=='S') android.widget.Toast.makeText(this,ptSlot()?"Salvando estado…":"Saving state…",
-            android.widget.Toast.LENGTH_SHORT).show();
-        worker.execute(()->{
-            try {
-                if (game!=owner || destroyed) return;
-                java.io.OutputStream out=owner.getOutputStream();
-                out.write(("GOW.SLOT "+id+" "+op+"\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
-                out.flush();
-            } catch (java.io.IOException ex) {
-                main.post(()->slotResult(owner,"GOW.SLOT "+id+" 5 "+(hasSlot?1:0)));
-            }
-        });
-        main.postDelayed(()->{
-            if (slotOwner==owner && pendingRequest==id && slotLive()) {
-                android.widget.Toast.makeText(this,ptSlot()?"Aguardando o jogo…":"Waiting for game…",
-                    android.widget.Toast.LENGTH_SHORT).show();
-            }
-        },5000);
-    }
 
     private boolean runtimeReady;
 
@@ -355,11 +241,6 @@ public final class GameActivity extends Activity {
                     if (audio==null || !audio.awaitReady(5000)) { error("Android audio bridge could not start"); return; }
                     startGame();
                 });
-            }
-            if (loadAfterAttach!=null) {
-                Process expected=loadAfterAttach;
-                loadAfterAttach=null;
-                if (expected==game) issueSlot('L');
             }
             if (!framePolling) pollFrames();
             if (!imePolling) { imePolling=true; pollIme(); }
@@ -484,9 +365,8 @@ public final class GameActivity extends Activity {
         hudRow=menuItem("ic_tune","Performance HUD","",this::selectHud);
         menuItem("ic_gamepad","Controls",null,()->page(controlsPage));
         section("Session");
-        menuItem("ic_restore","Temporary states",null,()->page(slotsPage));
         menuItem("ic_settings","Diagnostics",null,()->page(diagnosticPage));
-        menuItem("ic_exit","Launcher and exit",null,()->page(sessionPage));
+        menuItem("ic_exit","Restart or quit",null,()->page(sessionPage));
 
         controlsPage=subPage("Controls");
         menuItem("ic_gamepad","Controller style",null,()->{
@@ -527,19 +407,7 @@ public final class GameActivity extends Activity {
         menuItem("ic_settings",getString(com.gow3.android.R.string.log_export),null,() -> {
             exportLogs.exportFromGame();
         });
-        slotsPage=subPage("Temporary states");
-        saveSlot=menuItem("ic_settings",capturePt?"Salvar estado":"Save state",
-                capturePt?"Temporário · só nesta sessão":"Temporary · this session only",()->askSlot('S'));
-        loadSlot=menuItem("ic_restore",capturePt?"Carregar estado":"Load state",null,()->askSlot('L'));
-        dropSlot=menuItem("ic_exit",capturePt?"Excluir estado":"Delete state",null,()->askSlot('D'));
-        sessionPage=subPage("Launcher and exit");
-        goHome=menuItem("ic_play",capturePt?"Abrir launcher":"Open launcher",
-                capturePt?"Manter sessão aberta":"Keep session running",()->{
-                    if (!canLoadFromLauncher()) return;
-                    startActivity(new Intent(this,com.gow3.android.MainActivity.class)
-                         .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
-                });
-        updateSlotRows();
+        sessionPage=subPage("Restart or quit");
         menuItem("ic_refresh","Restart game","Unsaved progress is lost",() -> NordicPanel.confirm(this,
             UiText.get(this,"Restart God of War (2018)?"),UiText.get(this,"Any unsaved progress will be lost."),
             UiText.get(this,"Restart"),this::restartGame));
@@ -611,18 +479,8 @@ public final class GameActivity extends Activity {
         TextView detail=row==null ? null : (TextView)row.findViewWithTag("detail");
         if (detail!=null) detail.setText(UiText.get(detail.getContext(), value));
     }
-    /** 抽屉里的一行不可用时：不可点击、不可获焦（手柄/键盘导航会跳过它），并整体变灰。
-     *  action 存在 row 的 tag 里，监听器保持挂着——setClickable(false) 会让点击不再分发，
-     *  这样重新启用时不必再重挂一次监听器。 */
-    private static void setRowEnabled(LinearLayout row,boolean on) {
-        if (row==null) return;
-        row.setClickable(on);
-        row.setFocusable(on);
-        row.setAlpha(on ? 1.0f : 0.4f);
-    }
     /** The rows' second lines: the current settings, read when the drawer opens. */
     private void refreshDrawer() {
-        updateSlotRows();
         /* gameSettingsItem / cheatsItem 的摘要随上面两个入口一起注释掉了（接回来时一起放开）。
         java.util.List<String> game=new java.util.ArrayList<>();
         if (!"0".equals(setting("skip_network_choice"))) game.add("Offline start");
@@ -768,11 +626,6 @@ public final class GameActivity extends Activity {
         super.onNewIntent(intent);
         // Deterministic UI checks over ADB, using the same handlers as the actual controls.
         String action=intent.getStringExtra("ui_action");
-        if ("load-slot".equals(action)) {
-            if (surface.getHolder().getSurface().isValid()) issueSlot('L');
-            else loadAfterAttach=game;
-        }
-        if ("return-slot".equals(action)) closeDrawer();
         if ("open-menu".equals(action)) openDrawer();
         if ("close-menu".equals(action)) closeDrawer();
     }
@@ -797,7 +650,6 @@ public final class GameActivity extends Activity {
             env.put("PATH","/system/bin"); env.put("TMPDIR",BASE+"/tmp"); env.put("XDG_RUNTIME_DIR",BASE+"/tmp");
             env.put("LD_LIBRARY_PATH",BASE+"/arm64/lib:"+BASE+"/arm64/python/lib");
             env.put("GOW3_PRESENT_SOCKET",BASE+"/present.sock");
-            if (args.length==3 && "game".equals(args[2])) env.put("GOW_SESSION_CHANNEL","1");
             env.put("GOW3_DISPLAY_HZ",String.valueOf(Math.round(getWindowManager().getDefaultDisplay().getRefreshRate())));
             return b.start();
         }
@@ -1083,10 +935,6 @@ public final class GameActivity extends Activity {
                 try (BufferedReader r=new BufferedReader(new InputStreamReader(launched.getInputStream()));
                      PrintWriter out=new PrintWriter(session)) {
                     String line; while ((line=r.readLine())!=null) {
-                        if (line.startsWith("GOW.SLOT ")) {
-                            String reply=line;
-                            main.post(()->slotResult(launched,reply));
-                        }
                         out.println(line); out.flush();
                     }
                     int code=launched.waitFor();
@@ -1095,7 +943,6 @@ public final class GameActivity extends Activity {
                     Diagnostics.record(this,"Runtime exit="+code);
                     if (game==launched) {
                         game=null;
-                        main.post(this::updateSlotRows);
                         // run-gow3.sh exits 4 when Vulkan/Turnip cannot initialize: the driver
                         // failure must not be reported as validated texture integrity.
                         if (code==4) error("Graphics initialization failed (Vulkan/Turnip). See logs/android-game.log.");
@@ -1175,13 +1022,11 @@ public final class GameActivity extends Activity {
         main.post(() -> { if (!destroyed) { status.setText(UiText.get(this, message)); status.setVisibility(View.VISIBLE); } });
     }
     private void stopGame() {
-        main.post(this::updateSlotRows);
         Process p=game; game=null;
         if (p!=null) { Diagnostics.record(this,"Runtime stop requested alive="+p.isAlive()); p.destroyForcibly(); try { p.waitFor(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } }
     }
     @Override protected void onDestroy() {
         destroyed=true;
-        if (running.get()==this) running.clear();
         if (pad==null) { worker.shutdownNow(); super.onDestroy(); return; }
         pad.reset(); audio.stop(); main.removeCallbacksAndMessages(null);
         if (bionicRuntime()) Gow3Present.stop(); else DisplayBridge.stop(); stopGame(); if (xvfb!=null) xvfb.destroyForcibly();

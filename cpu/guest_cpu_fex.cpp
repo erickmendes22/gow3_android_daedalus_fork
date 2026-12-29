@@ -1,23 +1,9 @@
-#if defined(__ANDROID__) && !defined(GOW_SESSION_LAB)
-#define GOW_SESSION_LAB 1
-#endif
 // SPDX-License-Identifier: GPL-2.0-or-later
 // guest_cpu.h through FEXCore: the game's x86-64 code runs in FEX's JIT, each host thread with its own
 // guest CPU state. Host functions are reached from the guest through stubs that end in `syscall`
 // (dispatched by HandleSyscall below); guest functions are called with Context::HandleCallback.
 #include "guest_cpu.h"
 #include "fiber_registers.h"
-#ifdef GOW_SESSION_LAB
-#include "session_cpu.h"
-static GowSession::Stop session_stop;
-extern "C" __attribute__((visibility("default"))) int guest_session_stop(int load,size_t cap,unsigned timeout_ms,
-                                  int (*other_components)(int,void*),void *opaque) {
-    if (!other_components) return ENOTSUP;
-    return session_stop.transact(load!=0,cap,std::chrono::milliseconds(timeout_ms),
-        [&](bool restoring) noexcept { return other_components(restoring,opaque); });
-}
-extern "C" __attribute__((visibility("default"))) int guest_session_erase_cpu() { return session_stop.erase(); }
-#endif
 
 #include <Common/Config.h>
 #include <Common/HostFeatures.h>
@@ -124,9 +110,6 @@ constexpr size_t StackHeadroom = 256;
 constexpr unsigned HostStackSlots = GowGuest::StackSlots;
 
 struct GuestThread {
-#ifdef GOW_SESSION_LAB
-    GowSession::CpuWorker<CPUState> session;
-#endif
     InternalThreadState* thread;
     uintptr_t callret_alloc;
     uintptr_t stack_top;
@@ -177,9 +160,6 @@ GuestThread* Current() {
         std::lock_guard lock(threads_lock);
         threads.push_back(t);
     }
-#ifdef GOW_SESSION_LAB
-    // Register only while inside the outer guest callback.
-#endif
     self = t;
     return t;
 }
@@ -249,13 +229,6 @@ public:
             } else {
                 s.rip = rip + 2;
             }
-#ifdef GOW_SESSION_LAB
-            if (self && session_stop.requested()) {
-                auto* t=self;
-                t->session.park(session_stop,s,s.gregs[FEXCore::X86State::REG_RSP],t->depth,
-                                [&] { s.callret_sp=DefaultCallRet(t); });
-            }
-#endif
             return;
         }
         for (size_t i = 0, n = hook_count.load(std::memory_order_acquire); i < n; ++i) {
@@ -342,31 +315,6 @@ uint64_t ReadGuest(uintptr_t address) {
 } // namespace
 
 extern "C" {
-#ifdef GOW_SESSION_LAB
-// Never park the owner of a guest mutex before it can unblock its waiters.
-__attribute__((visibility("default"))) void guest_session_mutex(int change) {
-    if(self && self->depth) self->session.mutex(change);
-}
-__attribute__((visibility("default"))) void guest_session_wait(uintptr_t key,uintptr_t arg,uintptr_t result,uintptr_t mode) {
-    if(!self || self->depth!=1) return;
-    auto& t=self->session;
-    auto& live=self->thread->CurrentFrame->State;
-    if(!key) {
-        if(session_stop.wake(t.slot)) {
-            RestoreFiberRegisters(live,t.shadow);
-            live.callret_sp=DefaultCallRet(self);
-        }
-        return;
-    }
-    // pthread_cond_wait releases exactly one lock while sleeping.
-    if(t.locks && !(mode==0x101 && t.locks==1)) return;
-    auto sp=live.gregs[FEXCore::X86State::REG_RSP];
-    if(sp<t.low || sp>=t.high) return;
-    RestoreFiberRegisters(t.shadow,live);
-    session_stop.sleep(t.slot,{&t.shadow,reinterpret_cast<void*>(t.low),sizeof(t.shadow),
-                              t.high-t.low,t.invocation,key,arg,result,mode});
-}
-#endif
 void guest_cpu_init(void* (*map)(size_t size, int prot)) {
     low_map = map;
     // FEXCore's allocator maps its first arena on first use: before the free address space
@@ -530,19 +478,12 @@ uint64_t guest_cpu_call(uintptr_t fn, unsigned count, const uint64_t* args) {
     if (t->depth) {
         sp = s.gregs[REG_RSP] - 128; // below the red zone of the guest code that called the host
     } else {
-#ifdef GOW_SESSION_LAB
-        ++t->session.invocation;
-        session_stop.join(t->session.slot);
-#endif
         if (!t->stack_top) {
             auto* stack = static_cast<unsigned char*>(low_map(DefaultStack, PROT_READ | PROT_WRITE));
             if (!stack) {
                 Fatal("cannot allocate a guest stack");
             }
             t->stack_top = reinterpret_cast<uintptr_t>(stack) + DefaultStack;
-#ifdef GOW_SESSION_LAB
-            t->session.stack(stack+DefaultStack,DefaultStack);
-#endif
         }
         sp = t->stack_top - StackHeadroom;
     }
@@ -561,9 +502,6 @@ uint64_t guest_cpu_call(uintptr_t fn, unsigned count, const uint64_t* args) {
     ++t->depth;
     ctx->HandleCallback(t->thread, fn);
     --t->depth;
-#ifdef GOW_SESSION_LAB
-    if(!t->depth) session_stop.leave(t->session.slot);
-#endif
     const uint64_t result = s.gregs[REG_RAX];
     std::memcpy(s.gregs, saved, sizeof(saved));
     s.rip = saved_rip;
@@ -571,11 +509,7 @@ uint64_t guest_cpu_call(uintptr_t fn, unsigned count, const uint64_t* args) {
 }
 
 void guest_cpu_thread_stack(void* top, size_t size) {
-#ifdef GOW_SESSION_LAB
-    Current()->session.stack(top,size);
-#else
     (void)size;
-#endif
     Current()->stack_top = reinterpret_cast<uintptr_t>(top) & ~uintptr_t(15);
 }
 
@@ -587,10 +521,6 @@ void guest_cpu_set_gs(void* base) {
 
 void guest_cpu_abandon(void) {
     if (self) {
-#ifdef GOW_SESSION_LAB
-        session_stop.leave(self->session.slot);
-        self->session.locks=0;
-#endif
         self->depth = 0;
     }
 }
@@ -604,9 +534,6 @@ void guest_cpu_thread_end(void) {
         std::lock_guard lock(threads_lock);
         std::erase(threads, t);
     }
-#ifdef GOW_SESSION_LAB
-    session_stop.leave(t->session.slot);
-#endif
     self = nullptr;
     ctx->DestroyThread(t->thread);
     munmap(reinterpret_cast<void*>(t->callret_alloc), CallRetAlloc);
