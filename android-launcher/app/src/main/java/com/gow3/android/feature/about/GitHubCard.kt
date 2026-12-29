@@ -120,5 +120,5 @@ private fun openGitHub(context: android.content.Context, url: String): Boolean =
     }
 
 internal fun openDonation(context: android.content.Context) {
-    openGitHub(context, "https://daedalus-support.erickmendesalmeida.chatgpt.site/")
+    openGitHub(context, "https://erickmendes22.github.io/Daedalus-Emulator/")
 }
