@@ -4005,6 +4005,60 @@ void Rasterizer::UpdateDynamicState(const GraphicsPipeline* pipeline, const bool
     UpdateColorBlendingState(pipeline);
 
     auto& dynamic_state = scheduler.GetDynamicState();
+#ifdef __ANDROID__
+    // The procedural background has no texture reads or discard. Its full-screen
+    // triangle writes z=0. Restrict the replacement to the far plane of the
+    // scene, never a shadow map, UI surface or another stencil-only pass.
+    if (db_desc.first && cb_descs[0].first && cb_descs[1].first &&
+        regs.num_indices == 3 && !regs.blend_control[0].enable &&
+        (pipeline->GetGraphicsKey().mrt_mask & 0xffu) == 3u &&
+        pipeline->GetStage(Shader::SwStage::Vertex).pgm_hash == 0x4a821902ULL) {
+        const auto* fs = pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
+        if (fs && fs->pgm_hash == 0x084b0697ULL) {
+            const auto& db = texture_cache.GetImage(db_desc.first).info;
+            const auto& hdr = texture_cache.GetImage(cb_descs[0].first).info;
+            const auto& mv = texture_cache.GetImage(cb_descs[1].first).info;
+            const auto& dc = regs.depth_control;
+            const auto& st = regs.stencil_ref_front;
+            const float offset = regs.viewport_control.zoffset_enable ? regs.viewports[0].zoffset : 0.f;
+            static const bool enabled = std::getenv("GOW95_SKY_720") != nullptr;
+            const auto& sc = regs.stencil_control;
+            const auto keep = [](auto op) { return LiverpoolToVK::StencilOp(op) == vk::StencilOp::eKeep; };
+            const bool read_only = (!st.stencil_write_mask ||
+                (keep(sc.stencil_fail_front) && keep(sc.stencil_zpass_front) && keep(sc.stencil_zfail_front))) &&
+                (!dc.backface_enable || !regs.stencil_ref_back.stencil_write_mask ||
+                (keep(sc.stencil_fail_back) && keep(sc.stencil_zpass_back) && keep(sc.stencil_zfail_back)));
+            const bool apply = enabled && read_only && !dc.depth_enable && dc.stencil_enable &&
+                regs.depth_buffer.DepthValid() && regs.depth_buffer.StencilValid() &&
+                !regs.depth_render_control.depth_clear_enable &&
+                !regs.depth_render_control.stencil_clear_enable &&
+                regs.depth_clear == 0.f && offset == 0.f &&
+                regs.clipper_control.clip_space != AmdGpu::ClipSpace::MinusWToW &&
+                db.pixel_format == vk::Format::eD32SfloatS8Uint &&
+                hdr.pixel_format == vk::Format::eR16G16B16A16Sfloat &&
+                mv.pixel_format == vk::Format::eR16G16Sfloat &&
+                db.size.width == hdr.size.width && db.size.height == hdr.size.height &&
+                db.size.width == mv.size.width && db.size.height == mv.size.height;
+            if (apply) {
+                dynamic_state.SetDepthTestEnabled(true);
+                dynamic_state.SetDepthCompareOp(vk::CompareOp::eEqual);
+                dynamic_state.SetDepthWriteEnabled(false);
+                dynamic_state.SetDepthBiasEnabled(false);
+                dynamic_state.SetDepthBoundsTestEnabled(false);
+                dynamic_state.SetStencilTestEnabled(false);
+                dynamic_state.SetCullMode(vk::CullModeFlagBits::eNone);
+            }
+            if (probe17.trace) {
+                std::fprintf(probe17.trace,
+                    "  sky152 active=%d clear=%g offset=%g clip=%u depth=%u stencil=%u func=%u ref=%u mask=%u write=%u\n",
+                    int(apply), double(regs.depth_clear), double(offset),
+                    u32(regs.clipper_control.clip_space), u32(dc.depth_enable),
+                    u32(dc.stencil_enable), u32(dc.stencil_ref_func),
+                    u32(st.stencil_test_val), u32(st.stencil_mask), u32(st.stencil_write_mask));
+            }
+        }
+    }
+#endif
     dynamic_state.CommitWith(instance.IsDepthBoundsSupported(),
                              instance.IsDynamicColorWriteMaskSupported(),
                              instance.IsAttachmentFeedbackLoopLayoutSupported(),
