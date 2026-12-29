@@ -1,17 +1,17 @@
 {
-  "id": "turnip-v41-gow2018-r62",
-  "name": "Turnip V41 GOW2018 R62 Gen8",
+  "id": "turnip-v41-gow2018-r73-135",
+  "name": "Turnip God of War",
   "author": "StevenMXZ",
   "family": "adreno-gen8",
-  "archive": "Turnip-V41-GOW2018-R62.zip",
-  "archive_sha256": "1f5dde9d7388c5c36c1dea3897034ca51d7167e19befcc0831b0fb272a4bd365",
+  "archive": "Turnip_V41_GOW2018_R73.zip",
+  "archive_sha256": "1eca44a476b99fac62eaa96a7122479d845922bed57c23509fa0521e4c81b1ed",
   "library": "libvulkan_freedreno.so",
-  "library_sha256": "7d243fe9e1184f754bba239966c5e59b24aadd9dac76bb97118a14e3dc2e6afb",
+  "library_sha256": "8253395062fa4af49591a5deaa4a89359ec68cb614dfcc901c7e25136773004f",
   "entry": "HMI",
   "min_api": 28,
   "default_chip_id_prefix": "0x44",
-  "source": "https://github.com/erickmendes22/WinlatorComponents/actions/runs/51354529980",
+  "source": "https://github.com/erickmendes22/WinlatorComponents/actions/runs/52336306108",
   "artifact_repository": "erickmendes22/WinlatorComponents",
-  "artifact_run_id": 51354529980,
-  "artifact_id": 17671113652
+  "artifact_run_id": 52336306108,
+  "artifact_id": 18068720492
 }

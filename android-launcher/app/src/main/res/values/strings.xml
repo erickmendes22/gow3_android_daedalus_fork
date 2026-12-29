@@ -217,9 +217,9 @@
     <string name="param_option_8x">8×</string>
     <string name="param_option_16x">16×</string>
     <string name="gpu_driver_title">VULKAN DRIVER</string>
-    <string name="gpu_driver_auto">Automatic by GPU</string>
+    <string name="gpu_driver_auto">Turnip God of War · Auto by GPU</string>
     <string name="gpu_driver_system">System driver</string>
-    <string name="gpu_driver_bundled">Bundled Turnip Gen8</string>
+    <string name="gpu_driver_bundled">Turnip God of War</string>
     <string name="gpu_driver_import">Import driver ZIP</string>
     <string name="gpu_driver_importing">Importing driver…</string>
     <string name="gpu_driver_hint">Import an Android ARM64 AdrenoTools driver ZIP. Imported drivers are selected automatically. Changes apply the next time the game starts.</string>
@@ -273,7 +273,7 @@
     <string name="nav_files">FILES</string>
     <string name="graphics_title">Graphics</string>
     <string name="custom_vulkan">Custom driver</string>
-    <string name="auto_driver_label">Automatic</string>
+    <string name="auto_driver_label">Turnip God of War · Auto by GPU</string>
     <string name="warm_title">Precompile shaders</string>
     <string name="warm_note">Prepare pipelines before playing</string>
     <string name="language_es">Español</string>
@@ -287,4 +287,10 @@
     <string name="nordic_credit">Android · Bionic · Vulkan · GSR2</string>
     <string name="display_mode">Screen mode</string>
     <string name="normal_aspect">Normal · 16:9</string>
+    <string name="driver_remove">Remove</string>
+    <string name="driver_remove_all">Remove all custom Turnips</string>
+    <string name="driver_confirm">Remove %1$s?</string>
+    <string name="driver_confirm_all">Remove all imported drivers (%1$d)?</string>
+    <string name="driver_kept">The bundled driver will remain. Removing the active driver restores automatic selection.</string>
+    <string name="driver_remove_failed">Could not remove every selected driver. Check the list and try again.</string>
 </resources>

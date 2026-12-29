@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Gow2018R72Tests(unittest.TestCase):
-    def test_r92_affinity_uses_r62_turnip_and_new_identity(self):
+    def test_r92_affinity_uses_r73_turnip_and_new_identity(self):
         gradle = (ROOT / "android-launcher/app/build.gradle.kts").read_text()
         launcher = (ROOT / "tools/android/bionic/run-bionic.sh").read_text()
         driver = json.loads((ROOT / "tools/android/bionic/driver.json").read_text())
@@ -15,9 +15,9 @@ class Gow2018R72Tests(unittest.TestCase):
         self.assertIn('versionName = "0.1.0-r148-r73-bionic"', gradle)
         self.assertIn("renderer=R148-r73", launcher)
         self.assertIn('GOW3_PIPE_SPIN_US="${GOW3_PIPE_SPIN_US:-5}"', launcher)
-        self.assertEqual(driver["id"], "turnip-v41-gow2018-r62")
+        self.assertEqual(driver["id"], "turnip-v41-gow2018-r73-135")
         self.assertEqual(driver["archive_sha256"],
-                         "1f5dde9d7388c5c36c1dea3897034ca51d7167e19befcc0831b0fb272a4bd365")
+                         "1eca44a476b99fac62eaa96a7122479d845922bed57c23509fa0521e4c81b1ed")
 
     def test_cpu_defaults_and_thread_logging_are_explicit(self):
         launcher = (ROOT / "tools/android/bionic/run-bionic.sh").read_text()
@@ -49,9 +49,9 @@ class Gow2018R72Tests(unittest.TestCase):
         self.assertNotIn("R69", patch)
         self.assertIn("export GOW2018_EXPAND56=1", launcher)
 
-    def test_workflow_compiles_thread_trace_test_and_uses_r62(self):
+    def test_workflow_compiles_thread_trace_test_and_uses_r73(self):
         workflow = (ROOT / ".github/workflows/bionic-apk.yml").read_text()
-        self.assertIn("Turnip-V41-GOW2018-R62.zip", workflow)
+        self.assertIn("Turnip_V41_GOW2018_R73.zip", workflow)
         self.assertIn("tests/gow2018_thread_trace.cpp", workflow)
         self.assertNotIn("R63.zip", workflow)
 

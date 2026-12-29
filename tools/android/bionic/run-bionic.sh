@@ -115,11 +115,17 @@ echo "Bionic Vulkan selection: $turnip${GOW3_VULKAN_DRIVER:+ ($GOW3_VULKAN_DRIVE
 profile59=0
 # Keep cache recovery separate from game data, saves and readback selection.
 # Only run before the game, never on the launcher's Vulkan capability probe.
-if { [ "$action" = game ] || [ "$action" = precompile ]; } && [ "$turnip" = custom ]; then
-    driver_dir=${custom%/*}
-    # Actions bundles have an extra install/ between the ZIP digest and library.
-    if [ "${driver_dir##*/}" = install ]; then driver_dir=${driver_dir%/*}; fi
-    driver_key=${driver_dir##*/}
+if { [ "$action" = game ] || [ "$action" = precompile ]; } &&
+   { [ "$turnip" = custom ] || [ "$turnip" = gen8 ]; }; then
+    if [ "$turnip" = gen8 ]; then
+        custom="$GOW3_VULKAN_DRIVER"
+        driver_key=1eca44a476b99fac62eaa96a7122479d845922bed57c23509fa0521e4c81b1ed
+    else
+        driver_dir=${custom%/*}
+        # Actions bundles have an extra install/ between the ZIP digest and library.
+        if [ "${driver_dir##*/}" = install ]; then driver_dir=${driver_dir%/*}; fi
+        driver_key=${driver_dir##*/}
+    fi
     if grep -aFq 'GOW59F compiler total=' "$custom" &&
        grep -aFq 'GOW59D_MRT5 passes=' "$custom" &&
        grep -aFq 'GOW54 UBWC' "$custom" &&
@@ -193,7 +199,17 @@ if [ "$action" = game ] || [ "$action" = precompile ]; then
         identity="system-$identity-$(getprop ro.build.fingerprint || true)"
     else
         identity=$(sha256sum "$GOW3_VULKAN_DRIVER") || exit 2
-        identity="$turnip-${driver_key:-bundled}-$identity"
+        if [ "$turnip" = gen8 ] && [ -n "${driver_key:-}" ]; then
+            # Keep the verified R73 import cache on migration. sha256sum
+            # includes the original path in the identity. Never load that path.
+            [ "${identity%% *}" = "8253395062fa4af49591a5deaa4a89359ec68cb614dfcc901c7e25136773004f" ] || {
+                echo 'Bundled Turnip God of War failed verification' >&2
+                exit 2
+            }
+            identity="custom-$driver_key-${identity%% *}  $files/gpu-drivers/$driver_key/libvulkan_freedreno.so"
+        else
+            identity="$turnip-${driver_key:-bundled}-$identity"
+        fi
     fi
     # Old native pipelines were compiled without the resolution-specific fixes.
     case "$selection" in 360p|540p) identity="$identity-viewport129" ;; esac
@@ -424,7 +440,7 @@ echo "GOW2018 CPU thread trace: ${GOW3_THREAD_TRACE} (250 ms /proc sampling; pro
 unset GOW123_ROOT GOW123_RESTORE
 generation=
 companion135=0
-if [ "$turnip" = custom ] && [ "${level:-0}" = 0 ] &&
+if { [ "$turnip" = custom ] || [ "$turnip" = gen8 ]; } && [ "${level:-0}" = 0 ] &&
    [ "$profile59" = 1 ] &&
    [ "${identity#custom-$driver_key-}" != "$identity" ]; then
     library123=${identity#custom-$driver_key-}

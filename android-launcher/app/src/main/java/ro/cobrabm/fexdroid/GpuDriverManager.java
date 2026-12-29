@@ -16,9 +16,13 @@ public final class GpuDriverManager {
     public static boolean supported(Context context) { return "com.daedalus.gow2018".equals(context.getPackageName()); }
     private static File root(Context context) { return new File(context.getFilesDir(),"gpu-drivers"); }
     public static String selected(Context context) {
-        return context.getSharedPreferences("gow3",Context.MODE_PRIVATE).getString("gpu_driver","auto");
+        String saved=context.getSharedPreferences("gow3",Context.MODE_PRIVATE).getString("gpu_driver","auto");
+        // An existing selection of the exact bundled package no longer
+        // depends on the removable copy. Keep unrelated explicit choices.
+        return "custom:1eca44a476b99fac62eaa96a7122479d845922bed57c23509fa0521e4c81b1ed".equals(saved)
+            ? "gen8" : saved;
     }
-    public static void select(Context context,String value) throws IOException {
+    public static synchronized void select(Context context,String value) throws IOException {
         if (!supported(context)) throw new IOException("Custom drivers require the Bionic runtime");
         if (value.startsWith("custom:")) DriverArchive.read(root(context),value.substring(7),Build.VERSION.SDK_INT);
         else if (!Arrays.asList("auto","gen8","adreno7xx","system").contains(value)) throw new IOException("Invalid driver selection");
@@ -33,7 +37,7 @@ public final class GpuDriverManager {
         }
         result.sort(Comparator.comparing(d -> d.name,String.CASE_INSENSITIVE_ORDER)); return result;
     }
-    public static DriverArchive.Installed importDriver(Context context,Uri uri) throws Exception {
+    public static synchronized DriverArchive.Installed importDriver(Context context,Uri uri) throws Exception {
         if (!supported(context)) throw new IOException("Custom drivers require the Bionic runtime");
         DriverArchive.Installed result;
         try (InputStream in=context.getContentResolver().openInputStream(uri)) {
@@ -46,6 +50,19 @@ public final class GpuDriverManager {
         }
         select(context,"custom:"+result.id); return result;
     }
+    /** Delete precisely the imports that were shown in the confirmation. */
+    public static synchronized void remove(Context context,List<String> ids) throws IOException {
+        if (!supported(context) || ids.isEmpty()) throw new IOException("Invalid driver request");
+        File store=root(context);
+        Set<String> targets=new LinkedHashSet<>(ids);
+        for (String id:targets) DriverArchive.read(store,id,Build.VERSION.SDK_INT);
+        String active=context.getSharedPreferences("gow3",Context.MODE_PRIVATE).getString("gpu_driver","auto");
+        // Commit before unlinking. auto chooses the bundled R73 on Gen8,
+        // while older devices keep the compatible family selected at boot.
+        if (active.startsWith("custom:") && targets.contains(active.substring(7)))
+            select(context,"auto");
+        for (String id:targets) DriverArchive.remove(store,id);
+    }
     public static String error(Context context,Exception error) {
         int message=R.string.gpu_driver_invalid;
         if (error instanceof DriverArchive.Rejected) {
@@ -56,7 +73,7 @@ public final class GpuDriverManager {
         return context.getString(message);
     }
     /** Explicit choices never fall back to a different driver after a load failure. */
-    public static void configureEnvironment(Context context,Map<String,String> environment) throws IOException {
+    public static synchronized void configureEnvironment(Context context,Map<String,String> environment) throws IOException {
         String selection=selected(context);
         environment.remove("GOW3_CUSTOM_VULKAN_DRIVER"); environment.remove("GOW3_VULKAN_DRIVER");
         if (selection.startsWith("custom:")) {

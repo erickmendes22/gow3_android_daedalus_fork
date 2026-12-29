@@ -9,7 +9,7 @@
     <string name="launch_button">JUGAR</string>
     <string name="graphics_title">Gráficos</string>
     <string name="custom_vulkan">Controlador personalizado</string>
-    <string name="auto_driver_label">Automático</string>
+    <string name="auto_driver_label">Turnip God of War · Automático por GPU</string>
     <string name="warm_title">Precompilar shaders</string>
     <string name="warm_note">Preparar pipelines antes de jugar</string>
     <string name="language_es">Español</string>
@@ -51,7 +51,7 @@
     <string name="view_logs">Ver registros</string>
     <string name="about_description">Versión de Daedalus para Android mantenida por erickmendes22. Proyecto base de zFitness y colaboradores.</string>
     <string name="gpu_driver_title">Controlador Vulkan</string>
-    <string name="gpu_driver_auto">Automático según la GPU</string>
+    <string name="gpu_driver_auto">Turnip God of War · Automático por GPU</string>
     <string name="gpu_driver_system">Controlador del sistema</string>
     <string name="gpu_driver_import">Importar controlador</string>
     <string name="gpu_driver_error">Error del controlador</string>
@@ -67,4 +67,10 @@
     <string name="patch_save_failed">No se pudieron guardar los cambios.</string>
     <string name="display_mode">Modo de pantalla</string>
     <string name="normal_aspect">Normal · 16:9</string>
+    <string name="driver_remove">Eliminar</string>
+    <string name="driver_remove_all">Eliminar todas las Turnip personalizadas</string>
+    <string name="driver_confirm">¿Eliminar %1$s?</string>
+    <string name="driver_confirm_all">¿Eliminar todos los controladores importados (%1$d)?</string>
+    <string name="driver_kept">El controlador integrado se conserva. Al eliminar el activo, se restablece la selección automática.</string>
+    <string name="driver_remove_failed">No se pudo completar la eliminación. Revisa la lista e inténtalo de nuevo.</string>
 </resources>

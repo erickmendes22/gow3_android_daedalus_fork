@@ -139,6 +139,16 @@ public final class DriverArchive {
             Installed result=read(root,id,api); validateLibrary(result.library); return result;
         } finally { clean(stage); Files.deleteIfExists(archive.toPath()); }
     }
+    // Only packages in the private import store are removable. Never
+    // follow links into another package, the bundled runtime or user data.
+    static void remove(File root,String id) throws IOException {
+        if (id==null || !id.matches("[0-9a-f]{64}") || Files.isSymbolicLink(root.toPath()))
+            throw invalid();
+        File dir=new File(root,id);
+        if (Files.isSymbolicLink(dir.toPath()) || !dir.isDirectory() ||
+            !new File(dir,".driver-info.properties").isFile()) throw invalid();
+        clean(dir);
+    }
     public static Installed read(File root,String id,int api) throws IOException {
         if (!id.matches("[0-9a-f]{64}")) throw invalid();
         File dir=child(root,id); Properties info=new Properties();

@@ -84,7 +84,7 @@ class R73(unittest.TestCase):
     def test_nested_companion138(self):
         key = "bf50eb4269a6a2d08f301a90ce988382068e801fd50e65ff49068e7ded982fe0"
         lib = "8253395062fa4af49591a5deaa4a89359ec68cb614dfcc901c7e25136773004f"
-        setup=SCRIPT[SCRIPT.index('    driver_dir=${custom%/*}'):SCRIPT.index('    if grep -aFq',SCRIPT.index('    driver_dir=${custom%/*}'))]
+        setup=SCRIPT[SCRIPT.index('    driver_dir=${custom%/*}'):SCRIPT.index('    fi',SCRIPT.index('    driver_dir=${custom%/*}'))]
         for sub in ('','install/'):
             found=subprocess.check_output(['sh','-eu','-c',setup+'echo "$driver_key"'],
                 env=dict(custom=f'/gpu-drivers/{key}/{sub}libvulkan_freedreno.so'),text=True).strip()

@@ -180,9 +180,9 @@
     <string name="param_option_8x">8×</string>
     <string name="param_option_16x">16×</string>
     <string name="gpu_driver_title">DRIVER VULKAN</string>
-    <string name="gpu_driver_auto">Automático por GPU</string>
+    <string name="gpu_driver_auto">Turnip God of War · Automático por GPU</string>
     <string name="gpu_driver_system">Driver do sistema</string>
-    <string name="gpu_driver_bundled">Turnip Gen8 incluído</string>
+    <string name="gpu_driver_bundled">Turnip God of War</string>
     <string name="gpu_driver_import">Importar ZIP do driver</string>
     <string name="gpu_driver_importing">Importando driver…</string>
     <string name="gpu_driver_hint">Importe um ZIP de driver AdrenoTools Android ARM64. O driver importado é selecionado automaticamente. As alterações valem na próxima inicialização do jogo.</string>
@@ -232,7 +232,7 @@
     <string name="nav_files">ARQUIVOS</string>
     <string name="graphics_title">Gráficos</string>
     <string name="custom_vulkan">Driver personalizado</string>
-    <string name="auto_driver_label">Automático</string>
+    <string name="auto_driver_label">Turnip God of War · Automático por GPU</string>
     <string name="warm_title">Pré-compilar shaders</string>
     <string name="warm_note">Preparar pipelines antes de jogar</string>
     <string name="language_es">Español</string>
@@ -250,4 +250,10 @@
     <string name="gow_ubo">UBO (Turnip)</string>
     <string name="display_mode">Modo de tela</string>
     <string name="normal_aspect">Normal · 16:9</string>
+    <string name="driver_remove">Remover</string>
+    <string name="driver_remove_all">Remover todas as Turnips customizadas</string>
+    <string name="driver_confirm">Remover %1$s?</string>
+    <string name="driver_confirm_all">Remover todos os drivers importados (%1$d)?</string>
+    <string name="driver_kept">O driver integrado será mantido. Se remover o driver ativo, a seleção voltará ao modo automático.</string>
+    <string name="driver_remove_failed">Não foi possível remover todos os drivers selecionados. Confira a lista e tente novamente.</string>
 </resources>
