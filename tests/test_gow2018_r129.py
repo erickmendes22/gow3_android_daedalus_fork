@@ -38,7 +38,7 @@ class Temporal129(unittest.TestCase):
                 if backend=='fsr' or code in ('b','e'):
                     self.assertNotIn('gow_'+name,strings)
                     continue
-                self.assertIn(f'{w}×{h}',strings['gow_'+name])
+                self.assertEqual(strings['gow_'+name], {'q':'Ultra Quality','p':'Performance'}[code])
                 for path in ('com/gow3/android/feature/home/LaunchParameters.kt','ro/cobrabm/fexdroid/SettingsDialog.java'):
                     screen=(ANDROID/'java'/path).read_text()
                     self.assertIn('Resolution2018.presets(',screen)
@@ -47,6 +47,7 @@ class Temporal129(unittest.TestCase):
         for key,size in [('gsr1080q','1280x720'),('gsr1080p','960x540')]:
             self.assertIn('R.string.gow_'+key,common)
             self.assertEqual(launch(key)[2:5],[size,'1920x1080','1'])
+            self.assertEqual(strings['gow_'+key], 'Quality' if key.endswith('q') else 'Performance')
         for key in ('752x424','754x424','424p'):
             self.assertEqual(launch(key),launch('fsr720e'))
         self.assertEqual(launch('854x480'),launch('fsr720b'))
