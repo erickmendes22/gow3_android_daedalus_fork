@@ -96,19 +96,19 @@ with tempfile.TemporaryDirectory() as folder:
         dim=(.014,.021,.025,10000.)
         pair={(step,0):a,(0,step):a}
         assert run(ops,w,h,0,0,pair,initial=stale)==(a,4)
-        assert run(ops,w,h,0,0,pair,initial=dim)==(a,4)
-        assert run(ops,w,h,0,0,{(step,0):a},initial=dim)==(dim,28)
+        assert run(ops,w,h,0,0,pair,initial=dim)==(dim,0)
+        assert run(ops,w,h,0,0,{(step,0):a},initial=dim)==(dim,0)
         assert run(ops,w,h,0,0,pair,False,stale)==(stale,0)
         assert run(ops,w,h,0,0,pair,False,dim)==(dim,0)
         assert run(ops,w,h,0,0,{},initial=stale)==(stale,28)
-        assert run(ops,w,h,0,0,{},initial=dim)==(dim,28)
+        assert run(ops,w,h,0,0,{},initial=dim)==(dim,0)
         # A far-depth fallback is not proof that the ring found a pair.
         for x,y,s in [(0,0,1),(w-1,h-1,-1)]:
             for factor,cost in [(1,4),(2,12),(4,20),(8,28)]:
                 d=s*step*factor
                 valid={(x+d,y):a,(x,y+d):a}
-                assert run(ops,w,h,x,y,valid,initial=dim)==(a,cost)
+                assert run(ops,w,h,x,y,valid,initial=dim)==(dim,0)
                 assert run(ops,w,h,x,y,valid,False,dim)==(dim,0)
-                assert run(ops,w,h,x,y,{(x+d,y):a},initial=dim)==(dim,28)
-                assert run(ops,w,h,x,y,{(x+d,y):a,(x,y+d):stale},initial=dim)==(dim,28)
+                assert run(ops,w,h,x,y,{(x+d,y):a},initial=dim)==(dim,0)
+                assert run(ops,w,h,x,y,{(x+d,y):a,(x,y+d):stale},initial=dim)==(dim,0)
         print(w,h,'OK')

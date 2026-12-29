@@ -56,6 +56,20 @@ final class PadSymbols {
         p.setShader(new LinearGradient(16,12,170,178,new int[]{LIGHT,0xff7a5431,LIGHT,0xff8b633a},null,Shader.TileMode.CLAMP));
         c.drawCircle(96,96,92,p);
         switch(key){
+        case "l3":
+            // Runner leaning forward, with two motion trails.
+            path("M33 76 H62 M26 93 H51 M39 110 H56",ICE,5);
+            path("M101 62 L79 100 L111 114 L101 151 M82 99 L61 130 L35 128 M101 62 L73 57 L57 70 M98 69 L122 89 L149 73",0xff845629,19);
+            path("M101 62 L79 100 L111 114 L101 151 M82 99 L61 130 L35 128 M101 62 L73 57 L57 70 M98 69 L122 89 L149 73",GOLD,12);
+            path("M100 63 L83 95",LIGHT,9);
+            p.setStyle(Paint.Style.FILL);p.setColor(LIGHT);c.drawCircle(119,43,14,p);
+            break;
+        case "r3":
+            // Four lock brackets around a target diamond.
+            path("M42 75 V52 L52 42 H75 M117 42 H140 L150 52 V75 M150 117 V140 L140 150 H117 M75 150 H52 L42 140 V117",LIGHT,8);
+            path("M96 53 L134 96 L96 139 L58 96 Z",GOLD,5);
+            path("M96 77 L112 96 L96 115 L80 96 Z",ICE,0);
+            break;
         case "r1": axe(false); break;
         case "triangle": axe(true); break;
         case "square":

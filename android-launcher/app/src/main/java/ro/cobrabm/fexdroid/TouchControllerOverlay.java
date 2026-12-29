@@ -19,13 +19,13 @@ final class TouchControllerOverlay extends View {
     private static final String[] NAMES={
         "l2","l1","touchpad","options","r1","r2",
         "up","left","right","down","triangle","circle","cross","square",
-        "leftstick","l3","r3","rightstick","rage"
+        "leftstick","l3","r3","rightstick"
     };
     private static final float[][] DEFAULT={
         {87,105},{213,105},{640,105},{773,105},{1067,105},{1193,105},
         {160,395},{90,465},{230,465},{160,535},
         {1120,405},{1190,475},{1120,545},{1050,475},
-        {320,612},{420,614},{860,614},{960,612},{640,637}
+        {320,612},{944,464},{860,614},{960,612}
     };
     private final PadBridge pad;
     private final SharedPreferences preferences;
@@ -79,7 +79,7 @@ final class TouchControllerOverlay extends View {
             PointF p=center(name);
             float dx=Math.abs(x-p.x),dy=Math.abs(y-p.y);
             boolean inside=rectangle(name) ? dx<(name.equals("touchpad") ? 72 : 62) && dy<38
-                    : distance(x,y,p)<(stick(name) ? 70 : name.equals("rage") ? 51 : name.equals("l3") || name.equals("r3") ? 39 : 48);
+                    : distance(x,y,p)<(stick(name) ? 70 : name.equals("l3") || name.equals("r3") ? 39 : 48);
             if (inside && distance(x,y,p)<best) { best=distance(x,y,p); winner=name; }
         }
         return winner;
@@ -110,9 +110,7 @@ final class TouchControllerOverlay extends View {
                 ry=axis(Math.max(-1f,Math.min(1f,(p.y-c.y)/56f)));
             } else if (control.equals("l2")) { l2=255; pressed.add(control); }
             else if (control.equals("r2")) { r2=255; pressed.add(control); }
-            else if (control.equals("rage")) {
-                pressed.add("l3"); pressed.add("r3");
-            } else if (control.equals("touchpad")) pressed.add("touchpad_right"); /* 右侧点击:打开游戏暂停菜单,进而可进存档列表 */
+            else if (control.equals("touchpad")) pressed.add("touchpad_right"); /* 右侧点击:打开游戏暂停菜单,进而可进存档列表 */
             else if (control.equals("mouse")) {
                 if (!mouse) XInput.moveTo(Math.max(0,Math.min(1279,Math.round(p.x))),
                                           Math.max(0,Math.min(719,Math.round(p.y))));
@@ -186,15 +184,27 @@ final class TouchControllerOverlay extends View {
     }
 
     private static final int GOLD=0xffe5c28b, ICE=0xffa6e3f2;
+    private final android.graphics.Bitmap runIcon=PadSymbols.make("l3"), lockIcon=PadSymbols.make("r3");
+    private final android.graphics.RectF iconRect=new android.graphics.RectF();
     private void circle(Canvas c,String name,float r,String label,int accent) {
         PointF p=center(name);
+        if(name.equals("l3") || name.equals("r3")){
+            iconRect.set(p.x-r,p.y-r,p.x+r,p.y+r);
+            paint.setAlpha(pressed.contains(name)||name.equals(dragged)?255:192);
+            paint.setFilterBitmap(true);
+            c.drawBitmap(name.equals("l3")?runIcon:lockIcon,null,iconRect,paint);
+            paint.setStyle(Paint.Style.FILL);paint.setTextAlign(Paint.Align.CENTER);
+            paint.setTextSize(15);paint.setColor(ICE);
+            c.drawText(label,p.x,p.y+r+15,paint);
+            return;
+        }
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(name.equals(dragged) ? 0xdd39576a : (name.equals("rage") ? pressed.contains("l3") && pressed.contains("r3") : pressed.contains(name)) ? (name.equals("rage") ? 0xdd882d1c : 0xda225975) : 0x8612222c);
+        paint.setColor(name.equals(dragged) ? 0xdd39576a : pressed.contains(name) ? 0xda225975 : 0x8612222c);
         c.drawCircle(p.x,p.y,r,paint);
         paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(3); paint.setColor(accent);
         c.drawCircle(p.x,p.y,r,paint);
         paint.setStyle(Paint.Style.FILL); paint.setTypeface(Typeface.DEFAULT_BOLD);
-        paint.setTextSize(name.equals("rage") ? 17 : r<30 ? 19 : 33); paint.setTextAlign(Paint.Align.CENTER);
+        paint.setTextSize(r<30 ? 19 : 33); paint.setTextAlign(Paint.Align.CENTER);
         c.drawText(label,p.x,p.y-(paint.ascent()+paint.descent())/2,paint);
     }
     private void rectangle(Canvas c,String name,float width,String label) {
@@ -247,7 +257,7 @@ final class TouchControllerOverlay extends View {
         circle(c,"cross",39,"×",GOLD); circle(c,"square",39,"□",GOLD);
         drawStick(c,"leftstick"); drawStick(c,"rightstick");
         circle(c,"l3",29,"L3",ICE); circle(c,"r3",29,"R3",ICE);
-        circle(c,"rage",42,"L3+R3",GOLD);
+
         if (editing) {
             paint.setStyle(Paint.Style.FILL); paint.setColor(0xcc15171d);
             c.drawRoundRect(548,9,732,62,13,13,paint);

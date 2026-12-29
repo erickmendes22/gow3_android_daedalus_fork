@@ -376,14 +376,13 @@ inline bool sky95(std::vector<W>& code) {
     auto component=[&](W v,W c) { return emit(81,8,{v,c}); };
     auto both=[&](W a,W b) { return emit(167,3,{a,b}); };
     const W zero=31, dark=real(.01f), farZ=real(9000.f);
-    const W z=component(490,3), g=component(490,1);
+    const W z=component(490,3);
     // A stale tile can carry a distant surface, even where the guest
     // material buffer contains no surface. Its colour need not be black.
     const W mismatch=both(emit(186,3,{z,zero}),emit(184,3,{z,farZ}));
-    // Far depth alone is ambiguous. Require corroboration from at least
-    // two bright, far neighbours locally. Never chase a distant light.
-    const W dimFar=both(emit(186,3,{z,farZ}),emit(184,3,{g,real(.04f)}));
-    const W candidate=emit(166,3,{mismatch,dimFar});
+    // Valid distant sky may be dark. Replacing it from bright rings produces
+    // rectangular discontinuities as donors cross the brightness cutoff.
+    const W candidate=mismatch;
     const W check=next++,repair=next++,finish=next++,join=next++;
     ops.insert(ops.end(),{(3u<<16)|247,join,0,(4u<<16)|250,candidate,check,join,
                           (2u<<16)|248,check});
@@ -413,9 +412,7 @@ inline bool sky95(std::vector<W>& code) {
     const W width=literal(10,w),height=literal(10,h);
     const W one=real(1.f),negFar=real(-9000.f);
     const W black=emit(80,20,{zero,zero,zero,zero});
-    const W doubleG=emit(129,8,{g,g});
-    const W threshold=emit(169,8,{dimFar,emit(129,8,{doubleG,real(.02f)}),dark});
-    const W minimum=emit(169,8,{dimFar,one,zero});
+    const W threshold=dark, minimum=zero;
     W result=490, predecessor=repair, found=0;
     for (unsigned radius : {1u,2u,4u,8u}) {
         W more=0,merge=0;
@@ -479,7 +476,7 @@ inline bool sky95(std::vector<W>& code) {
     out.insert(out.begin()+fn,constants.begin(),constants.end());
     out[3]=next;
     code.swap(out);
-    std::fprintf(stderr,"GOW95 sky depth recovery shader=a78f6982 rings=4 rev=150\n");
+    std::fprintf(stderr,"GOW95 sky depth recovery shader=a78f6982 rings=4 rev=151\n");
     return true;
 }
 inline bool useSky95(uint64_t id) {
