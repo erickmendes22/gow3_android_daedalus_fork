@@ -117,6 +117,9 @@ final class TouchControllerOverlay extends View {
                 if (!mouse) XInput.moveTo(Math.max(0,Math.min(1279,Math.round(p.x))),
                                           Math.max(0,Math.min(719,Math.round(p.y))));
                 mouse=true;
+            } else if ((control.equals("square") || control.equals("triangle")) &&
+                       preferences.getBoolean("swap_square_triangle",false)) {
+                pressed.add(control.equals("square") ? "triangle" : "square");
             } else pressed.add(control);
         }
         if (mouse!=mouseDown) { XInput.button(1,mouse); mouseDown=mouse; }
@@ -182,20 +185,7 @@ final class TouchControllerOverlay extends View {
         publish(); return true;
     }
 
-    private static final float[] AIM={-14,0,-6,0,6,0,14,0,0,-14,0,-6,0,6,0,14,-2,0,2,0,-8,-5,-5,-8,5,-8,8,-5,-8,5,-5,8,5,8,8,5};
-    private static final float[] GUARD={0,-13,11,-8,11,-8,9,4,9,4,0,13,0,13,-9,4,-9,4,-11,-8,-11,-8,0,-13,0,-12,0,12,-9,-5,0,0,0,0,9,-5};
-    private static final float[] AXE={-10,12,7,-12,-1,-8,5,-9,5,-9,12,-6,12,-6,13,0,13,0,8,6,8,6,4,2,4,2,3,-3,3,-3,-2,-5,-2,-5,-1,-8};
-    private static final float[] HEAVY={-10,12,7,-12,-1,-8,5,-9,5,-9,12,-6,12,-6,13,0,13,0,8,6,8,6,4,2,4,2,3,-3,3,-3,-2,-5,-2,-5,-1,-8,-14,3,-7,-7,-9,3,-6,-1};
-    private static final float[] FURY={0,8,-13,-5,-13,-5,-10,-15,-10,-15,0,-6,0,-6,10,-15,10,-15,13,-5,13,-5,0,8,0,8,0,14,-5,0,0,-14,0,-14,5,0};
-
-    private void symbol(Canvas c,float[] lines,float x,float y,int color) {
-        c.save(); c.translate(x,y);
-        paint.setColor(color); paint.setStrokeWidth(2.4f);
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        c.drawLines(lines,paint);
-        paint.setStrokeCap(Paint.Cap.BUTT);
-        c.restore();
-    }
+    private static final int GOLD=0xffe5c28b, ICE=0xffa6e3f2;
     private void circle(Canvas c,String name,float r,String label,int accent) {
         PointF p=center(name);
         paint.setStyle(Paint.Style.FILL);
@@ -204,10 +194,10 @@ final class TouchControllerOverlay extends View {
         paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(3); paint.setColor(accent);
         c.drawCircle(p.x,p.y,r,paint);
         paint.setStyle(Paint.Style.FILL); paint.setTypeface(Typeface.DEFAULT_BOLD);
-        paint.setTextSize(r<30 ? 19 : 33); paint.setTextAlign(Paint.Align.CENTER);
+        paint.setTextSize(name.equals("rage") ? 17 : r<30 ? 19 : 33); paint.setTextAlign(Paint.Align.CENTER);
         c.drawText(label,p.x,p.y-(paint.ascent()+paint.descent())/2,paint);
     }
-    private void rectangle(Canvas c,String name,float width,String label,float[] icon) {
+    private void rectangle(Canvas c,String name,float width,String label) {
         PointF p=center(name);
         // The touchpad button presses "touchpad_right" (right-side click, opens the pause menu),
         // not "touchpad", so highlight it from that signal too.
@@ -216,18 +206,17 @@ final class TouchControllerOverlay extends View {
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(name.equals(dragged) ? 0xdd39576a : lit ? 0xda225975 : 0x8612222c);
         c.drawRoundRect(p.x-width/2,p.y-27,p.x+width/2,p.y+27,10,10,paint);
-        paint.setStyle(Paint.Style.STROKE); paint.setColor(icon==null ? 0xffdfc28c : 0xffafe7f2); paint.setStrokeWidth(2);
+        paint.setStyle(Paint.Style.STROKE); paint.setColor(GOLD); paint.setStrokeWidth(2);
         c.drawRoundRect(p.x-width/2,p.y-27,p.x+width/2,p.y+27,10,10,paint);
         paint.setStyle(Paint.Style.FILL); paint.setTypeface(Typeface.DEFAULT_BOLD);
         paint.setTextSize(19); paint.setTextAlign(Paint.Align.CENTER);
-        c.drawText(label,p.x+(icon==null ? 0 : 18),p.y-(paint.ascent()+paint.descent())/2,paint);
-        if (icon!=null) symbol(c,icon,p.x-18,p.y,0xffafe7f2);
+        c.drawText(label,p.x,p.y-(paint.ascent()+paint.descent())/2,paint);
     }
     private void drawStick(Canvas c,String name) {
         PointF center=center(name);
         paint.setStyle(Paint.Style.FILL); paint.setColor(name.equals(dragged) ? 0xdd39576a : 0x8612222c);
         c.drawCircle(center.x,center.y,57,paint);
-        paint.setStyle(Paint.Style.STROKE); paint.setColor(0xffc2dedf); paint.setStrokeWidth(3);
+        paint.setStyle(Paint.Style.STROKE); paint.setColor(ICE); paint.setStrokeWidth(3);
         c.drawCircle(center.x,center.y,57,paint);
         float knobX=center.x,knobY=center.y;
         for (int i=0;i<controls.size();i++) {
@@ -249,25 +238,20 @@ final class TouchControllerOverlay extends View {
     }
     @Override protected void onDraw(Canvas c) {
         super.onDraw(c); c.save(); c.translate(offsetX(),offsetY()); c.scale(scale(),scale());
-        rectangle(c,"l2",108,"L2",AIM); rectangle(c,"l1",108,"L1",GUARD);
-        rectangle(c,"r1",108,"R1",AXE); rectangle(c,"r2",108,"R2",HEAVY);
-        rectangle(c,"touchpad",126,"TOUCH",null); rectangle(c,"options",108,"OPTIONS",null);
-        circle(c,"up",39,"▲",0xffdfc28c); circle(c,"left",39,"◀",0xffdfc28c);
-        circle(c,"right",39,"▶",0xffdfc28c); circle(c,"down",39,"▼",0xffdfc28c);
-        circle(c,"triangle",39,"△",0xff83cdaa); circle(c,"circle",39,"○",0xffe38288);
-        circle(c,"cross",39,"×",0xff88aaff); circle(c,"square",39,"□",0xffd6a0ce);
+        rectangle(c,"l2",108,"L2"); rectangle(c,"l1",108,"L1");
+        rectangle(c,"r1",108,"R1"); rectangle(c,"r2",108,"R2");
+        rectangle(c,"touchpad",126,"TOUCH"); rectangle(c,"options",108,"OPTIONS");
+        circle(c,"up",39,"▲",GOLD); circle(c,"left",39,"◀",GOLD);
+        circle(c,"right",39,"▶",GOLD); circle(c,"down",39,"▼",GOLD);
+        circle(c,"triangle",39,"△",GOLD); circle(c,"circle",39,"○",GOLD);
+        circle(c,"cross",39,"×",GOLD); circle(c,"square",39,"□",GOLD);
         drawStick(c,"leftstick"); drawStick(c,"rightstick");
-        circle(c,"l3",29,"L3",0xffc2dedf); circle(c,"r3",29,"R3",0xffc2dedf);
-        PointF rage=center("rage");
-        int fire=0xffff966c;
-        circle(c,"rage",42,"",fire);
-        symbol(c,FURY,rage.x,rage.y-8,fire);
-        paint.setTextSize(13);
-        c.drawText("L3+R3",rage.x,rage.y+23,paint);
+        circle(c,"l3",29,"L3",ICE); circle(c,"r3",29,"R3",ICE);
+        circle(c,"rage",42,"L3+R3",GOLD);
         if (editing) {
             paint.setStyle(Paint.Style.FILL); paint.setColor(0xcc15171d);
             c.drawRoundRect(548,9,732,62,13,13,paint);
-            paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(2); paint.setColor(0xffdfc28c);
+            paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(2); paint.setColor(GOLD);
             c.drawRoundRect(548,9,732,62,13,13,paint);
             paint.setStyle(Paint.Style.FILL); paint.setTextSize(20);
             paint.setTextAlign(Paint.Align.CENTER);

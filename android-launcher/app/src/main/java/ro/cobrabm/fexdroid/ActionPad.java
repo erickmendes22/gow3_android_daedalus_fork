@@ -10,15 +10,15 @@ import java.util.LinkedHashSet;
 /** Coordinates from the 1280 x 576 action layout, scaled independently of render size. */
 final class ActionPad extends View {
     private static final String[] KEYS={"l1","l2","touchpad","options","r1","r2","dpad",
-        "leftstick","rage","rightstick","square","triangle","circle","cross"};
-    private static final String[] LABEL={"L1","L2","","","R1","R2","","","L3 + R3","","□","△","○","×"};
+        "leftstick","rage","rightstick","square","triangle","circle","cross","l3","r3"};
+    private static final String[] LABEL={"L1","L2","","","R1","R2","","","L3 + R3","","□","△","○","×","L3","R3"};
     private static final int[] ART={R.drawable.pad_l1,R.drawable.pad_l2,0,
         R.drawable.pad_options,0,R.drawable.pad_r2,R.drawable.pad_dpad,
         R.drawable.pad_leftstick,R.drawable.pad_rage,R.drawable.pad_rightstick,0,
-        0,R.drawable.pad_circle,R.drawable.pad_cross};
+        0,R.drawable.pad_circle,R.drawable.pad_cross,0,0};
     private static final int[][] POS={{134,106,48},{288,106,48},{548,83,36},{640,83,36},
         {1008,150,48},{1164,150,54},{364,267,64},{179,449,76},{640,488,50},{890,404,72},
-        {1064,303,47},{1198,343,47},{1064,492,47},{1198,492,53}};
+        {1064,303,47},{1198,343,47},{1064,492,47},{1198,492,53},{328,447,34},{748,405,34}};
     private final Bitmap[] images=new Bitmap[KEYS.length];
     private final float[] x=new float[KEYS.length], y=x.clone(), size=x.clone();
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
@@ -35,7 +35,10 @@ final class ActionPad extends View {
     private Runnable done;
     ActionPad(Context c,PadBridge p){
         super(c); pad=p; prefs=c.getSharedPreferences("gow3",0);
-        for(int i=0;i<KEYS.length;i++) images[i]=ART[i]==0?PadSymbols.make(KEYS[i]):BitmapFactory.decodeResource(getResources(),ART[i]);
+        for(int i=0;i<KEYS.length;i++) {
+            if (KEYS[i].equals("l3") || KEYS[i].equals("r3")) continue;
+            images[i]=ART[i]==0?PadSymbols.make(KEYS[i]):BitmapFactory.decodeResource(getResources(),ART[i]);
+        }
         paint.setTypeface(Typeface.DEFAULT_BOLD); paint.setTextAlign(Paint.Align.CENTER);
         load();
     }
@@ -137,6 +140,18 @@ final class ActionPad extends View {
             for(int j=0;j<fingers.size();j++)if(fingers.valueAt(j).key==i)f=fingers.valueAt(j);
             rect.set(a-r,b-r,a+r,b+r);
             paint.setColor(0xffffefcb);paint.setAlpha(f!=null||editing?255:alpha);
+            if (KEYS[i].equals("l3") || KEYS[i].equals("r3")) {
+                int opacity=f!=null||editing?255:alpha;
+                paint.setColor(f==null?0xff12222c:0xff225975);
+                paint.setAlpha(opacity*3/4);
+                c.drawCircle(a,b,r,paint);
+                paint.setColor(0xffe5c28b);paint.setAlpha(opacity);
+                paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(2*scale);
+                c.drawCircle(a,b,r,paint);
+                paint.setStyle(Paint.Style.FILL);paint.setTextSize(.62f*r);
+                c.drawText(LABEL[i],a,b-(paint.ascent()+paint.descent())/2,paint);
+                continue;
+            }
             c.drawBitmap(images[i],null,rect,paint);
             paint.setTextSize(15*scale);c.drawText(LABEL[i],a,b+r+17*scale,paint);
             if(f!=null&&KEYS[i].endsWith("stick")){

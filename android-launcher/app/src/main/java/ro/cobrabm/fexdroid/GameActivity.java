@@ -83,7 +83,7 @@ public final class GameActivity extends Activity {
         boolean old;
         ControllerHost() {
             super(GameActivity.this);
-            choose(getSharedPreferences("gow3",MODE_PRIVATE).getBoolean("classic18",!bionicRuntime()));
+            choose(getSharedPreferences("gow3",MODE_PRIVATE).getBoolean("classic18",true));
         }
         void choose(boolean value){
             if (getChildCount()==0 || old!=value) {
@@ -370,10 +370,10 @@ public final class GameActivity extends Activity {
 
         controlsPage=subPage("Controls");
         menuItem("ic_gamepad","Controller style",null,()->{
-            String[] names={UiText.get(this,"Action"),UiText.get(this,"Classic")};
-            NordicPanel.choose(this,UiText.get(this,"Controller style"),names,controllerOverlay.old?1:0,index->{
-                getSharedPreferences("gow3",MODE_PRIVATE).edit().putBoolean("classic18",index==1).apply();
-                controllerOverlay.choose(index==1);closeDrawer();
+            String[] names={UiText.get(this,"Classic"),UiText.get(this,"Action")};
+            NordicPanel.choose(this,UiText.get(this,"Controller style"),names,controllerOverlay.old?0:1,index->{
+                getSharedPreferences("gow3",MODE_PRIVATE).edit().putBoolean("classic18",index==0).apply();
+                controllerOverlay.choose(index==0);closeDrawer();
             });
         });
         menuItem("ic_tune","Transparency",null,this::transparency);
