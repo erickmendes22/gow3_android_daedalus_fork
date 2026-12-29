@@ -4006,7 +4006,8 @@ void Rasterizer::UpdateDynamicState(const GraphicsPipeline* pipeline, const bool
 
     auto& dynamic_state = scheduler.GetDynamicState();
 #ifdef __ANDROID__
-    // The procedural background has no texture reads or discard. Its full-screen
+    const auto& regs = Regs();
+    // The background samples a texture and has no discard. Its full-screen
     // triangle writes z=0. Restrict the replacement to the far plane of the
     // scene, never a shadow map, UI surface or another stencil-only pass.
     if (db_desc.first && cb_descs[0].first && cb_descs[1].first &&
