@@ -1,6 +1,10 @@
 package com.gow3.android.feature.about
 
 import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.res.painterResource
+import com.gow3.android.ui.components.ActionButton
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -45,13 +49,35 @@ import com.gow3.android.ui.components.ScreenColumn
 internal fun AboutScreen() {
     val context = LocalContext.current
     ScreenColumn {
-        Text(stringResource(R.string.about_title), color = LauncherColors.textPrimary, fontFamily = FontFamily.Serif, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Text(stringResource(R.string.about_version_fmt, context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""), color = LauncherColors.gold, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        Text(stringResource(R.string.about_description), color = LauncherColors.textMuted, fontSize = 13.sp, lineHeight = 19.sp)
-        Spacer(Modifier.height(8.dp))
-        ContactCard()
+        val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Image(painterResource(R.drawable.gow2018_cover), null,
+                Modifier.size(92.dp).clip(RoundedCornerShape(10.dp)))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text("DAEDALUS", color = LauncherColors.gold, fontSize = 11.sp, letterSpacing = 2.sp)
+                Text(stringResource(R.string.about_title), color = LauncherColors.textPrimary,
+                    fontFamily = FontFamily.Serif, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.about_version_fmt, version), color = LauncherColors.gold,
+                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        Text(stringResource(R.string.about_description), color = LauncherColors.textPrimary, fontSize = 14.sp, lineHeight = 21.sp)
+        Text(stringResource(R.string.nordic_credit), color = LauncherColors.gold, fontSize = 12.sp)
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(LauncherColors.surface)
+            .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = .55f)), RoundedCornerShape(14.dp))
+            .padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(stringResource(R.string.support_title), color = LauncherColors.gold, fontFamily = FontFamily.Serif,
+                fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.support_note), color = LauncherColors.textPrimary, fontSize = 13.sp, lineHeight = 19.sp)
+            ActionButton(stringResource(R.string.donate_label), true, onClick = { openDonation(context) })
+        }
         GitHubCard()
-        Text(stringResource(R.string.nordic_credit), color=LauncherColors.gold)
+        Text(stringResource(R.string.credits_label), color = LauncherColors.gold, fontFamily = FontFamily.Serif,
+            fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text("zFitness · shadPS4 · Mesa Turnip · StevenMXZ", color = LauncherColors.textPrimary,
+            fontSize = 13.sp, lineHeight = 19.sp)
+        ContactCard()
     }
 }
 

@@ -43,5 +43,3 @@ if [[ -n ${GOW3_BIONIC_DRIVER_ZIP:-} ]]; then args=(--archive "$GOW3_BIONIC_DRIV
 manifest_args=()
 if [[ -n ${GOW3_BIONIC_DRIVER_MANIFEST:-} ]]; then manifest_args=(--manifest "$GOW3_BIONIC_DRIVER_MANIFEST"); fi
 python3 tools/android/bionic/stage_driver.py "${manifest_args[@]}" "${args[@]}" --output "$out/drivers/gen8"
-
-python3 tools/android/bionic/stage_driver.py --manifest tools/android/bionic/driver-adreno7xx.json --output "$out/drivers/adreno7xx"

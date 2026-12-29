@@ -118,3 +118,13 @@ private fun openGitHub(context: android.content.Context, url: String): Boolean =
             .show()
         false
     }
+
+internal fun openDonation(context: android.content.Context) {
+    android.app.AlertDialog.Builder(context)
+        .setTitle(R.string.donate_channel)
+        .setMessage(R.string.donate_help)
+        .setNegativeButton(android.R.string.cancel, null)
+        .setPositiveButton(R.string.contact_open) { _, _ ->
+            openGitHub(context, "https://www.youtube.com/@daedalusemulator")
+        }.show()
+}

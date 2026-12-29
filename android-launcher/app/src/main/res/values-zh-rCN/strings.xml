@@ -70,9 +70,9 @@
     <!-- 帧生成卡片 -->
 
     <!-- About 页 -->
-    <string name="about_title">God of War (2018) Android</string>
+    <string name="about_title">God of War (2018)</string>
     <string name="about_version_fmt">版本 %1$s</string>
-    <string name="about_description">由 erickmendes22 维护的《战神》(2018) Android 版。基于 zFitness 及贡献者的项目。</string>
+    <string name="about_description">Daedalus 独立移植的 Android 版本，在 ARM64 设备上本地运行，使用 Vulkan 渲染。请使用自己的游戏文件。</string>
     <string name="about_third_party_licenses">第三方许可</string>
     <string name="language_setting">启动器语言</string>
     <string name="language_follow_system">跟随系统</string>
@@ -169,7 +169,7 @@
     <string name="nav_files">文件</string>
     <string name="graphics_title">图形</string>
     <string name="custom_vulkan">自定义驱动</string>
-    <string name="auto_driver_label">Turnip God of War · 按 GPU 自动选择</string>
+    <string name="auto_driver_label">自动</string>
     <string name="warm_title">预编译着色器</string>
     <string name="warm_note">启动前准备管线</string>
     <string name="language_es">Español</string>
@@ -200,4 +200,13 @@
     <string name="driver_confirm_all">移除全部导入的驱动程序（%1$d）？</string>
     <string name="driver_kept">保留内置驱动程序。移除当前驱动后将恢复自动选择。</string>
     <string name="driver_remove_failed">部分驱动程序未能移除，请检查列表并重试。</string>
+    <string name="gpu_driver_auto">自动</string>
+    <string name="gpu_driver_bundled">Turnip · Adreno</string>
+    <string name="driver_policy">Adreno 使用 Turnip。Mali 和 Exynos 使用系统驱动。</string>
+    <string name="support_title">支持开发</string>
+    <string name="support_note">自愿捐款用于兼容性测试。</string>
+    <string name="donate_label">捐赠</string>
+    <string name="donate_channel">支持渠道</string>
+    <string name="donate_help">访问 Daedalus 频道了解如何支持本项目。</string>
+    <string name="credits_label">致谢</string>
 </resources>

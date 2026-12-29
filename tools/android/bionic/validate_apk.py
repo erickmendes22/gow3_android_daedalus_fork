@@ -46,13 +46,14 @@ def validate_payload(payload, expected_hash):
         if (identity.get('schema'),identity.get('runtime_backend'),identity.get('application_id')) != (
                 1,'bionic','com.daedalus.gow2018'):
             raise ValueError('Wrong Bionic runtime identity')
-        for key, directory in [('driver', 'gen8'), ('adreno7xx_driver', 'adreno7xx')]:
-            spec = identity[key]
-            driver = archive.extractfile('gow3port/arm64/drivers/'+directory+'/'+spec['library']).read()
-            if hashlib.sha256(driver).hexdigest() != spec['library_sha256']:
-                raise ValueError('Bundled driver differs from the exact pinned build: '+directory)
-
-
+        spec = json.loads((Path(__file__).with_name("driver.json")).read_text())
+        if identity["driver"]["library_sha256"] != spec["library_sha256"] or "adreno7xx_driver" in identity:
+            raise ValueError("Unexpected driver manifest")
+        target = "gow3port/arm64/drivers/gen8/" + spec["library"]
+        if [n for n in members if "/drivers/" in n and n.endswith(".so")] != [target]:
+            raise ValueError("Expected one bundled ICD")
+        if hashlib.sha256(archive.extractfile(target).read()).hexdigest() != spec["library_sha256"]:
+            raise ValueError("Wrong Turnip build")
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -61,7 +62,7 @@ def main():
     a=p.parse_args()
     badging=subprocess.check_output([a.aapt,'dump','badging',str(a.apk)],text=True)
     for expected in ["name='com.daedalus.gow2018'","sdkVersion:'30'","targetSdkVersion:'28'",
-                     "native-code: 'arm64-v8a'","versionName='0.1.0-r152-r73-bionic'"]:
+                     "native-code: 'arm64-v8a'","versionName='0.1.0'"]:
         if expected not in badging:raise ValueError('APK identity mismatch: '+expected)
     with zipfile.ZipFile(a.apk) as apk:
         apk.getinfo('lib/arm64-v8a/libgow3present.so')

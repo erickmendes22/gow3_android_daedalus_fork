@@ -47,10 +47,6 @@ internal fun ModsScreen() {
     ScreenColumn {
         Text("Patches", fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, color = colors.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Text(tr("As alterações valem ao iniciar o jogo.", "Changes apply on game launch."), color = colors.textMuted)
-        val driver = ro.cobrabm.fexdroid.GpuDriverManager.selected(context)
-        if (driver != "system") Toggle(tr("VRS seletivo 2×2 (Turnip)", "Selective 2×2 VRS (Turnip)"), ini["gow2018_selective_vrs55"] == "1") {
-            save(mapOf("gow2018_selective_vrs55" to if (it) "1" else "0"))
-        }
         val res = ini["render_resolution"] ?: "720p"
         Text(tr("Qualidade dos modelos", "Model quality"), color = colors.gold, fontWeight = FontWeight.Bold)
         NordicOptions(listOf("0" to tr("Original", "Original"), "1" to tr("Média", "Medium"), "2" to tr("Baixa", "Low"), "3" to tr("Mínima", "Minimum")), (ini["gow2018_model_lod"] ?: "0")) {

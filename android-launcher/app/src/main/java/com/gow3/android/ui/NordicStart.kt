@@ -51,19 +51,15 @@ internal fun NordicStart(busy:Boolean, play:()->Unit, graphics:()->Unit, driver:
     val summary=output+(if(quality=="off") "" else " · GSR2")+" · "+(ini["fps_limit"]?:"60")+" FPS"
     val colors=LauncherColors
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.backgroundBottom)){
-        val hero=maxOf(375.dp,maxHeight-207.dp)
+        val hero=maxOf(390.dp,minOf(maxWidth+85.dp,maxHeight-207.dp))
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),horizontalAlignment=Alignment.CenterHorizontally){
             Box(Modifier.fillMaxWidth().height(hero)){
-                Image(painterResource(R.drawable.nordic_cover),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop,alignment=Alignment.TopCenter)
+                Image(painterResource(R.drawable.gow2018_cover),null,Modifier.fillMaxSize().padding(top=42.dp,bottom=54.dp),contentScale=ContentScale.Fit,alignment=Alignment.TopCenter)
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x44051420),Color.Transparent,Color.Transparent,colors.backgroundBottom))))
                 Row(Modifier.fillMaxWidth().padding(22.dp),horizontalArrangement=Arrangement.SpaceBetween){
                     Text("◇  DAEDALUS",color=colors.gold,letterSpacing=2.sp,fontSize=13.sp,fontWeight=FontWeight.Bold)
                     Text(context.resources.configuration.locales[0].toLanguageTag().uppercase(),color=Color.White,
                         modifier=Modifier.clickable(onClick=language),fontSize=12.sp)
-                }
-                Column(Modifier.align(Alignment.TopCenter).padding(top=68.dp),horizontalAlignment=Alignment.CenterHorizontally){
-                    Text("GOD OF WAR",color=Color(0xfffaf6eb),fontSize=37.sp,fontFamily=FontFamily.Serif,fontWeight=FontWeight.Bold)
-                    Text("────   2018   ────",color=colors.gold,fontSize=13.sp,letterSpacing=2.sp)
                 }
                 Column(Modifier.align(Alignment.BottomCenter).padding(horizontal=23.dp,vertical=9.dp),horizontalAlignment=Alignment.CenterHorizontally){
                     Text(listOfNotNull(title,summary).joinToString("   ·   "),color=Color.White,fontSize=13.sp,fontWeight=FontWeight.Bold)
@@ -85,7 +81,6 @@ internal fun NordicStart(busy:Boolean, play:()->Unit, graphics:()->Unit, driver:
                 selection.startsWith("custom:")->stringResource(R.string.custom_vulkan)
                 selection=="system"->stringResource(R.string.gpu_driver_system)
                 selection=="gen8"->stringResource(R.string.gpu_driver_bundled)
-                selection=="adreno7xx"->stringResource(R.string.gpu_driver_adreno7xx)
                 selection=="auto"->stringResource(R.string.auto_driver_label)
                 else->selection
             },true,driver)

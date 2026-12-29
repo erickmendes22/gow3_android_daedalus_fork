@@ -31,13 +31,17 @@ with tarfile.open(fileobj=io.BytesIO(native),mode='r:gz') as src,tarfile.open(ou
     dst.add('out/bionic/bin/gow-wad137',arcname='gow3port/arm64/bin/gow-wad137')
     dst.add('scripts/gow_r73.py',arcname='gow3port/scripts/gow_r73.py')
     for entry in src:
+        if (entry.name + '/').startswith('gow3port/arm64/drivers/adreno7xx/'):
+            continue
         data=src.extractfile(entry) if entry.isfile() else None
         if entry.name in files or entry.name=='runtime-manifest.json':
             if entry.name in files:
                 raw=Path(files.pop(entry.name)).read_bytes()
             else:
                 info=json.load(data)
-                info.update(version='0.1.0-r152-r73-bionic',runtime_name='daedalus-gow2018-bionic-0.1.0-r152-r73')
+                info.pop('adreno7xx_driver',None)
+                info['driver']=json.loads(Path('tools/android/bionic/driver.json').read_text())
+                info.update(version='0.1.0',runtime_name='daedalus-gow2018-bionic-0.1.0')
                 raw=(json.dumps(info,indent=2)+'\n').encode()
             entry.size=len(raw)
             data=io.BytesIO(raw)

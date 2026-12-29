@@ -11,9 +11,9 @@ class Gow2018R72Tests(unittest.TestCase):
         gradle = (ROOT / "android-launcher/app/build.gradle.kts").read_text()
         launcher = (ROOT / "tools/android/bionic/run-bionic.sh").read_text()
         driver = json.loads((ROOT / "tools/android/bionic/driver.json").read_text())
-        self.assertIn("versionCode = 2016204", gradle)
-        self.assertIn('versionName = "0.1.0-r152-r73-bionic"', gradle)
-        self.assertIn("renderer=R152-r73", launcher)
+        self.assertIn("versionCode = 2016205", gradle)
+        self.assertIn('versionName = "0.1.0"', gradle)
+        self.assertIn("renderer=0.1.0", launcher)
         self.assertIn('GOW3_PIPE_SPIN_US="${GOW3_PIPE_SPIN_US:-5}"', launcher)
         self.assertEqual(driver["id"], "turnip-v41-gow2018-r73-135")
         self.assertEqual(driver["archive_sha256"],
@@ -47,7 +47,8 @@ class Gow2018R72Tests(unittest.TestCase):
         self.assertIn("(selected_pair || extra56) && key.num_color_attachments == 5", patch)
         self.assertIn("vk::Format::eD32SfloatS8Uint", patch)
         self.assertNotIn("R69", patch)
-        self.assertIn("export GOW2018_EXPAND56=1", launcher)
+        self.assertNotIn("GOW2018_EXPAND56=1", launcher)
+        self.assertIn("unset GOW2018_SELECTIVE_VRS55 GOW2018_EXPAND56", launcher)
 
     def test_workflow_compiles_thread_trace_test_and_uses_r73(self):
         workflow = (ROOT / ".github/workflows/bionic-apk.yml").read_text()

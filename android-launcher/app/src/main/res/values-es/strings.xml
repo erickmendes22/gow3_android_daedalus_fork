@@ -9,7 +9,7 @@
     <string name="launch_button">JUGAR</string>
     <string name="graphics_title">Gráficos</string>
     <string name="custom_vulkan">Controlador personalizado</string>
-    <string name="auto_driver_label">Turnip God of War · Automático por GPU</string>
+    <string name="auto_driver_label">Automático</string>
     <string name="warm_title">Precompilar shaders</string>
     <string name="warm_note">Preparar pipelines antes de jugar</string>
     <string name="language_es">Español</string>
@@ -49,9 +49,9 @@
     <string name="change_button">CAMBIAR</string>
     <string name="log_export">Exportar registros</string>
     <string name="view_logs">Ver registros</string>
-    <string name="about_description">Versión de Daedalus para Android mantenida por erickmendes22. Proyecto base de zFitness y colaboradores.</string>
+    <string name="about_description">Adaptación independiente de Daedalus para Android. El juego se ejecuta localmente en ARM64 con gráficos Vulkan. Usa los archivos de tu propia copia del juego.</string>
     <string name="gpu_driver_title">Controlador Vulkan</string>
-    <string name="gpu_driver_auto">Turnip God of War · Automático por GPU</string>
+    <string name="gpu_driver_auto">Automático</string>
     <string name="gpu_driver_system">Controlador del sistema</string>
     <string name="gpu_driver_import">Importar controlador</string>
     <string name="gpu_driver_error">Error del controlador</string>
@@ -73,4 +73,13 @@
     <string name="driver_confirm_all">¿Eliminar todos los controladores importados (%1$d)?</string>
     <string name="driver_kept">El controlador integrado se conserva. Al eliminar el activo, se restablece la selección automática.</string>
     <string name="driver_remove_failed">No se pudo completar la eliminación. Revisa la lista e inténtalo de nuevo.</string>
+    <string name="about_title">God of War (2018)</string>
+    <string name="gpu_driver_bundled">Turnip · Adreno</string>
+    <string name="driver_policy">Turnip en Adreno. Mali y Exynos usan el controlador del sistema.</string>
+    <string name="support_title">Apoya el desarrollo</string>
+    <string name="support_note">Las aportaciones voluntarias ayudan a probar la compatibilidad.</string>
+    <string name="donate_label">Donar</string>
+    <string name="donate_channel">Canal de apoyo</string>
+    <string name="donate_help">Consulta el canal de Daedalus para saber cómo apoyar el proyecto.</string>
+    <string name="credits_label">Créditos</string>
 </resources>

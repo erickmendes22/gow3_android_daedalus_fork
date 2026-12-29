@@ -53,7 +53,6 @@ internal fun GpuDriverCard() {
         "auto" to stringResource(R.string.gpu_driver_auto),
         "system" to stringResource(R.string.gpu_driver_system),
         "gen8" to stringResource(R.string.gpu_driver_bundled),
-        "adreno7xx" to stringResource(R.string.gpu_driver_adreno7xx),
     ) + installed.map { "custom:${it.id}" to "${it.name} (${it.id.take(8)})" }
     val label = choices.firstOrNull { it.first == selected }?.second
         ?: stringResource(R.string.gpu_driver_missing)
@@ -105,6 +104,7 @@ internal fun GpuDriverCard() {
             question = context.getString(R.string.driver_confirm_all, installed.size)
             pending = installed.map { it.id }
         }) { Text(stringResource(R.string.driver_remove_all), color = LauncherColors.gold) }
+        Text(stringResource(R.string.driver_policy), color = LauncherColors.gold, fontSize = 13.sp)
         Text(stringResource(R.string.gpu_driver_hint), color = LauncherColors.textMuted, fontSize = 12.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(enabled = !busy, onClick = {

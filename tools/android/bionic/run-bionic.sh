@@ -91,13 +91,20 @@ case "$resolution" in
 esac
 unset GOW2018_UBWC54 GOW2018_TRAFFIC55 GOW2018_WORK55
 turnip=${GOW3_BIONIC_DRIVER:-auto}
+# A KGSL chip id identifies Adreno. Mali and Xclipse have no KGSL device.
+# gen8 remains the on-disk name to preserve driver and pipeline cache identity.
 case "$turnip" in
- auto) case "$chip" in 0x44??????) turnip=gen8 ;; 0x07??????|0x43020[01]00|0x43030b00|0x43050a01|0x43050b00|0x43051401) turnip=adreno7xx ;; *) turnip=system ;; esac ;;
- gen8|adreno7xx|system|custom) ;;
+ auto|gen8|adreno7xx)
+    case "$chip" in
+        0x0|0x00000000|*[!0-9a-fA-Fx]*) turnip=system ;;
+        0x?*) turnip=gen8 ;;
+        *) turnip=system ;;
+    esac ;;
+ system|custom) ;;
  *) echo "Invalid Bionic driver selection: $turnip" >&2; exit 2 ;;
 esac
 unset VK_DRIVER_FILES VK_ICD_FILENAMES VK_LAYER_PATH GOW3_LSFG LSFG_CONFIG GOW3_LSFG_STATE_FILE GOW3_LSFG_LIB
-if [ "$turnip" = gen8 ] || [ "$turnip" = adreno7xx ]; then
+if [ "$turnip" = gen8 ]; then
  export GOW3_VULKAN_DRIVER="$runtime/drivers/$turnip/libvulkan_freedreno.so"
  [ -f "$GOW3_VULKAN_DRIVER" ] || { echo "Bundled $turnip driver is missing" >&2; exit 2; }
 elif [ "$turnip" = custom ]; then
@@ -288,25 +295,26 @@ export GOW3_FAULT_WINDOW="${GOW3_FAULT_WINDOW:-1024}"
 [ -r "$runtime/parallel/libgow3gpu.so" ] || { echo 'Missing graphics runtime' >&2; exit 2; }
 export LD_LIBRARY_PATH="$runtime/parallel:$LD_LIBRARY_PATH"
 echo "GOW2018 readback: mode=$GOW3_READBACKS linearImages=$GOW3_READBACK_LINEAR asyncFault=$GOW2018_ASYNC_FAULT prefetch=$GOW2018_PREFETCH balanced=$GOW2018_BALANCED lightMask=$GOW2018_LIGHT_MASK hdrPipeline=$GOW2018_HDR_PIPELINE"
-echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=R152-r73 ubo=$GOW3_UBO ib=$GOW2018_IB"
+echo "GOW2018 buffers policy: prefetch=$GOW2018_PREFETCH drawPipe=$GOW3_DRAW_PIPE pipeSpin=${GOW3_PIPE_SPIN_US}us prepWorkers=$GOW3_PREP_WORKERS extraKiB=192 inline=1 renderer=0.1.0 ubo=$GOW3_UBO ib=$GOW2018_IB"
 echo "GOW2018 CPU memory fault window: ${GOW3_FAULT_WINDOW} KiB (scene-calibrated; override for A/B)"
 echo "GOW61 CPU counters: trace=$GOW61_TRACE (set GOW61_TRACE=1 to collect per-draw push/descriptor counts)"
 export GOW2018_FILTER_GEOMETRY=1 GOW3_DEFERRED_READBACK=1 GOW2018_WAIT_SITES=1
 
 echo "GOW2018 effects: filterAlpha=$GOW2018_FILTER_ALPHA filterAdd=$GOW2018_FILTER_ADD geometry=$GOW2018_FILTER_GEOMETRY deferred=$GOW3_DEFERRED_READBACK"
 case "$turnip" in
- gen8|adreno7xx) use_tu=1 ;;
+ gen8) use_tu=1 ;;
  custom) case "$custom" in *libvulkan_freedreno*.so|*turnip*.so) use_tu=1 ;; *) use_tu=0 ;; esac ;;
  *) use_tu=0 ;;
 esac
 export GOW2018_SHADER_TABLES=0
 echo "GOW2018 profile: turnip=$use_tu shaderTables=$GOW2018_SHADER_TABLES readbacks=$GOW3_READBACKS TU_DEBUG=${TU_DEBUG:-unset} orderedSplit=0"
 # Preserve the validated R42 path even when a stale DMA preference exists.
-export GOW3_DIRECT_MEMORY_ACCESS=0 GOW2018_MATERIAL_VRS=0 GOW3_GPU_PROFILE=0
+unset GOW2018_SELECTIVE_VRS55 GOW2018_EXPAND56 GOW2018_MATERIAL_VRS
+export GOW3_DIRECT_MEMORY_ACCESS=0 GOW3_GPU_PROFILE=0
 if [ "$action" = game ]; then
     if [ "$(setting gow2018_gpu_timing)" != 0 ]; then export GOW3_GPU_PROFILE=1; fi
 fi
-echo "GOW2018 GPU tracking: timing=$GOW3_GPU_PROFILE materialVrs=$GOW2018_MATERIAL_VRS dma=$GOW3_DIRECT_MEMORY_ACCESS"
+echo "GOW2018 GPU tracking: timing=$GOW3_GPU_PROFILE dma=$GOW3_DIRECT_MEMORY_ACCESS"
 export GOW3_COPY_GPU_BUFFERS=1
 unset GOW2018_SPV_DIR
 rm -f "$files/diagnostics/r49-shaders/include"
@@ -331,14 +339,6 @@ if [ "$action" = game ] || [ "$action" = precompile ]; then
         export GOW2018_LAYOUT57=1
     fi
     echo "GOW57 schedule=${GOW2018_SCHEDULE57:-0} layout=${GOW2018_LAYOUT57:-0}"
-    # Restore the exact R68-safe expanded pair set; do not add the R69 pairs.
-    export GOW2018_EXPAND56=0
-    export GOW2018_SELECTIVE_VRS55=0
-    if [ "$use_tu" = 1 ] && [ "$(setting gow2018_selective_vrs55)" = 1 ]; then
-        export GOW2018_SELECTIVE_VRS55=1
-        export GOW2018_EXPAND56=1
-    fi
-    echo "GOW56 selective=$GOW2018_SELECTIVE_VRS55 expanded=$GOW2018_EXPAND56 lists720=${GOW2018_UBWC54:-0}"
 fi
 if [ "$action" = game ]; then
     workdir="$files/diagnostics/logs/work55"

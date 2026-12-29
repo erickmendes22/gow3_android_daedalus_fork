@@ -17,6 +17,7 @@ public final class GpuDriverManager {
     private static File root(Context context) { return new File(context.getFilesDir(),"gpu-drivers"); }
     public static String selected(Context context) {
         String saved=context.getSharedPreferences("gow3",Context.MODE_PRIVATE).getString("gpu_driver","auto");
+        if ("adreno7xx".equals(saved)) return "auto";
         // An existing selection of the exact bundled package no longer
         // depends on the removable copy. Keep unrelated explicit choices.
         return "custom:1eca44a476b99fac62eaa96a7122479d845922bed57c23509fa0521e4c81b1ed".equals(saved)
@@ -57,8 +58,7 @@ public final class GpuDriverManager {
         Set<String> targets=new LinkedHashSet<>(ids);
         for (String id:targets) DriverArchive.read(store,id,Build.VERSION.SDK_INT);
         String active=context.getSharedPreferences("gow3",Context.MODE_PRIVATE).getString("gpu_driver","auto");
-        // Commit before unlinking. auto chooses the bundled R73 on Gen8,
-        // while older devices keep the compatible family selected at boot.
+        // Commit before unlinking. Auto selects the bundled driver on Adreno.
         if (active.startsWith("custom:") && targets.contains(active.substring(7)))
             select(context,"auto");
         for (String id:targets) DriverArchive.remove(store,id);

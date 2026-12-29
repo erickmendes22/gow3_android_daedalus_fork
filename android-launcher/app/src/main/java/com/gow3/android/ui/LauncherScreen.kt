@@ -90,7 +90,7 @@ internal fun LauncherScreen(
                     .background(Brush.radialGradient(listOf(LauncherColors.backgroundTop, LauncherColors.backgroundBottom), radius = 950f)),
             )
             if (tab != LauncherTab.HOME || preparing) {
-                Image(painterResource(R.drawable.nordic_cover),null,Modifier.fillMaxSize().alpha(.10f),contentScale=ContentScale.Crop)
+                Image(painterResource(R.drawable.gow2018_cover),null,Modifier.fillMaxSize().alpha(.10f),contentScale=ContentScale.Crop)
             }
             // A tiny invisible surface lets Vulkan rebuild cached pipelines while the
             // launcher stays on screen. It is never routed through GameActivity.

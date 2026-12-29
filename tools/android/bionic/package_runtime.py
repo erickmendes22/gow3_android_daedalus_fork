@@ -33,7 +33,7 @@ def main():
             'lib':['libgow3cpu.so','libgow3gpu.so','libgow3present.so','libc++_shared.so']}.items():
             (runtime/directory).mkdir(parents=True)
             for name in names:shutil.copy2(source/directory/name,runtime/directory/name)
-        shutil.copytree(source/'drivers',runtime/'drivers',ignore=shutil.ignore_patterns('.*'))
+        shutil.copytree(source/'drivers/gen8',runtime/'drivers/gen8',ignore=shutil.ignore_patterns('.*'))
         # Reproducible Android Python install; keep stdlib modules, not build/test/development files.
         python = runtime/'python'
         (python/'bin').mkdir(parents=True)
@@ -71,10 +71,9 @@ def main():
         jni.mkdir(parents=True,exist_ok=True)
         shutil.copy2(runtime/'lib/libgow3present.so',jni/'libgow3present.so')
         manifest={'schema':1,'runtime_backend':'bionic','application_id':'com.daedalus.gow2018',
-                  'java_package':'ro.cobrabm.fexdroid','runtime_name':'daedalus-gow2018-bionic-0.1.0-r152-r73',
-                  'version':'0.1.0-r152-r73-bionic','min_api':30,
-                  'driver':json.loads((ROOT/'tools/android/bionic/driver.json').read_text()),
-                  'adreno7xx_driver':json.loads((ROOT/'tools/android/bionic/driver-adreno7xx.json').read_text())}
+                  'java_package':'ro.cobrabm.fexdroid','runtime_name':'daedalus-gow2018-bionic-0.1.0',
+                  'version':'0.1.0','min_api':30,
+                  'driver':json.loads((ROOT/'tools/android/bionic/driver.json').read_text())}
         (stage/'runtime-manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
         archive=output/'runtime.tar.gz'
         with tarfile.open(archive,'w:gz',compresslevel=6) as tar:

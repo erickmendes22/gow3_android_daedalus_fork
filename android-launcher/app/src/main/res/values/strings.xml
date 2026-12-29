@@ -93,9 +93,9 @@
     <!-- 帧生成卡片 -->
 
     <!-- About 页 -->
-    <string name="about_title">God of War (2018) — Daedalus Fork</string>
+    <string name="about_title">God of War (2018)</string>
     <string name="about_version_fmt">Version %1$s</string>
-    <string name="about_description">Daedalus fork of God of War (2018) for Android, maintained by erickmendes22. Uses an Android/Bionic runtime. Base project: zFitness and contributors.</string>
+    <string name="about_description">An independent Android port by Daedalus. The app runs locally on ARM64 and renders with Vulkan. Supply your own game files.</string>
     <string name="about_third_party_licenses">Third-party licenses</string>
     <string name="language_setting">Launcher language</string>
     <string name="language_follow_system">Follow system</string>
@@ -217,9 +217,9 @@
     <string name="param_option_8x">8×</string>
     <string name="param_option_16x">16×</string>
     <string name="gpu_driver_title">VULKAN DRIVER</string>
-    <string name="gpu_driver_auto">Turnip God of War · Auto by GPU</string>
+    <string name="gpu_driver_auto">Automatic</string>
     <string name="gpu_driver_system">System driver</string>
-    <string name="gpu_driver_bundled">Turnip God of War</string>
+    <string name="gpu_driver_bundled">Turnip · Adreno</string>
     <string name="gpu_driver_import">Import driver ZIP</string>
     <string name="gpu_driver_importing">Importing driver…</string>
     <string name="gpu_driver_hint">Import an Android ARM64 AdrenoTools driver ZIP. Imported drivers are selected automatically. Changes apply the next time the game starts.</string>
@@ -244,7 +244,6 @@
     <string name="patch_particles">Disable Soft Particles</string>
     <string name="patch_save_failed">Could not save patch settings.</string>
     <string name="patch_effect_note">Optional effect patches require a supported 01.35 executable.</string>
-    <string name="gpu_driver_adreno7xx">Turnip 26.3 R6 (Adreno 7xx)</string>
     <string name="param_expand_video_arena">Expand video arena</string>
     <string name="param_desc_expand_video_arena">Increases the game video arena independently of resolution. OFF keeps the original arena and may cause texture errors or crashes, especially at higher resolutions. Requires restart.</string>
     <string name="contact_bionic_label">Android/Bionic runtime</string>
@@ -273,7 +272,7 @@
     <string name="nav_files">FILES</string>
     <string name="graphics_title">Graphics</string>
     <string name="custom_vulkan">Custom driver</string>
-    <string name="auto_driver_label">Turnip God of War · Auto by GPU</string>
+    <string name="auto_driver_label">Automatic</string>
     <string name="warm_title">Precompile shaders</string>
     <string name="warm_note">Prepare pipelines before playing</string>
     <string name="language_es">Español</string>
@@ -293,4 +292,11 @@
     <string name="driver_confirm_all">Remove all imported drivers (%1$d)?</string>
     <string name="driver_kept">The bundled driver will remain. Removing the active driver restores automatic selection.</string>
     <string name="driver_remove_failed">Could not remove every selected driver. Check the list and try again.</string>
+    <string name="driver_policy">Turnip on Adreno. Mali and Exynos use the system driver.</string>
+    <string name="support_title">Support development</string>
+    <string name="support_note">Voluntary contributions support testing and compatibility work.</string>
+    <string name="donate_label">Donate</string>
+    <string name="donate_channel">Support channel</string>
+    <string name="donate_help">Visit the Daedalus channel for information about supporting the project.</string>
+    <string name="credits_label">Credits</string>
 </resources>
