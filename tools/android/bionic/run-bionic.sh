@@ -310,7 +310,7 @@ export GOW2018_SHADER_TABLES=0
 echo "GOW2018 profile: turnip=$use_tu shaderTables=$GOW2018_SHADER_TABLES readbacks=$GOW3_READBACKS TU_DEBUG=${TU_DEBUG:-unset} orderedSplit=0"
 # Preserve the validated R42 path even when a stale DMA preference exists.
 unset GOW2018_SELECTIVE_VRS55 GOW2018_EXPAND56 GOW2018_MATERIAL_VRS
-export GOW3_DIRECT_MEMORY_ACCESS=0 GOW3_GPU_PROFILE=0
+export GOW3_DIRECT_MEMORY_ACCESS=0 GOW2018_MATERIAL_VRS=0 GOW3_GPU_PROFILE=0
 if [ "$action" = game ]; then
     if [ "$(setting gow2018_gpu_timing)" != 0 ]; then export GOW3_GPU_PROFILE=1; fi
 fi

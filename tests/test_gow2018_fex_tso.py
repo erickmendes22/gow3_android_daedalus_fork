@@ -26,14 +26,15 @@ class Gow18FexTsoPolicy(unittest.TestCase):
                        "MemcpySetTSOEnabled", "HalfBarrierTSOEnabled"):
             self.assertEqual(config["Config"][option], "0")
 
-    def test_r73_vrs_requires_explicit_opt_in(self):
+    def test_vrs_removed_even_with_legacy_settings(self):
         launcher = (ROOT / "tools/android/bionic/run-bionic.sh").read_text()
         screen = (ROOT / "android-launcher/app/src/main/java/com/gow3/android/feature/mods/ModsScreen.kt").read_text()
-        self.assertIn("export GOW2018_EXPAND56=0", launcher)
+        self.assertIn("unset GOW2018_SELECTIVE_VRS55 GOW2018_EXPAND56", launcher)
+        self.assertNotIn("GOW2018_SELECTIVE_VRS55=1", launcher)
         defaults = (ROOT / "tools/android/config/gow3-default.ini").read_text()
         self.assertNotIn("gow2018_selective_vrs55=1", defaults)
-        self.assertIn('ini["gow2018_selective_vrs55"] == "1"', screen)
-        self.assertIn('if [ "$use_tu" = 1 ] && [ "$(setting gow2018_selective_vrs55)" = 1 ]; then', launcher)
+        self.assertNotIn("gow2018_selective_vrs55", screen)
+        self.assertNotIn("setting gow2018_selective_vrs55", launcher)
         self.assertNotIn('setting gow2018_expand56', launcher)
         self.assertNotIn("Expand selective VRS", screen)
 
