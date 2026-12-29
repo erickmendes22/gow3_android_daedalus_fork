@@ -177,25 +177,25 @@ index ae3e3e7..d9c85e9 100644
          });
      });
 
-@@ -1173,7 +1183,12 @@ void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_
-     }
-     Gow3Stats::Timer timer{Gow3Stats::t_resident};
-
-+    // Sparse arenas are also addressed via the BDA page table.
-+    const vk::MemoryAllocateFlagsInfo address_flags{
-+        .flags = vk::MemoryAllocateFlagBits::eDeviceAddress,
-+    };
-     const vk::MemoryAllocateInfo alloc_info = {
-+        .pNext = &address_flags,
-         .allocationSize = resident_blocks << block_shift,
-         .memoryTypeIndex = arena_memory_type_index,
-     };
+@@ -1174,7 +1184,12 @@ void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_
+     vk::DeviceMemory device_memory{};
+     if (!backed_arenas) {
++        // Sparse arenas are also addressed via the BDA page table.
++        const vk::MemoryAllocateFlagsInfo address_flags{
++            .flags = vk::MemoryAllocateFlagBits::eDeviceAddress,
++        };
+         const vk::MemoryAllocateInfo alloc_info = {
++            .pNext = &address_flags,
+             .allocationSize = resident_blocks << block_shift,
+             .memoryTypeIndex = arena_memory_type_index,
+         };
+         device_memory = Vulkan::Check(instance.GetDevice().allocateMemory(alloc_info));
 @@ -1192,7 +1207,7 @@ void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_
          backing.start = range.start;
          backing.end = range.end;
          backing.memory = device_memory;
--        backing.offset = memory_offset;
-+        backing.offset = memory_offset >> block_shift;
+-        backing.offset = backed_arenas ? range.start : memory_offset;
++        backing.offset = backed_arenas ? range.start : memory_offset >> block_shift;
          resident_ranges.Add(backing);
 
          LOG_INFO(Render, "Making range start={}, end={} resident", backing.start, backing.end);

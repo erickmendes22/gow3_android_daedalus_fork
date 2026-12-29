@@ -6,8 +6,8 @@ Adapted from the GoW3 PanVK preflight port at 1d98fa8b9adfed0455e372cf6ba236fd3a
 ## Driver selection
 
 Use the GPU driver import control with the Android arm64 PanVK ZIP on Android 15 or later.
-The package is not bundled. Import selects the driver explicitly. Auto can reuse the
-GoW3 PanVK-android-v3.2-universal-2a9358a.zip package from the private import store by
+The signed Mali APK bundles PanVK. Auto installs the verified
+GoW3 PanVK-android-v3.2-universal-2a9358a.zip package and reuses the private installation by
 its archive SHA-256. System remains selectable. A matching model is an eligibility
 check only. The launcher checks the Mali node, KGSL, SoC and GLES renderer before
 selecting recognized CSF PanVK packages. The Vulkan system driver has separate capabilities.

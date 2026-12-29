@@ -1,55 +1,53 @@
 diff --git a/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp b/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
-index d9c85e9..319177f 100644
 --- a/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
 +++ b/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
-@@ -1187,18 +1187,27 @@ void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_
-     const vk::MemoryAllocateFlagsInfo address_flags{
-         .flags = vk::MemoryAllocateFlagBits::eDeviceAddress,
-     };
--    const vk::MemoryAllocateInfo alloc_info = {
--        .pNext = &address_flags,
--        .allocationSize = resident_blocks << block_shift,
--        .memoryTypeIndex = arena_memory_type_index,
--    };
--    const auto device_memory = Vulkan::Check(instance.GetDevice().allocateMemory(alloc_info));
-+    const auto slice = sparse_slab.Get(u64{resident_blocks} << block_shift,
-+        [&](u64 bytes, bool optional) -> vk::DeviceMemory {
-+            const vk::MemoryAllocateInfo alloc_info = {
-+                .pNext = &address_flags,
-+                .allocationSize = bytes,
-+                .memoryTypeIndex = arena_memory_type_index,
-+            };
-+            auto result = instance.GetDevice().allocateMemory(alloc_info);
-+            if (optional && (result.result == vk::Result::eErrorOutOfDeviceMemory ||
-+                             result.result == vk::Result::eErrorOutOfHostMemory)) {
-+                return {}; // Retry just the requested size.
-+            }
-+            return Vulkan::Check(std::move(result));
-+        });
-+    const auto device_memory = slice.memory;
-
+@@ -1266,25 +1266,35 @@
+     }
+     Gow3Stats::Timer timer{Gow3Stats::t_resident};
+ 
++    u64 memory_offset{};
+     vk::DeviceMemory device_memory{};
+     if (!backed_arenas) {
+         // Sparse arenas are also addressed via the BDA page table.
+         const vk::MemoryAllocateFlagsInfo address_flags{
+             .flags = vk::MemoryAllocateFlagBits::eDeviceAddress,
+         };
+-        const vk::MemoryAllocateInfo alloc_info = {
+-            .pNext = &address_flags,
+-            .allocationSize = resident_blocks << block_shift,
+-            .memoryTypeIndex = arena_memory_type_index,
+-        };
+-        device_memory = Vulkan::Check(instance.GetDevice().allocateMemory(alloc_info));
++        const auto slice = sparse_slab.Get(u64{resident_blocks} << block_shift,
++            [&](u64 bytes, bool optional) -> vk::DeviceMemory {
++                const vk::MemoryAllocateInfo alloc_info = {
++                    .pNext = &address_flags,
++                    .allocationSize = bytes,
++                    .memoryTypeIndex = arena_memory_type_index,
++                };
++                auto result = instance.GetDevice().allocateMemory(alloc_info);
++                if (optional && (result.result == vk::Result::eErrorOutOfDeviceMemory ||
++                                 result.result == vk::Result::eErrorOutOfHostMemory)) {
++                    return {}; // Retry just the requested size.
++                }
++                return Vulkan::Check(std::move(result));
++            });
++        device_memory = slice.memory;
++        memory_offset = slice.offset;
+     }
+ 
      boost::container::small_vector<vk::BufferCopy, 8> copies;
      const auto staging =
          staging_pool.Request(resident_blocks * sizeof(vk::DeviceAddress), MemoryType::HostUncached);
-
+ 
 -    u64 memory_offset{};
-+    u64 memory_offset = slice.offset;
-     ArenaBinds* binds = BindsForArena(arena);
+     ArenaBinds* binds = backed_arenas ? nullptr : BindsForArena(arena);
      auto* bda_addrs = reinterpret_cast<vk::DeviceAddress*>(staging.mapped);
      u64 offset = staging.offset;
-@@ -1220,7 +1229,7 @@ void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_
-         });
-         memory_offset += bind.size;
-
--        for (u32 block = 0; block < bind.size; block += block_size) {
-+        for (u64 block = 0; block < bind.size; block += block_size) {
-             *(bda_addrs++) = arena->BufferDeviceAddress() + bind.resourceOffset + block;
-         }
-         const u64 copy_size = (backing.end - backing.start) * sizeof(vk::DeviceAddress);
-@@ -1444,7 +1453,8 @@ void BufferCache::SubmitPendingArenaBinds(Vulkan::SubmitInfo& info) {
+@@ -1533,7 +1543,8 @@
      std::vector<vk::SparseBufferMemoryBindInfo> buffer_binds;
      buffer_binds.reserve(pending_binds.size());
-
+ 
 -    for (const auto& binds : pending_binds) {
 +    for (auto& binds : pending_binds) {
 +        Gow147::Compact(binds.binds);
@@ -57,22 +55,21 @@ index d9c85e9..319177f 100644
              .buffer = binds.arena->Handle(),
              .bindCount = static_cast<u32>(binds.binds.size()),
 diff --git a/gpu/shadps4/video_core/buffer_cache/buffer_cache.h b/gpu/shadps4/video_core/buffer_cache/buffer_cache.h
-index 6d2e8ec..01b90d3 100644
 --- a/gpu/shadps4/video_core/buffer_cache/buffer_cache.h
 +++ b/gpu/shadps4/video_core/buffer_cache/buffer_cache.h
-@@ -5,6 +5,7 @@
-
+@@ -6,6 +6,7 @@
  #include "gow3_copy.h"
  #include "video_core/buffer_cache/copy_ranges.h"
+ 
 +#include "video_core/buffer_cache/gow147_sparse.h"
-
  #include <deque>
+ #include <vector>
  #include <boost/container/small_vector.hpp>
-@@ -202,6 +203,7 @@ private:
+@@ -204,6 +205,7 @@
      u64 num_arena_pages{u64{1} << (ADDRESS_SPACE_BITS - MAX_ARENA_PAGE_BITS)};
      std::deque<Buffer> arenas;
      std::vector<ArenaBinds> pending_binds;
 +    Gow147::Slab<vk::DeviceMemory> sparse_slab;
      Vulkan::Semaphore memory_semaphore;
-
+ 
      struct Backing : public Interval {
