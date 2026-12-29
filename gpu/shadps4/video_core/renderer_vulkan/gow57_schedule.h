@@ -351,8 +351,8 @@ inline bool apply91(std::vector<W>& code,uint64_t id) {
         if (id==row.shader) return fold91(code,id,row);
     return false;
 }
-// The HDR alpha channel carries signed view depth. Only recover a near,
-// dark sample when the material buffer explicitly identifies clear sky.
+// The HDR alpha channel carries signed view depth. Only repair pixels
+// whose exact material tag identifies clear sky. Preserve signed effects.
 // Work on the original module before scheduling, for both cold and warm loads.
 inline bool sky95(std::vector<W>& code) {
     if(code.size()!=7187 || code[3]!=1125) return false;
@@ -377,10 +377,15 @@ inline bool sky95(std::vector<W>& code) {
     auto both=[&](W a,W b) { return emit(167,3,{a,b}); };
     const W zero=31, dark=real(.01f), farZ=real(9000.f);
     const W z=component(490,3), g=component(490,1);
-    const W nearDark=both(both(emit(186,3,{z,zero}),emit(184,3,{z,real(100.f)})),
-                          emit(184,3,{g,dark}));
+    // A stale tile can carry a distant surface, even where the guest
+    // material buffer contains no surface. Its colour need not be black.
+    const W mismatch=both(emit(186,3,{z,zero}),emit(184,3,{z,farZ}));
+    // Far depth alone is ambiguous. Require corroboration from at least
+    // two bright, far neighbours locally. Never chase a distant light.
+    const W dimFar=both(emit(186,3,{z,farZ}),emit(184,3,{g,real(.04f)}));
+    const W candidate=emit(166,3,{mismatch,dimFar});
     const W check=next++,repair=next++,finish=next++,join=next++;
-    ops.insert(ops.end(),{(3u<<16)|247,join,0,(4u<<16)|250,nearDark,check,join,
+    ops.insert(ops.end(),{(3u<<16)|247,join,0,(4u<<16)|250,candidate,check,join,
                           (2u<<16)|248,check});
     // fs_img11 is RGBA8 UNORM. Require the complete 0x000099ff tag.
     const W mat=emit(61,77,{97});
@@ -408,6 +413,9 @@ inline bool sky95(std::vector<W>& code) {
     const W width=literal(10,w),height=literal(10,h);
     const W one=real(1.f),negFar=real(-9000.f);
     const W black=emit(80,20,{zero,zero,zero,zero});
+    const W doubleG=emit(129,8,{g,g});
+    const W threshold=emit(169,8,{dimFar,emit(129,8,{doubleG,real(.02f)}),dark});
+    const W minimum=emit(169,8,{dimFar,one,zero});
     W result=490, predecessor=repair, found=0;
     for (unsigned radius : {1u,2u,4u,8u}) {
         W more=0,merge=0;
@@ -428,13 +436,13 @@ inline bool sky95(std::vector<W>& code) {
             const W pixel=emit(95,20,{487,uv,2,30});
             const W depth=component(pixel,3);
             const W far=emit(166,3,{emit(186,3,{depth,farZ}),emit(184,3,{depth,negFar})});
-            const W ok=both(valid,both(far,emit(186,3,{component(pixel,1),dark})));
+            const W ok=both(valid,both(far,emit(186,3,{component(pixel,1),threshold})));
             const W mask=emit(80,23,{ok,ok,ok,ok});
             total=emit(129,20,{total,emit(169,20,{mask,pixel,black})});
             count=emit(129,8,{count,emit(169,8,{ok,one,zero})});
             alpha=emit(169,8,{ok,depth,alpha}); // signed depth must not average to zero
         }
-        const W any=emit(186,3,{count,zero});
+        const W any=emit(186,3,{count,minimum});
         const W inv=emit(136,8,{one,emit(169,8,{any,count,one})});
         const W mean=emit(142,20,{total,inv});
         const W color=emit(82,20,{alpha,mean,3});
@@ -446,10 +454,12 @@ inline bool sky95(std::vector<W>& code) {
             result=emit(245,20,{result,predecessor,local,more});
             predecessor=merge;
         }
-        // Both a prior hit and a new hit carry a valid far depth.
+        // A dim far input already has far depth even on a miss. Only
+        // the first ring needs an explicit hit test for these pixels.
         if (radius!=8) {
             const W zOut=component(result,3);
-            found=emit(166,3,{emit(186,3,{zOut,farZ}),emit(184,3,{zOut,negFar})});
+            found=radius==1 ? any :
+                emit(166,3,{emit(186,3,{zOut,farZ}),emit(184,3,{zOut,negFar})});
         }
     }
     ops.insert(ops.end(),{(2u<<16)|249,finish,(2u<<16)|248,finish});
@@ -472,7 +482,7 @@ inline bool sky95(std::vector<W>& code) {
     out.insert(out.begin()+fn,constants.begin(),constants.end());
     out[3]=next;
     code.swap(out);
-    std::fprintf(stderr,"GOW95 sky depth recovery shader=a78f6982 rings=4 rev=148\n");
+    std::fprintf(stderr,"GOW95 sky depth recovery shader=a78f6982 rings=4 rev=149\n");
     return true;
 }
 inline bool useSky95(uint64_t id) {

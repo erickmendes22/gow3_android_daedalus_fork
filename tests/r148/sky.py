@@ -74,11 +74,13 @@ def run(ops,w,h,x,y,donors,tag=True,initial=(0.,0.,0.,7.)):
             else:raise AssertionError(op)
         r[d]=v
     return v,fetches
+programs={}
 with tempfile.TemporaryDirectory() as folder:
     exe=Path(folder)/'emitter'
     sp.run(['c++','-std=c++20','-x','c++','-','-o',exe],input=fixture,text=True,check=True)
     for w,h in [(640,360),(754,424),(854,480),(960,540),(1280,720),(1920,1080)]:
         ops=parse(sp.check_output([exe],env={'GOW148_SKY_NATIVE':f'{w}x{h}'}))
+        programs[w,h]=ops
         step=(13*h+360)//720
         a,b=(.1,.2,.3,10000.),(.3,.4,.5,-10000.)
         for x,y,s in [(0,0,1),(w-1,h-1,-1)]:
@@ -90,4 +92,14 @@ with tempfile.TemporaryDirectory() as folder:
             assert run(ops,w,h,x,y,{})==((0.,0.,0.,7.),28)
         v,n=run(ops,w,h,step,0,{(0,0):a,(2*step,0):b})
         assert abs(v[3])==10000 and abs(v[0]-.2)<1e-6 and n==4
+        stale=(.014,.021,.025,350.)
+        dim=(.014,.021,.025,10000.)
+        pair={(step,0):a,(0,step):a}
+        assert run(ops,w,h,0,0,pair,initial=stale)==(a,4)
+        assert run(ops,w,h,0,0,pair,initial=dim)==(a,4)
+        assert run(ops,w,h,0,0,{(step,0):a},initial=dim)==(dim,12)
+        assert run(ops,w,h,0,0,pair,False,stale)==(stale,0)
+        assert run(ops,w,h,0,0,pair,False,dim)==(dim,0)
+        assert run(ops,w,h,0,0,{},initial=stale)==(stale,28)
+        assert run(ops,w,h,0,0,{},initial=dim)==(dim,12)
         print(w,h,'OK')

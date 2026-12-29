@@ -49,30 +49,33 @@ with TemporaryDirectory() as tmp:
 if len(sys.argv)>1:
     import numpy as np
     capture=Path(sys.argv[1])
-    # Guest depth is a proxy for the material tag. Validate it on frames
-    # where both are available. Other captures may have different bindings.
+    # Replay only frames with a real tag and a depth plane. Use the
+    # downsampled inputs as a grid, never as evidence of a full GPU render.
+    import sky as replay
     frames={}
-    for p,k,addr,f in re.findall(r'grid (\d+.raw) (\S+) addr=(\w+) .*?flip=(\d+) ',(capture/'passes.txt').read_text()):
+    for p,k,addr,w,h,f in re.findall(r'grid (\d+.raw) (\S+) addr=(\w+) (\d+)x(\d+) .*?flip=(\d+) ',(capture/'passes.txt').read_text()):
         kind={'101b440000':'z','1024950000':'hdr','10259d0000':'material'}.get(addr)
         if kind and k in ('lighting-scalar','hdr-full1','draw-input','compute-out'):
-            frames.setdefault(f,{})[kind]=capture/p
-    totals=np.zeros(5,dtype=int)
-    for row in frames.values():
-        if not {'z','hdr'}<=row.keys():continue
-        sky=np.fromfile(row['z'],'<f4').reshape(54,96)>9000
-        if 'material' in row:
-            assert np.array_equal(sky,np.fromfile(row['material'],'<u4').reshape(54,96)==0x99ff)
-        hdr=np.fromfile(row['hdr'],'<f2').reshape(54,96,4).astype('f')
+            frames.setdefault((f,int(w),int(h)),{})[kind]=capture/p
+    totals=np.zeros(6,dtype=int)
+    for (frame,w,h),row in frames.items():
+        if not {'z','hdr','material'}<=row.keys():continue
+        sky=np.fromfile(row['material'],'<u4').reshape(54,96)==0x99ff
+        assert np.array_equal(sky,np.fromfile(row['z'],'<f4').reshape(54,96)>9000)
+        hdr=np.fromfile(row['hdr'],'<f2').reshape(54,96,4).astype(float)
+        stride=(13*h+360)//720
+        samples={(i*stride,j*stride):tuple(hdr[j,i]) for j,i in np.ndindex(sky.shape)}
+        changed=np.zeros_like(sky)
+        for j,i in np.ndindex(sky.shape):
+            x,y=i*stride,j*stride
+            value=samples[x,y]
+            out,n=replay.run(replay.programs[w,h],w,h,x,y,samples,sky[j,i],value)
+            if not sky[j,i]:assert n==0 and out==value
+            changed[j,i]=out!=value
         z=hdr[:,:,3]
-        needs=sky&(z>0)&(z<100)&(hdr[:,:,1]<.01)
-        donor=np.pad((abs(z)>9000)&(hdr[:,:,1]>.01),8)
-        missing=needs.copy()
-        for i,r in enumerate((1,2,4,8)):
-            for y in (-r,0,r):
-                for x in (-r,0,r):
-                    if not(x or y) or (i==0 and x and y):continue
-                    missing &= ~donor[8+y:62+y,8+x:104+x]
-            if not i:old=missing.copy()
-        totals += [1,needs.sum(),old.sum(),old[:18].sum(),missing.sum()]
-    assert totals[0] and totals[2]>totals[4]
-    print('grid proxy: frames, targets, old misses, old upper misses, new misses',totals)
+        conflict=sky&(z>0)&(z<9000)
+        before=conflict&(z<100)&(hdr[:,:,1]<.01)
+        totals += [1,before.sum(),conflict.sum(),(conflict&changed).sum(),
+                   (changed&~conflict).sum(),(changed&~sky).sum()]
+    assert totals[0] and not totals[-1]
+    print('Grid replay: frames, old candidates, conflicts, repaired, other sky changes, non-sky changes',totals)
