@@ -94,13 +94,13 @@ class Harness {
   for (File f: fixture.getParentFile().listFiles())
    java.nio.file.Files.copy(f.toPath(),new File(v3,f.getName()).toPath());
   GpuDriverManager.select(context,"auto");
-  for (String gpu:new String[]{"Mali-G610 MC6","Immortalis-G720","Mali-G615","Mali-G725"}) {
+  for (String gpu:new String[]{"Mali-G610 MC6","Immortalis-G720","Mali-G615","Mali-G725","Mali-G925-Immortalis MC11","Immortalis-G925","Mali-G625","Mali-G1 Ultra"}) {
    ro.cobrabm.fexdroid.MaliRenderer.renderer=gpu;
    GpuDriverManager.configureEnvironment(context,env);
    assert env.get("GOW3_BIONIC_DRIVER").equals("custom");
    assert env.get("GOW3_CUSTOM_VULKAN_DRIVER").startsWith(v3.getAbsolutePath());
   }
-  for (String gpu:new String[]{"Adreno 830","Mali-G78","Mali-G7200","","Mali-G57"}) {
+  for (String gpu:new String[]{"Adreno 830","Mali-G78","Mali-G7200","Mali-G9250","","Mali-G57"}) {
    ro.cobrabm.fexdroid.MaliRenderer.renderer=gpu;
    GpuDriverManager.configureEnvironment(context,env);
    assert !env.containsKey("GOW3_CUSTOM_VULKAN_DRIVER");

@@ -124,6 +124,27 @@ struct Registration {
         owners.workers.erase(tid);
     }
 };
+// Android may narrow a task cpuset at runtime. Try the preferred mask first
+// because an inherited 0-5 affinity is not proof that 6 and 7 are disallowed.
+inline int Pin(int tid, const cpu_set_t& target, const cpu_set_t& available, Worker worker) {
+    if (sched_setaffinity(tid,sizeof(target),&target)==0) return 0;
+    const int error=errno;
+    if (error!=EINVAL || !std::getenv("GOW_MALI148")) return error;
+    int high=-1, second=-1;
+    for (int i=0;i<CPU_SETSIZE;++i) if (CPU_ISSET(i,&available)) {
+        second=high;
+        high=i;
+    }
+    if (high<0) return error;
+    cpu_set_t fallback{};
+    if (worker==Worker::VkRecorder) fallback=available;
+    else {
+        const int cpu=worker==Worker::GpuComm && second>=0 ? second : high;
+        CPU_SET(cpu,&fallback);
+    }
+    return sched_setaffinity(tid,sizeof(fallback),&fallback)==0 ? 0 : errno;
+}
+
 inline void Audit(int tid, const char* name, int last, bool active) {
     static const int profile = SelectedProfile();
     if (!profile) return;
@@ -147,7 +168,10 @@ inline void Audit(int tid, const char* name, int last, bool active) {
         if (CPU_ISSET(i,&current) && !CPU_ISSET(i,&target)) { violation=true; break; }
     }
     int error=0;
-    if (violation && sched_setaffinity(tid,sizeof(target),&target)) error=errno;
+    if (violation) {
+        if (!general) error=Pin(tid,target,current,it->second);
+        else if (sched_setaffinity(tid,sizeof(target),&target)) error=errno;
+    }
     if (violation || (active && last==6 && !CPU_ISSET(6,&target))) {
         cpu_set_t after{};
         const int readError = sched_getaffinity(tid,sizeof(after),&after) ? errno : 0;
@@ -214,8 +238,7 @@ inline void Apply(Worker worker) {
         }
         if (!has_allowed_cpu) {
             status = "no-requested-cpu-allowed";
-        } else if (sched_setaffinity(0, sizeof(candidate), &candidate) != 0) {
-            set_errno = errno;
+        } else if ((set_errno=Pin(0,candidate,before,worker)) != 0) {
             status = "setaffinity-failed";
         } else {
             status = "applied";

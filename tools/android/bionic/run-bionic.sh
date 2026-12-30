@@ -306,6 +306,16 @@ case "$turnip" in
  custom) case "$custom" in *libvulkan_freedreno*.so|*turnip*.so) use_tu=1 ;; *) use_tu=0 ;; esac ;;
  *) use_tu=0 ;;
 esac
+# Scope the CSF profile to the verified GoW3 Bachata archive, including offline launches.
+case "${GOW3_VULKAN_DRIVER:-}" in
+ */68d4eccc1442cb0bef08228c90127388e68bf6087898abc492c717b9a06ca61f/libvulkan_panfrost.so)
+    export PANVK_KBASE_GPU_SEMAPHORE_WAITS=0 PANVK_KBASE_THREADED_SUBMIT=0
+    export GOW3_FRAMES_AHEAD=1 GOW3_GPU_COMPILER_WORKERS=1 GOW3_PARALLEL_WARMUP=0
+    export GOW3_ASYNC_SHADERS=0 GOW3_VK_MAX_IN_FLIGHT=2 GOW_MALI148=1
+    export GOW3_MALI_CPU_PRESENT="${GOW3_MALI_CPU_PRESENT:-1}"
+    echo "GOW148 Bachata 3.2 action=$action waits=0 threaded=0 framesAhead=1 limit=2 cpuPresent=$GOW3_MALI_CPU_PRESENT"
+    ;;
+esac
 export GOW2018_SHADER_TABLES=0
 echo "GOW2018 profile: turnip=$use_tu shaderTables=$GOW2018_SHADER_TABLES readbacks=$GOW3_READBACKS TU_DEBUG=${TU_DEBUG:-unset} orderedSplit=0"
 # Preserve the validated R42 path even when a stale DMA preference exists.

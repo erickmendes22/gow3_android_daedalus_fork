@@ -1,0 +1,418 @@
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_instance.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_instance.cpp
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_instance.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_instance.cpp
+@@ -271,7 +271,10 @@
+ 
+     // Required
+ #ifdef __ANDROID__
+-    for (const char* extension : {VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME,
++    const auto* cpu_mode = std::getenv("GOW3_MALI_CPU_PRESENT");
++    const bool local_present = properties.vendorID == 0x13b5 && std::getenv("GOW_MALI148") &&
++                               cpu_mode && cpu_mode[0]=='1';
++    if (!local_present) for (const char* extension : {VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME,
+                                   VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME,
+                                   VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME}) {
+         ASSERT_MSG(add_extension(extension), "Required Android presentation extension unavailable: {}", extension);
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp
+@@ -791,6 +791,10 @@
+             vk::AccessFlagBits::eColorAttachmentWrite, {});
+     SubmitInfo info{};
+     AddImageAcquiredWait(info, swapchain.GetImageAcquiredSemaphore());
++#ifdef __ANDROID__
++    if (swapchain.CpuOutput()) swapchain.RecordReadback(cmdbuf);
++    else
++#endif
+     info.AddSignal(swapchain.GetPresentReadySemaphore());
+     const auto loading_tick = present_scheduler.CurrentTick();
+     present_scheduler.Flush(info);
+@@ -1008,6 +1012,10 @@
+     SubmitInfo info{};
+     AddImageAcquiredWait(info, swapchain.GetImageAcquiredSemaphore());
+     info.AddWait(frame->ready_semaphore, frame->ready_tick);
++#ifdef __ANDROID__
++    if (swapchain.CpuOutput()) swapchain.RecordReadback(cmdbuf);
++    else
++#endif
+     info.AddSignal(swapchain.GetPresentReadySemaphore());
+     info.AddSignal(frame->present_done);
+     const auto blit_tick = scheduler.CurrentTick();
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
+@@ -567,7 +567,10 @@
+     // exact, already submitted GPU tick only if the producer outruns the GPU.
+     // Readback demand paths retain their own mandatory waits; no guest memory
+     // becomes visible until its matching timeline tick is complete.
+-    constexpr u64 MaxAndroidInFlightSubmissions = 8;
++    static const u64 MaxAndroidInFlightSubmissions = []() -> u64 {
++        const char* n = std::getenv("GOW3_VK_MAX_IN_FLIGHT");
++        return std::getenv("GOW_MALI148") && n && n[0]=='2' && !n[1] ? 2 : 8;
++    }();
+     // Cache the policy once: this is the hot path for thousands of submissions.
+     // GOW3_VK_POLL_EACH_SUBMIT=1 re-enables the old path for device A/B testing.
+     static const bool bounded_submit = [] {
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.cpp
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.cpp
+@@ -4,6 +4,7 @@
+ #ifdef __ANDROID__
+ #include <android/hardware_buffer.h>
+ #include <poll.h>
++#include <cstring>
+ #include <algorithm>
+ #include <utility>
+ #include "video_core/renderer_vulkan/vk_scheduler.h"
+@@ -79,6 +80,12 @@
+ Swapchain::Swapchain(const Instance& instance_, const Frontend::WindowSDL& window_)
+     : instance{instance_}, window{window_} {
+     image_count = BufferCount();
++    const auto* mode = std::getenv("GOW3_MALI_CPU_PRESENT");
++    cpu_output = instance.GetVendorID()==0x13b5 && std::getenv("GOW_MALI148") && mode && *mode=='1';
++    if (cpu_output) {
++        sync_import_ok = false;
++        std::fprintf(stderr, "GOW148 ARM async CPU presentation, slots=%u\n", image_count);
++    } else {
+     const vk::PhysicalDeviceExternalSemaphoreInfo semaphore_info{
+         .handleType = vk::ExternalSemaphoreHandleTypeFlagBits::eSyncFd,
+     };
+@@ -88,6 +95,7 @@
+             (semaphore_props.externalSemaphoreFeatures & vk::ExternalSemaphoreFeatureFlagBits::eImportable),
+         "The Vulkan driver cannot export and import sync-file semaphores (SYNC_FD): the AHB "
+         "swapchain cannot synchronize with the app");
++    }
+     if (Gow3Present::Client::Configured()) {
+         if (!client.Connect(window.GetWidth(), window.GetHeight(), AhbFormat, image_count,
+                             Gow3Settings::Get().vsync.load())) {
+@@ -101,6 +109,7 @@
+ 
+ void Swapchain::UpdateVsync() {
+     const bool fifo = Gow3Settings::Get().vsync;
++    std::scoped_lock lock{send_mutex};
+     if (client.Connected()) client.SetFifo(fifo);
+ }
+ 
+@@ -110,14 +119,17 @@
+ }
+ 
+ std::pair<u32, u32> Swapchain::AcquireQueues() const {
++    if (cpu_output) return {VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED};
+     return {VK_QUEUE_FAMILY_FOREIGN_EXT, instance.GetGraphicsQueueFamilyIndex()};
+ }
+ 
+ std::pair<u32, u32> Swapchain::ReleaseQueues() const {
++    if (cpu_output) return {VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED};
+     return {instance.GetGraphicsQueueFamilyIndex(), VK_QUEUE_FAMILY_FOREIGN_EXT};
+ }
+ 
+ void Swapchain::Create(u32 width_, u32 height_) {
++    StopWorker();
+     width = width_;
+     height = height_;
+     needs_recreation = false;
+@@ -143,6 +155,7 @@
+     present_ready.resize(image_count);
+     for (u32 i = 0; i < image_count; ++i) {
+         CreateBuffer(i);
++        if (!cpu_output) {
+         auto [acquired_result, acquired] = device.createSemaphore({});
+         ASSERT_MSG(acquired_result == vk::Result::eSuccess, "Failed to create semaphore: {}",
+                    vk::to_string(acquired_result));
+@@ -157,6 +170,7 @@
+         present_ready[i] = ready;
+         SetObjectName(device, image_acquired[i], "AHB swapchain image_acquired {}", i);
+         SetObjectName(device, present_ready[i], "AHB swapchain present_ready {}", i);
++        }
+         free_queue.push_back(i);
+         if (client.Connected() &&
+             !client.SendBuffer(generation, i, width, height, AhbFormat, buffers[i].ahb)) {
+@@ -172,17 +186,24 @@
+     const vk::Device device = instance.GetDevice();
+     Buffer& buffer = buffers[index];
+ 
+-    const AHardwareBuffer_Desc desc{
++    AHardwareBuffer_Desc desc{
+         .width = width,
+         .height = height,
+         .layers = 1,
+         .format = AhbFormat,
+         .usage = AhbUsage,
+     };
+-    const int allocated = AHardwareBuffer_allocate(&desc, &buffer.ahb);
++    if (cpu_output) desc.usage = AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN |
++        AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY;
++    int allocated = AHardwareBuffer_allocate(&desc, &buffer.ahb);
++    if (allocated && cpu_output) {
++        desc.usage = AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE;
++        allocated = AHardwareBuffer_allocate(&desc, &buffer.ahb);
++    }
+     ASSERT_MSG(allocated == 0 && buffer.ahb, "AHardwareBuffer_allocate {}x{} failed: {}", width,
+                height, allocated);
+ 
++    if (cpu_output) return CreateLocal(buffer);
+     auto [props_result, props_chain] = device.getAndroidHardwareBufferPropertiesANDROID<
+         vk::AndroidHardwareBufferPropertiesANDROID, vk::AndroidHardwareBufferFormatPropertiesANDROID>(
+         *buffer.ahb);
+@@ -285,6 +306,7 @@
+ }
+ 
+ void Swapchain::Destroy() {
++    StopWorker();
+     vk::Device device = instance.GetDevice();
+     if (!buffers.empty()) {
+         std::scoped_lock lock{Scheduler::submit_mutex};
+@@ -295,8 +317,13 @@
+     acquire_ticks.clear();
+     for (Buffer& buffer : buffers) {
+         device.destroyImageView(buffer.view);
+-        device.destroyImage(buffer.image);
+-        device.freeMemory(buffer.memory);
++        if (buffer.local_image) {
++            vmaDestroyImage(instance.GetAllocator(), static_cast<VkImage>(buffer.image), buffer.local_image);
++            vmaDestroyBuffer(instance.GetAllocator(),buffer.staging,buffer.readback);
++        } else {
++            device.destroyImage(buffer.image);
++            device.freeMemory(buffer.memory);
++        }
+         // The app and the compositor keep the memory while they use it (reference counted).
+         if (buffer.ahb) {
+             AHardwareBuffer_release(buffer.ahb);
+@@ -464,6 +491,21 @@
+         Gow140::Stop("AHB owner", -1, tick, 0);
+     consumer141 = &scheduler;
+     if (buffers[image_index].acquire_imported) acquire_ticks[image_index] = tick;
++    if (cpu_output) {
++        const Job job{image_index, ++frame_counter, scheduler.GetWorkSemaphore()->Handle(), tick};
++        if (client.Connected()) {
++            StartWorker();
++            {
++                std::lock_guard lock{queue_mutex};
++                jobs.push_back(job);
++            }
++            cv.notify_one();
++        } else {
++            scheduler.Wait(tick);
++            free_queue.push_back(image_index);
++        }
++        return !needs_recreation;
++    }
+     const int fence_fd = ExportPresentReady(scheduler, tick);
+     ++frame_counter;
+     if (client.Connected()) {
+@@ -483,5 +525,117 @@
+     return !needs_recreation;
+ }
+ 
++void Swapchain::CreateLocal(Buffer& b) {
++    const auto allocator = instance.GetAllocator();
++    VkImageCreateInfo ci{};
++    ci.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
++    ci.imageType = VK_IMAGE_TYPE_2D;
++    ci.format = VK_FORMAT_R8G8B8A8_UNORM;
++    ci.extent = {width, height, 1};
++    ci.mipLevels = ci.arrayLayers = 1;
++    ci.samples = VK_SAMPLE_COUNT_1_BIT;
++    ci.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
++               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
++    VmaAllocationCreateInfo ai{};
++    ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
++    VkImage image{};
++    auto result = vmaCreateImage(allocator,&ci,&ai,&image,&b.local_image,nullptr);
++    if (result != VK_SUCCESS) Gow140::Stop("Mali output image",int(result),0,0);
++    b.image = vk::Image{image};
++    auto [status,view] = instance.GetDevice().createImageView({
++        .image=b.image,.viewType=vk::ImageViewType::e2D,.format=vk::Format::eR8G8B8A8Unorm,
++        .subresourceRange={.aspectMask=vk::ImageAspectFlagBits::eColor,.levelCount=1,.layerCount=1}});
++    if (status != vk::Result::eSuccess) Gow140::Stop("Mali view",int(status),0,0);
++    b.view = view;
++    VkBufferCreateInfo bi{};
++    bi.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
++    bi.size = VkDeviceSize(width)*height*4;
++    bi.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
++    ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
++    ai.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
++    VmaAllocationInfo mapping{};
++    result = vmaCreateBuffer(allocator,&bi,&ai,&b.staging,&b.readback,&mapping);
++    if (result != VK_SUCCESS || !mapping.pMappedData) Gow140::Stop("Mali readback",int(result),0,0);
++    b.mapped = mapping.pMappedData;
++}
++
++void Swapchain::RecordReadback(vk::CommandBuffer cmd) {
++    const auto& b = buffers[image_index];
++    const vk::ImageMemoryBarrier src{
++        .srcAccessMask=vk::AccessFlagBits::eMemoryWrite,.dstAccessMask=vk::AccessFlagBits::eTransferRead,
++        .oldLayout=vk::ImageLayout::eGeneral,.newLayout=vk::ImageLayout::eTransferSrcOptimal,
++        .srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,
++        .image=b.image,.subresourceRange={.aspectMask=vk::ImageAspectFlagBits::eColor,.levelCount=1,.layerCount=1}};
++    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands,vk::PipelineStageFlagBits::eTransfer,
++                        {},{},{},src);
++    const vk::BufferImageCopy region{
++        .imageSubresource={.aspectMask=vk::ImageAspectFlagBits::eColor,.layerCount=1},
++        .imageExtent={width,height,1}};
++    cmd.copyImageToBuffer(b.image,vk::ImageLayout::eTransferSrcOptimal,vk::Buffer{b.staging},region);
++    const vk::MemoryBarrier host{.srcAccessMask=vk::AccessFlagBits::eTransferWrite,
++                                 .dstAccessMask=vk::AccessFlagBits::eHostRead};
++    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,vk::PipelineStageFlagBits::eHost,
++                        {},host,{},{});
++}
++
++// Only the presentation thread removes free slots. A slot cannot return until
++// SendFrame and Android RELEASE, so the FIFO is bounded by image_count.
++void Swapchain::StartWorker() {
++    if (worker.joinable()) return;
++    stopping=false;
++    worker=std::thread([this] {
++        for (;;) {
++            std::unique_lock lock{queue_mutex};
++            this->cv.wait(lock,[this]{ return stopping || !jobs.empty(); });
++            if (jobs.empty()) return;
++            auto job=jobs.front();
++            jobs.pop_front();
++            lock.unlock();
++            Deliver(job);
++        }
++    });
++}
++
++void Swapchain::StopWorker() {
++    if (!worker.joinable()) return;
++    {
++        std::lock_guard lock{queue_mutex};
++        stopping=true;
++    }
++    cv.notify_one();
++    worker.join();
++}
++
++void Swapchain::Deliver(const Job& job) {
++    const auto& b=buffers[job.index];
++    const auto start=Gow140::Now();
++    const vk::SemaphoreWaitInfo wait{.semaphoreCount=1,.pSemaphores=&job.timeline,.pValues=&job.tick};
++    const auto done=instance.GetDevice().waitSemaphores(wait,~0ULL);
++    if (done!=vk::Result::eSuccess) Gow140::Stop("Mali frame wait",int(done),job.tick,0);
++    const auto ready=Gow140::Now();
++    const auto result=vmaInvalidateAllocation(instance.GetAllocator(),b.readback,0,VkDeviceSize(width)*height*4);
++    if (result!=VK_SUCCESS) Gow140::Stop("Mali invalidate",int(result),job.tick,0);
++    AHardwareBuffer_Desc desc{};
++    AHardwareBuffer_describe(b.ahb,&desc);
++    void* dst{};
++    const int rc=AHardwareBuffer_lock(b.ahb,AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN,-1,nullptr,&dst);
++    if (rc || !dst || desc.stride<width) Gow140::Stop("Mali AHB lock",rc,job.tick,0);
++    const auto* pixels=static_cast<const u8*>(b.mapped);
++    for (size_t row=0;row<height;++row)
++        std::memcpy(static_cast<u8*>(dst)+row*desc.stride*4,pixels+row*width*4,size_t(width)*4);
++    int fd=-1;
++    const int unlock=AHardwareBuffer_unlock(b.ahb,&fd);
++    if (unlock) Gow140::Stop("Mali AHB unlock",unlock,job.tick,0);
++    {
++        std::scoped_lock lock{send_mutex};
++        if (!client.SendFrame(generation,job.index,job.frame,width,height,fd)) PeerGone();
++    }
++    if (fd>=0) close(fd);
++    if (job.frame<=3 || job.frame%120==0)
++        std::fprintf(stderr,"GOW148 delivered=%llu size=%ux%u waitUs=%llu copyAndSendUs=%llu\\n",
++          (unsigned long long)job.frame,width,height,(unsigned long long)((ready-start)/1000),
++          (unsigned long long)((Gow140::Now()-ready)/1000));
++}
++
+ } // namespace Vulkan
+ #endif // __ANDROID__
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.h b/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.h
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.h
+@@ -22,11 +22,14 @@
+ 
+ #ifdef __ANDROID__
+ #include <deque>
++#include <condition_variable>
++#include <thread>
+ #include <mutex>
+ #include <vector>
+ #include "gow3_present_client.h"
+ #include "common/types.h"
+ #include "video_core/renderer_vulkan/vk_common.h"
++#include <vk_mem_alloc.h>
+ 
+ struct AHardwareBuffer;
+ 
+@@ -78,6 +81,8 @@
+     bool HasHDR() const { return false; }
+     void SetHDR(bool) {}
+     void UpdateVsync();
++    bool CpuOutput() const { return cpu_output; }
++    void RecordReadback(vk::CommandBuffer cmd);
+     bool GetHDR() const { return false; }
+ 
+     /// The layout and queue-family ownership the image has when handed to the app.
+@@ -95,10 +100,25 @@
+         vk::Image image{};
+         vk::DeviceMemory memory{};
+         vk::ImageView view{};
++        VmaAllocation local_image{};
++        VmaAllocation readback{};
++        VkBuffer staging{};
++        void* mapped{};
+         int release_fd{-1}; ///< the app's release fence of the last frame, until it is waited on
+         bool acquire_imported{false}; ///< release_fd was imported into image_acquired[index]
+     };
+ 
++    struct Job { u32 index; u64 frame; vk::Semaphore timeline; u64 tick; };
++    bool cpu_output{};
++    std::mutex queue_mutex, send_mutex;
++    std::condition_variable cv;
++    std::deque<Job> jobs;
++    bool stopping{};
++    std::thread worker;
++    void StartWorker();
++    void StopWorker();
++    void Deliver(const Job& job);
++    void CreateLocal(Buffer& buffer);
+     void Destroy();
+     void CreateBuffer(u32 index);
+     void HandleRelease(Gow3Present::Release& release);
+diff --git a/gpu/shadps4/video_core/texture_cache/texture_cache.cpp b/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
+--- a/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
++++ b/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
+@@ -1715,7 +1715,7 @@
+             const u64 budget = forced_budget ? forced_budget : budget_now;
+             if (budget != 0) {
+                 trigger_gc_memory = budget / 10 * 7;
+-                pressure_gc_memory = budget / 100 * 85;
++                pressure_gc_memory = budget / 100 * (std::getenv("GOW_MALI148") ? 87 : 85);
+                 critical_gc_memory = budget / 100 * 95;
+             }
+         }
+@@ -1766,6 +1766,7 @@
+             probes += 40;
+         }
+     };
++    bool clean_first148 = std::getenv("GOW_MALI148") && total_used_memory >= pressure_gc_memory;
+     const auto clean_up = [&](ImageId image_id) {
+         if (num_deletions == 0 || probes == 0) {
+             return true;
+@@ -1799,7 +1800,7 @@
+             // This is a workaround for now. We can't handle non-linear image downloads.
+             return false;
+         }
+-        if (download && !pressured) {
++        if (download && (!pressured || clean_first148)) {
+             return false;
+         }
+         if (download) {
+@@ -1831,6 +1832,15 @@
+     configure(false);
+     lru_cache.ForEachItemBelow(std::min(idle116, gc_tick - ticks_to_destroy), clean_up);
+ 
++    if (clean_first148) {
++        clean_first148 = false;
++        if (num_deletions && total_used_memory >= pressure_gc_memory &&
++            total_used_memory < critical_gc_memory) {
++            // Retain the remaining quota and all alias/download protections.
++            probes = num_deletions + 8;
++            lru_cache.ForEachItemBelow(std::min(idle116, gc_tick - ticks_to_destroy), clean_up);
++        }
++    }
+     if (total_used_memory >= critical_gc_memory) {
+         // If we are still over the critical limit, run an aggressive GC
+         configure(true);

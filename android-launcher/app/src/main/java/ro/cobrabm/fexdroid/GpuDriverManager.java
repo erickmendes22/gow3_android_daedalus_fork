@@ -18,7 +18,7 @@ public final class GpuDriverManager {
     static boolean supportedCsfMali(String renderer) {
         if (renderer==null) return false;
         return java.util.regex.Pattern.compile(
-            "(?i).*\\b(?:Mali|Immortalis)[- ]G(?:610|615|620|710|715|720|725|730)(?:\\b|[^0-9].*)")
+            "(?i).*\\b(?:Mali|Immortalis)[- ]G(?:610|615|620|625|710|715|720|725|730|925|1[- ](?:Ultra|Premium|Pro))(?:\\b|[^0-9].*)")
             .matcher(renderer).matches();
     }
     static boolean supportedPanvkDevice(int api,String hardware,String soc,
