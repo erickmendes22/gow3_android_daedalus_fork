@@ -20,11 +20,23 @@ repoints the GPU address table. The GoW3 cumulative budget guard is 1536 MiB inc
 superseded buffers. Long runs may hit this limit. Retirement after completion needs
 device testing. Check the ARM Vulkan log for the selected path.
 
-Push descriptors, vertex attribute divisors, robustness2 with nullDescriptor, device
-addresses and Android presentation support are still required. Several GoW 2018
-passes issue push commands directly. Removing just the device check would be unsafe.
-Check initialization, first draw, offline cache restore, frame presentation, scene
-changes and memory growth on a real device before treating this as playable.
+R149 keeps native push descriptors when available. On devices without push,
+guest pipelines use the descriptor heap and host passes allocate ordinary
+sets per retired command buffer. Offline and live compilation share a shader
+profile bit for pulling guest v1/v2 step-rate attributes when the hardware
+divisor feature is missing. ARM still requires robust buffer and image access.
+Without native null descriptors the renderer supplies initialized resources.
+Writable sinks cannot guarantee discarded writes or MSAA null semantics.
+The GOW149 boot log identifies the selected capabilities.
+
+ARM upload and scratch rings rotate by submission tick, preserving range
+watches within a tick. Eligible color targets omit speculative storage until
+a GPU-preserving upgrade is needed. BC blocks remain compressed. A driver
+which cannot sample BC at all still needs a compatible decoder. No lossy
+conversion is enabled. A lost PanVK device ends the isolated process after
+the terminal trace. This does not resume the interrupted session.
+Check initialization, first draw, offline cache restore, frame presentation,
+scene changes and memory growth on a real device before treating this as playable.
 
 ## Host checks
 

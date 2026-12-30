@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class Gow2018R72RegressionRollbackTests(unittest.TestCase):
     def test_apk_version_matches_r92_validator(self):
         gradle = (ROOT / "android-launcher/app/build.gradle.kts").read_text()
-        self.assertIn("versionCode = 2016208", gradle)
+        self.assertIn("versionCode = 2016209", gradle)
         self.assertIn('versionName = "0.1.0"', gradle)
 
     def test_cpu_candidates_are_logged_without_enabling_unvalidated_workers(self):

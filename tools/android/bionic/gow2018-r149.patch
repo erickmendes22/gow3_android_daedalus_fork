@@ -1,0 +1,1212 @@
+diff --git a/gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.cpp b/gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.cpp
+--- a/gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.cpp
++++ b/gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.cpp
+@@ -338,6 +338,8 @@
+             break;
+         }
+         for (const auto& attrib : fetch_shader->attributes) {
++            if (profile.pull_instance149 && (attrib.instance_data == 1 || attrib.instance_data == 2))
++                continue;
+             ASSERT(attrib.semantic < IR::NumParams);
+             const auto sharp = attrib.GetSharp(info);
+             const Id type{GetAttributeType(*this, sharp.GetNumberFmt())[4]};
+diff --git a/gpu/shadps4/shader_recompiler/frontend/translate/translate.cpp b/gpu/shadps4/shader_recompiler/frontend/translate/translate.cpp
+--- a/gpu/shadps4/shader_recompiler/frontend/translate/translate.cpp
++++ b/gpu/shadps4/shader_recompiler/frontend/translate/translate.cpp
+@@ -1175,6 +1175,32 @@
+     }
+ 
+     for (const auto& attrib : fetch_data->attributes) {
++        // Use the parsed fetch snapshot in both live and offline compilation.
++        // v1/v2 already contain the guest's divided instance index, including rate zero.
++        if (profile.pull_instance149 &&
++            (attrib.instance_data == 1 || attrib.instance_data == 2)) {
++            const IR::ScalarReg base{attrib.sgpr_base};
++            const auto ptr = ir.CompositeConstruct(ir.GetUserData(base), ir.GetUserData(base+1));
++            const auto word = [&](u32 i) {
++                return ir.ReadConst(ptr, ir.Imm32(u32(attrib.dword_offset) + i));
++            };
++            const auto sharp = ir.CompositeConstruct(word(0),word(1),word(2),word(3));
++            const auto index = ir.GetVectorReg(IR::VectorReg{attrib.instance_data});
++            const auto addr = ir.CompositeConstruct(index,ir.Imm32(0),ir.Imm32(0));
++            IR::BufferInstInfo flags{};
++            flags.typed.Assign(true);
++            flags.index_enable.Assign(true);
++            flags.inst_offset.Assign(attrib.inst_offset);
++            flags.inst_data_fmt.Assign(attrib.data_format ?
++                static_cast<AmdGpu::DataFormat>(attrib.data_format) : AmdGpu::DataFormat::FormatInvalid);
++            flags.inst_num_fmt.Assign(static_cast<AmdGpu::NumberFormat>(attrib.num_format));
++            flags.pc.Assign(pc);
++            const auto value = ir.LoadBufferFormat(sharp,addr,flags);
++            IR::VectorReg dst{attrib.dest_vgpr};
++            for (u32 i=0; i<attrib.num_elements; ++i)
++                ir.SetVectorReg(dst+i,IR::F32{ir.CompositeExtract(value,i)});
++            continue;
++        }
+         const IR::Attribute attr{IR::Attribute::Param0 + attrib.semantic};
+         IR::VectorReg dst_reg{attrib.dest_vgpr};
+ 
+diff --git a/gpu/shadps4/shader_recompiler/profile.h b/gpu/shadps4/shader_recompiler/profile.h
+--- a/gpu/shadps4/shader_recompiler/profile.h
++++ b/gpu/shadps4/shader_recompiler/profile.h
+@@ -63,6 +63,7 @@
+     bool needs_unorm_fixup{};
+     bool needs_clip_distance_emulation{};
+     bool supports_shader_stencil_export{};
++    bool pull_instance149{};
+ 
+     bool operator==(const Profile&) const = default;
+ };
+diff --git a/gpu/shadps4/video_core/buffer_cache/fault_manager.cpp b/gpu/shadps4/video_core/buffer_cache/fault_manager.cpp
+--- a/gpu/shadps4/video_core/buffer_cache/fault_manager.cpp
++++ b/gpu/shadps4/video_core/buffer_cache/fault_manager.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/renderer_vulkan/gow149_sets.h"
+ // SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+@@ -44,7 +45,7 @@
+         },
+     }};
+     const vk::DescriptorSetLayoutCreateInfo desc_layout_ci = {
+-        .flags = vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
++        .flags = Vulkan::Sets149::Flags(),
+         .bindingCount = 2,
+         .pBindings = bindings.data(),
+     };
+@@ -76,7 +77,7 @@
+         .setLayoutCount = 1U,
+         .pSetLayouts = &(*fault_process_desc_layout),
+     };
+-    fault_process_pipeline_layout = Vulkan::Check(device.createPipelineLayoutUnique(layout_info));
++    fault_process_pipeline_layout = Vulkan::Check(Vulkan::Sets149::Layout(device, layout_info));
+ 
+     const vk::ComputePipelineCreateInfo pipeline_info = {
+         .stage = shader_ci,
+@@ -162,7 +163,7 @@
+         .pBufferMemoryBarriers = &pre_barrier,
+     });
+     cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, *fault_process_pipeline);
+-    cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, *fault_process_pipeline_layout, 0,
++    Vulkan::Sets149::Write(cmdbuf, vk::PipelineBindPoint::eCompute, *fault_process_pipeline_layout, 0,
+                                 writes);
+     // 1 bit per page, 32 pages per workgroup
+     const u32 num_threads = sparse_num_pages / 32;
+diff --git a/gpu/shadps4/video_core/gow140_trace.h b/gpu/shadps4/video_core/gow140_trace.h
+--- a/gpu/shadps4/video_core/gow140_trace.h
++++ b/gpu/shadps4/video_core/gow140_trace.h
+@@ -61,6 +61,10 @@
+                 r.first,r.last,r.allocation,r.result);
+         }
+     }
++    if (result == -4 && std::getenv("GOW_MALI148")) { // VK_ERROR_DEVICE_LOST
++        std::fflush(stderr);
++        std::_Exit(74); // End only the isolated renderer. Never recycle unfinished GPU work.
++    }
+     std::abort(); // no consumer may resume or recycle memory on an unconfirmed tick
+ }
+ template<class Submit>
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/gow129_gsr.inc b/gpu/shadps4/video_core/renderer_vulkan/gow129_gsr.inc
+--- a/gpu/shadps4/video_core/renderer_vulkan/gow129_gsr.inc
++++ b/gpu/shadps4/video_core/renderer_vulkan/gow129_gsr.inc
+@@ -15,12 +15,12 @@
+         bindings[i]={.binding=i,.descriptorType=i<2 ? vk::DescriptorType::eStorageImage :
+             vk::DescriptorType::eCombinedImageSampler,.descriptorCount=1,.stageFlags=stage};
+     auto set=device.createDescriptorSetLayoutUnique({
+-        .flags=vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
++        .flags=Vulkan::Sets149::Flags(),
+         .bindingCount=5,.pBindings=bindings.data()});
+     if (set.result!=vk::Result::eSuccess) return false;
+     g.set=std::move(set.value);
+     const vk::PushConstantRange range{.stageFlags=stage,.offset=0,.size=sizeof(GsrParams129)};
+-    auto layout=device.createPipelineLayoutUnique({
++    auto layout=Vulkan::Sets149::Layout(device, {
+         .setLayoutCount=1,.pSetLayouts=&*g.set,.pushConstantRangeCount=1,.pPushConstantRanges=&range});
+     if (layout.result!=vk::Result::eSuccess) return false;
+     g.layout=std::move(layout.value);
+@@ -44,7 +44,7 @@
+ }
+ 
+ bool TemporalUpscaler::InitGsr129(u32 w,u32 h,u32 ow,u32 oh) {
+-    if (instance.MaxPushDescriptors()<5) return false;
++    if (instance.HostDescriptorLimit()<5) return false;
+     const auto device=instance.GetDevice();
+     const auto fp16=vk::Format::eR16G16B16A16Sfloat;
+     const auto flags=instance.GetPhysicalDevice().getFormatProperties(fp16).optimalTilingFeatures;
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/gow129_record.inc b/gpu/shadps4/video_core/renderer_vulkan/gow129_record.inc
+--- a/gpu/shadps4/video_core/renderer_vulkan/gow129_record.inc
++++ b/gpu/shadps4/video_core/renderer_vulkan/gow129_record.inc
+@@ -43,7 +43,7 @@
+             .pImageInfo=&desc[k]};
+     }
+     cmd.bindPipeline(vk::PipelineBindPoint::eCompute,*g.pipe[index]);
+-    cmd.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute,*g.layout,0,writes);
++    Vulkan::Sets149::Write(cmd, vk::PipelineBindPoint::eCompute,*g.layout,0,writes);
+     cmd.pushConstants(*g.layout,vk::ShaderStageFlagBits::eCompute,0,sizeof(push),&push);
+     cmd.dispatch((x+7)/8,(y+7)/8,1);
+ };
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/gow2018_fsr.inc b/gpu/shadps4/video_core/renderer_vulkan/gow2018_fsr.inc
+--- a/gpu/shadps4/video_core/renderer_vulkan/gow2018_fsr.inc
++++ b/gpu/shadps4/video_core/renderer_vulkan/gow2018_fsr.inc
+@@ -90,7 +90,7 @@
+             writes[i].pImageInfo=&views[i];
+         }
+         cmd.bindPipeline(vk::PipelineBindPoint::eCompute,pipeline);
+-        cmd.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute,layout,0,writes);
++        Vulkan::Sets149::Write(cmd, vk::PipelineBindPoint::eCompute,layout,0,writes);
+         cmd.dispatch(x,y,1);
+     });
+     gow_decoded110=gow_order.next;
+@@ -323,7 +323,7 @@
+              .pImageInfo=&linearized},
+         }};
+         cmd.bindPipeline(vk::PipelineBindPoint::eCompute,*gow_decode);
+-        cmd.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute,*gow_decode_layout,0,writes);
++        Vulkan::Sets149::Write(cmd, vk::PipelineBindPoint::eCompute,*gow_decode_layout,0,writes);
+         cmd.dispatch((w+7)/8,(h+7)/8,1);
+     }
+     auto rgbLayout = general;
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/host_passes/fsr_pass.cpp b/gpu/shadps4/video_core/renderer_vulkan/host_passes/fsr_pass.cpp
+--- a/gpu/shadps4/video_core/renderer_vulkan/host_passes/fsr_pass.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/host_passes/fsr_pass.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/renderer_vulkan/gow149_sets.h"
+ //  SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
+ //  SPDX-License-Identifier: GPL-2.0-or-later
+ 
+@@ -67,7 +68,7 @@
+ 
+     descriptor_set_layout =
+         Check<"create fsr descriptor set layout">(device.createDescriptorSetLayoutUnique({
+-            .flags = vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptor,
++            .flags = Vulkan::Sets149::Flags(),
+             .bindingCount = layoutBindings.size(),
+             .pBindings = layoutBindings.data(),
+         }));
+@@ -86,7 +87,7 @@
+     ASSERT(cs_rcas_module);
+     SetObjectName(device, cs_rcas_module, "fsr.comp [RCAS]");
+ 
+-    pipeline_layout = Check<"fsp pipeline layout">(device.createPipelineLayoutUnique({
++    pipeline_layout = Check<"fsp pipeline layout">(Vulkan::Sets149::Layout(device, {
+         .setLayoutCount = 1,
+         .pSetLayouts = &descriptor_set_layout.get(),
+         .pushConstantRangeCount = 1,
+@@ -236,7 +237,7 @@
+             }};
+ 
+             cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, easu_pipeline.get());
+-            cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, pipeline_layout.get(), 0,
++            Vulkan::Sets149::Write(cmdbuf, vk::PipelineBindPoint::eCompute, pipeline_layout.get(), 0,
+                                         set_writes);
+             cmdbuf.pushConstants(pipeline_layout.get(), vk::ShaderStageFlagBits::eCompute, 0,
+                                  sizeof(FSRConstants), &consts);
+@@ -311,7 +312,7 @@
+             }};
+ 
+             cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, rcas_pipeline.get());
+-            cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, pipeline_layout.get(), 0,
++            Vulkan::Sets149::Write(cmdbuf, vk::PipelineBindPoint::eCompute, pipeline_layout.get(), 0,
+                                         set_writes);
+             cmdbuf.pushConstants(pipeline_layout.get(), vk::ShaderStageFlagBits::eCompute, 0,
+                                  sizeof(FSRConstants), &consts);
+@@ -356,7 +357,7 @@
+         }};
+ 
+         cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, easu_pipeline.get());
+-        cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, pipeline_layout.get(), 0,
++        Vulkan::Sets149::Write(cmdbuf, vk::PipelineBindPoint::eCompute, pipeline_layout.get(), 0,
+                                     set_writes);
+         cmdbuf.pushConstants(pipeline_layout.get(), vk::ShaderStageFlagBits::eCompute, 0,
+                              sizeof(FSRConstants), &consts);
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/host_passes/pp_pass.cpp b/gpu/shadps4/video_core/renderer_vulkan/host_passes/pp_pass.cpp
+--- a/gpu/shadps4/video_core/renderer_vulkan/host_passes/pp_pass.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/host_passes/pp_pass.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/renderer_vulkan/gow149_sets.h"
+ //  SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
+ //  SPDX-License-Identifier: GPL-2.0-or-later
+ 
+@@ -26,7 +27,7 @@
+     };
+ 
+     const vk::DescriptorSetLayoutCreateInfo desc_layout_ci{
+-        .flags = vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
++        .flags = Vulkan::Sets149::Flags(),
+         .bindingCount = static_cast<u32>(bindings.size()),
+         .pBindings = bindings.data(),
+     };
+@@ -69,7 +70,7 @@
+     };
+ 
+     pipeline_layout =
+-        Check<"create pp pipeline layout">(device.createPipelineLayoutUnique(layout_info));
++        Check<"create pp pipeline layout">(Vulkan::Sets149::Layout(device, layout_info));
+ 
+     const std::array pp_color_formats{
+         surface_format,
+@@ -251,7 +252,7 @@
+                              },
+                          });
+ 
+-    cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eGraphics, *pipeline_layout, 0, set_writes);
++    Vulkan::Sets149::Write(cmdbuf, vk::PipelineBindPoint::eGraphics, *pipeline_layout, 0, set_writes);
+     cmdbuf.pushConstants(*pipeline_layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(Settings),
+                          &settings);
+ 
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_camera_motion.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_camera_motion.cpp
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_camera_motion.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_camera_motion.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/renderer_vulkan/gow149_sets.h"
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ #include "video_core/renderer_vulkan/vk_camera_motion.h"
+ #include "video_core/renderer_vulkan/gow3_camera_layout.h"
+@@ -76,14 +77,14 @@
+              .stageFlags = vk::ShaderStageFlagBits::eCompute},
+         }};
+         motion_desc_layout = Check(device.createDescriptorSetLayoutUnique({
+-            .flags = vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
++            .flags = Vulkan::Sets149::Flags(),
+             .bindingCount = static_cast<u32>(motion_bindings.size()),
+             .pBindings = motion_bindings.data(),
+         }));
+         const vk::PushConstantRange range{.stageFlags = vk::ShaderStageFlagBits::eCompute,
+                                           .offset = 0,
+                                           .size = sizeof(PushConstants)};
+-        motion_pipeline_layout = Check(device.createPipelineLayoutUnique({
++        motion_pipeline_layout = Check(Vulkan::Sets149::Layout(device, {
+             .setLayoutCount = 1,
+             .pSetLayouts = &*motion_desc_layout,
+             .pushConstantRangeCount = 1,
+@@ -121,7 +122,7 @@
+          .stageFlags = vk::ShaderStageFlagBits::eCompute},
+     }};
+     desc_layout = Check(device.createDescriptorSetLayoutUnique({
+-        .flags = vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
++        .flags = Vulkan::Sets149::Flags(),
+         .bindingCount = static_cast<u32>(bindings.size()),
+         .pBindings = bindings.data(),
+     }));
+@@ -130,7 +131,7 @@
+         .offset = 0,
+         .size = sizeof(PushConstants),
+     };
+-    pipeline_layout = Check(device.createPipelineLayoutUnique({
++    pipeline_layout = Check(Vulkan::Sets149::Layout(device, {
+         .setLayoutCount = 1,
+         .pSetLayouts = &*desc_layout,
+         .pushConstantRangeCount = 1,
+@@ -228,7 +229,7 @@
+          .pImageInfo = &object_info},
+     }};
+     cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, *motion_pipeline);
+-    cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, *motion_pipeline_layout, 0,
++    Vulkan::Sets149::Write(cmdbuf, vk::PipelineBindPoint::eCompute, *motion_pipeline_layout, 0,
+                                 writes);
+     cmdbuf.pushConstants(*motion_pipeline_layout, vk::ShaderStageFlagBits::eCompute, 0,
+                          sizeof(push), &push);
+@@ -439,7 +440,7 @@
+     }};
+     const auto cmdbuf = scheduler.CommandBuffer();
+     cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, *overlay_pipeline);
+-    cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, *pipeline_layout, 0, writes);
++    Vulkan::Sets149::Write(cmdbuf, vk::PipelineBindPoint::eCompute, *pipeline_layout, 0, writes);
+     cmdbuf.pushConstants(*pipeline_layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(push),
+                          &push);
+     // The previous frame buffer was written by the last dispatch.
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+@@ -655,8 +655,8 @@
+                                 ? step_rate_0
+                                 : (step_rate == InstanceIdType::OverStepRate1 ? step_rate_1 : 1);
+         if constexpr (std::is_same_v<Binding, vk::VertexInputBindingDescription2EXT>) {
+-            bindings.back().divisor = divisor;
+-        } else if (step_rate != InstanceIdType::None) {
++            bindings.back().divisor = instance.HasDivisor149() ? divisor : 1u;
++        } else if (instance.HasDivisor149() && step_rate != InstanceIdType::None) {
+             divisors.push_back(vk::VertexInputBindingDivisorDescriptionEXT{
+                 .binding = attrib.semantic,
+                 .divisor = divisor,
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_instance.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_instance.cpp
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_instance.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_instance.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/renderer_vulkan/gow149_sets.h"
+ // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+@@ -192,6 +193,7 @@
+ }
+ 
+ Instance::~Instance() {
++    Sets149::Clear();
+     ImGui::Core::Shutdown(GetDevice());
+     vmaDestroyAllocator(allocator);
+ }
+@@ -224,6 +226,7 @@
+     const vk::StructureChain feature_chain = physical_device.getFeatures2<
+         vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan11Features,
+         vk::PhysicalDeviceVulkan12Features, vk::PhysicalDeviceVulkan13Features,
++        vk::PhysicalDeviceVertexAttributeDivisorFeatures,
+         vk::PhysicalDeviceRobustness2FeaturesEXT,
+         vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT,
+         vk::PhysicalDevicePrimitiveTopologyListRestartFeaturesEXT,
+@@ -283,14 +286,13 @@
+     ASSERT_MSG(add_extension(VK_KHR_SWAPCHAIN_EXTENSION_NAME),
+                "Required Vulkan extension unavailable: {}", VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+ #endif
+-    ASSERT_MSG(add_extension(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME),
+-               "Required Vulkan extension unavailable: {}", VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
+-    ASSERT_MSG(add_extension(VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME),
+-               "Required Vulkan extension unavailable: {}",
+-               VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
+-    ASSERT_MSG(add_extension(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME),
+-               "Required Vulkan extension unavailable: {}", VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);
+-
++    if (!add_extension(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME)) {
++        push_descriptor_props.maxPushDescriptors = 0;
++    }
++    divisor149 = feature_chain.get<vk::PhysicalDeviceVertexAttributeDivisorFeatures>()
++                     .vertexAttributeInstanceRateDivisor &&
++                 add_extension(VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
++    const bool robust149 = add_extension(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);
+     const auto robustness2_features = feature_chain.get<vk::PhysicalDeviceRobustness2FeaturesEXT>();
+     const bool arm = properties.vendorID == 0x13b5;
+     const bool image_core =
+@@ -306,8 +308,10 @@
+                  NeedsBackedArenas(), bool(robustness2_features.robustBufferAccess2),
+                  bool(robustness2_features.robustImageAccess2));
+     }
+-    ASSERT_MSG(robustness2_features.nullDescriptor,
+-               "Required Vulkan feature unavailable: nullDescriptor");
++    null149 = robust149 && robustness2_features.nullDescriptor;
++    if (!null149 && !arm) return false;
++    if (arm) std::fprintf(stderr,"GOW149 nativeNull=%u robust2=%u\n", unsigned(null149), unsigned(robust149));
++
+ 
+     // Optional
+     maintenance_5 = add_extension(VK_KHR_MAINTENANCE_5_EXTENSION_NAME);
+@@ -642,7 +646,7 @@
+         vk::PhysicalDeviceRobustness2FeaturesEXT{
+             .robustBufferAccess2 = robustness2_features.robustBufferAccess2,
+             .robustImageAccess2 = robustness2_features.robustImageAccess2,
+-            .nullDescriptor = true,
++            .nullDescriptor = null149,
+         },
+         vk::PhysicalDeviceVertexInputDynamicStateFeaturesEXT{
+             .vertexInputDynamicState = true,
+@@ -789,12 +793,19 @@
+     if (!gow_material_vrs) {
+         device_chain.unlink<vk::PhysicalDeviceFragmentShadingRateFeaturesKHR>();
+     }
++    if (!robust149) device_chain.unlink<vk::PhysicalDeviceRobustness2FeaturesEXT>();
++    if (!divisor149)
++        device_chain.unlink<vk::PhysicalDeviceVertexAttributeDivisorFeatures>();
+     auto [device_result, dev] = physical_device.createDeviceUnique(device_chain.get());
+     if (device_result != vk::Result::eSuccess) {
+         LOG_CRITICAL(Render_Vulkan, "Failed to create device: {}", vk::to_string(device_result));
+         return false;
+     }
+     device = std::move(dev);
++    Sets149::device = *device;
++    Sets149::native = MaxPushDescriptors() != 0;
++    std::fprintf(stderr,"GOW149 push=%u divisor=%d BC=%u\n", MaxPushDescriptors(),
++                 int(divisor149), unsigned(features.textureCompressionBC));
+ 
+     VULKAN_HPP_DEFAULT_DISPATCHER.init(*device);
+     if (pipeline_binaries) {
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_instance.h b/gpu/shadps4/video_core/renderer_vulkan/vk_instance.h
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_instance.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_instance.h
+@@ -432,6 +432,9 @@
+     }
+ 
+     /// Returns the maximum number of push descriptors.
++    bool NativeNull149() const { return null149; }
++    bool HasDivisor149() const { return divisor149; }
++    u32 HostDescriptorLimit() const { return MaxPushDescriptors() ? MaxPushDescriptors() : 32u; }
+     u32 MaxPushDescriptors() const {
+         return push_descriptor_props.maxPushDescriptors;
+     }
+@@ -566,6 +569,8 @@
+     vk::PhysicalDeviceVulkan11Properties vk11_props;
+     vk::PhysicalDeviceVulkan12Properties vk12_props;
+     vk::PhysicalDeviceVulkan13Properties vk13_props;
++    bool null149{};
++    bool divisor149{};
+     vk::PhysicalDevicePushDescriptorPropertiesKHR push_descriptor_props;
+     vk::PhysicalDeviceFeatures features;
+     vk::PhysicalDeviceVulkan12Features vk12_features;
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+@@ -575,6 +575,7 @@
+         .needs_unorm_fixup = instance.GetDriverID() == vk::DriverId::eMesaKosmickrisp,
+         .needs_clip_distance_emulation = instance.GetDriverID() == vk::DriverId::eNvidiaProprietary,
+         .supports_shader_stencil_export = instance_.IsShaderStencilExportSupported(),
++        .pull_instance149 = !instance_.HasDivisor149(),
+     };
+ 
+     const auto driver_data = LoadDriverCache();
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_platform.h b/gpu/shadps4/video_core/renderer_vulkan/vk_platform.h
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_platform.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_platform.h
+@@ -1,3 +1,4 @@
++#include "video_core/gow140_trace.h"
+ // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+@@ -52,6 +53,7 @@
+ 
+ template <StringLiteral msg = "">
+ static void Check(vk::Result r) {
++    if (r == vk::Result::eErrorDeviceLost) Gow140::Stop("Vulkan check", -4, 0, 0);
+     if constexpr (msg.len <= 1) {
+         ASSERT_MSG(r == vk::Result::eSuccess, "vk::Result={}", vk::to_string(r));
+     } else {
+@@ -62,6 +64,7 @@
+ 
+ template <StringLiteral msg = "", typename T>
+ static T Check(vk::ResultValue<T> r) {
++    if (r.result == vk::Result::eErrorDeviceLost) Gow140::Stop("Vulkan check", -4, 0, 0);
+     if constexpr (msg.len <= 1) {
+         ASSERT_MSG(r.result == vk::Result::eSuccess, "vk::Result={}", vk::to_string(r.result));
+     } else {
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_predication.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_predication.cpp
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_predication.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_predication.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/renderer_vulkan/gow149_sets.h"
+ // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+@@ -163,7 +164,7 @@
+         },
+     }};
+     const vk::DescriptorSetLayoutCreateInfo desc_layout_ci = {
+-        .flags = vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
++        .flags = Vulkan::Sets149::Flags(),
+         .bindingCount = static_cast<u32>(bindings.size()),
+         .pBindings = bindings.data(),
+     };
+@@ -184,7 +185,7 @@
+         .pushConstantRangeCount = 1U,
+         .pPushConstantRanges = &push_range,
+     };
+-    reduce_pipeline_layout = Check(device.createPipelineLayoutUnique(layout_info));
++    reduce_pipeline_layout = Check(Vulkan::Sets149::Layout(device, layout_info));
+ 
+     const vk::ComputePipelineCreateInfo pipeline_info = {
+         .stage =
+@@ -699,7 +700,7 @@
+             },
+         }};
+         cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline);
+-        cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, layout, 0, writes);
++        Vulkan::Sets149::Write(cmdbuf, vk::PipelineBindPoint::eCompute, layout, 0, writes);
+         const ReducePushConstants push_constants = {
+             .src_index = src_index,
+             .count = count,
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp
+@@ -161,7 +161,7 @@
+     }
+ 
+     spatial2018 = std::getenv("GOW3_ANDROID_PORT") && std::getenv("GOW2018_FSR") &&
+-                  instance.MaxPushDescriptors() >= 3 && instance.IsStorageImageWriteWithoutFormatEnabled();
++                  instance.HostDescriptorLimit() >= 3 && instance.IsStorageImageWriteWithoutFormatEnabled();
+     if (!std::getenv("GOW3_ANDROID_PORT") || spatial2018) {
+         fsr_pass.Create(device, instance.GetAllocator(), num_images);
+     }
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -408,6 +408,62 @@
+     return push_data;
+ }
+ 
++// Null resources for Arm drivers with core robustness but no nullDescriptor.
++// Allocate once before work can be queued. Never bind a guest page as scratch.
++// Keep writable sinks separate from read-only zero resources.
++struct Rasterizer::Empty149 {
++    struct Slot {
++        VideoCore::UniqueImage image;
++        vk::UniqueImageView view;
++    };
++    Slot slots[2][2][5];
++    VideoCore::Buffer zero, sink;
++
++    Empty149(const Instance& dev, Scheduler& sched)
++      : zero(dev,0,4096,VideoCore::MemoryType::DeviceLocal,"Mali zero"),
++        sink(dev,0,4096,VideoCore::MemoryType::DeviceLocal,"Mali sink") {
++        auto cmd = sched.CommandBuffer();
++        cmd.fillBuffer(zero.Handle(),0,4096,0);
++        cmd.fillBuffer(sink.Handle(),0,4096,0);
++        using V=vk::ImageViewType;
++        constexpr V types[] = {V::e2D,V::e2DArray,V::e1D,V::e1DArray,V::e3D};
++        constexpr vk::ImageSubresourceRange range{vk::ImageAspectFlagBits::eColor,0,1,0,1};
++        using S=vk::PipelineStageFlagBits;
++        using A=vk::AccessFlagBits;
++        for (unsigned w=0; w<2; ++w) for (unsigned i=0; i<2; ++i)
++        for (unsigned k=0; k<5; ++k) {
++            auto& slot=slots[w][i][k];
++            const auto format=i ? vk::Format::eR32Uint : vk::Format::eR8G8B8A8Unorm;
++            const auto type=k==4 ? vk::ImageType::e3D :
++                             k>=2 ? vk::ImageType::e1D : vk::ImageType::e2D;
++            slot.image=VideoCore::UniqueImage(dev.GetDevice(),dev.GetAllocator());
++            slot.image.Create({.imageType=type,.format=format,.extent={1,1,1},
++                .mipLevels=1,.arrayLayers=1,.samples=vk::SampleCountFlagBits::e1,
++                .tiling=vk::ImageTiling::eOptimal,
++                .usage=vk::ImageUsageFlagBits::eTransferDst |
++                    (w ? vk::ImageUsageFlagBits::eStorage : vk::ImageUsageFlagBits::eSampled)});
++            const vk::Image img=slot.image;
++            slot.view=Check(dev.GetDevice().createImageViewUnique({
++                .image=img,.viewType=types[k],.format=format,.subresourceRange=range}));
++            const vk::ImageMemoryBarrier init{.dstAccessMask=A::eTransferWrite,
++                .oldLayout=vk::ImageLayout::eUndefined,.newLayout=vk::ImageLayout::eGeneral,
++                .srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,
++                .image=img,.subresourceRange=range};
++            cmd.pipelineBarrier(S::eTopOfPipe,S::eTransfer,{}, {},{},init);
++            cmd.clearColorImage(img,vk::ImageLayout::eGeneral,vk::ClearColorValue{},range);
++        }
++        const vk::MemoryBarrier ready{.srcAccessMask=A::eTransferWrite,
++            .dstAccessMask=A::eMemoryRead|A::eMemoryWrite};
++        cmd.pipelineBarrier(S::eTransfer,S::eAllCommands,{},ready,{},{});
++    }
++    vk::ImageView View(AmdGpu::ImageType type,bool integer,bool writable) const {
++        using T=AmdGpu::ImageType;
++        const unsigned k=type==T::Color3D ? 4 : type==T::Color1DArray ? 3 :
++            type==T::Color1D ? 2 : type==T::Color2DArray || type==T::Color2DMsaaArray ? 1 : 0;
++        return *slots[writable][integer][k].view;
++    }
++};
++
+ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime& runtime_,
+                        AmdGpu::Liverpool* liverpool_)
+     : instance{instance_}, scheduler{scheduler_}, runtime{runtime_}, page_manager{this},
+@@ -418,6 +474,7 @@
+       predication{instance, scheduler, buffer_cache},
+       host_markers_enabled{EmulatorSettings.IsVkHostMarkersEnabled()},
+       guest_markers_enabled{EmulatorSettings.IsVkGuestMarkersEnabled()} {
++    if (!instance.NativeNull149()) empty149 = std::make_unique<Empty149>(instance,scheduler);
+     predication.SetCounterPairs(liverpool->CounterPairs());
+     // Before the rasterizer is bound: Liverpool enqueues buffers only once it sees it.
+     draw_prep = std::make_unique<DrawPreparation>(pipeline_cache);
+@@ -2669,7 +2726,7 @@
+     // Inputs a draw-preparation worker read from the same registers and (verified) user data.
+     const auto& fetch = pipeline->GetFetchShader();
+     const PreparedVertexInputs* ready =
+-        prepared && prepared->vertex.valid && instance.IsVertexInputDynamicState() && fetch &&
++        prepared && prepared->vertex.valid && instance.HasDivisor149() && instance.IsVertexInputDynamicState() && fetch &&
+                 fetch->attributes.size() == prepared->vertex.count && !FrameCapture::Active() &&
+                 !Gow3Toggle::Disabled(Gow3Toggle::PreparedResources)
+             ? &prepared->vertex
+@@ -2797,11 +2854,11 @@
+             } else {
+                 bytes = 0;
+             }
+-            host_buffers.emplace_back(bytes ? backing->Handle() : vk::Buffer{});
++            host_buffers.emplace_back(bytes ? backing->Handle() : empty149 ? empty149->zero.Handle() : vk::Buffer{});
+             host_offsets.push_back(bytes ? offset : 0);
+             host_sizes.push_back(bytes);
+         } else {
+-            host_buffers.emplace_back(VK_NULL_HANDLE);
++            host_buffers.emplace_back(empty149 ? empty149->zero.Handle() : vk::Buffer{});
+             host_offsets.push_back(0);
+             host_sizes.push_back(0);
+         }
+@@ -3082,7 +3139,8 @@
+                 // Permutations compiled without enabled planes never read the buffer, so the
+                 // declared binding is satisfied with a null descriptor instead of a copy.
+                 if (Regs().clipper_control.user_clip_plane_enable == 0) {
+-                    buffer_infos.emplace_back(VK_NULL_HANDLE, 0, VK_WHOLE_SIZE);
++                    buffer_infos.emplace_back(empty149 ? (desc.is_written ? empty149->sink.Handle() :
++                        empty149->zero.Handle()) : vk::Buffer{}, 0, VK_WHOLE_SIZE);
+                 } else {
+                     auto& vk_buffer = buffer_cache.GetStreamBuffer();
+                     std::array<float, AmdGpu::NUM_CLIP_PLANES * 4> planes{};
+@@ -3149,7 +3207,8 @@
+                 GowGraphicsLog::Record(GowGraphicsLog::EmptyBuffer, unsigned(stage.sw_stage),
+                     stage.pgm_hash, buffer_index, vsharp.base_address, vsharp.GetSize(), 0,
+                     GowGraphicsLog::Missing(desc.sharp_fetch, 4));
+-                buffer_infos.emplace_back(VK_NULL_HANDLE, 0, VK_WHOLE_SIZE);
++                buffer_infos.emplace_back(empty149 ? (desc.is_written ? empty149->sink.Handle() :
++                        empty149->zero.Handle()) : vk::Buffer{}, 0, VK_WHOLE_SIZE);
+             } else {
+                 // shadPS4 #5770: avoid repeatedly tracking the adjacent Wwise heap.
+                 const bool unbounded = !desc.is_written && vsharp.num_records == 0xffffffffu;
+@@ -3168,7 +3227,8 @@
+                 // A non-null guest descriptor can resolve to an unmapped page.
+                 // Vulkan forbids a zero range, including for a uniform buffer.
+                 if (!size) {
+-                    buffer_infos.emplace_back(VK_NULL_HANDLE, 0, VK_WHOLE_SIZE);
++                    buffer_infos.emplace_back(empty149 ? (desc.is_written ? empty149->sink.Handle() :
++                        empty149->zero.Handle()) : vk::Buffer{}, 0, VK_WHOLE_SIZE);
+                 } else {
+                     const auto [buffer, offset] = buffer_cache.ObtainBuffer(
+                         vsharp.base_address, size, desc.is_written, desc.is_formatted);
+@@ -3261,7 +3321,7 @@
+                               bool& barrier, bool on_helper) {
+     const u32 first_image_idx = image_infos.size();
+     TextureSet* set_slot = nullptr;
+-    if (!on_helper && BindTexturesFromSet(stage, prepared, first_image_idx, barrier, set_slot)) {
++    if (!empty149 && !on_helper && BindTexturesFromSet(stage, prepared, first_image_idx, barrier, set_slot)) {
+         // Descriptor writes: one per image (no mip arrays in a memoized set).
+         for (u32 i = 0; i < stage.images.size(); ++i) {
+             auto& set_write = set_writes[write_index++];
+@@ -3598,6 +3658,7 @@
+ 
+     u32 image_info_idx = first_image_idx;
+     u32 image_binding_idx = 0;
++    u32 resource149 = 0;
+     for (u32 array_size : image_descriptor_array_sizes) {
+         const auto& desc = *image_bindings[image_binding_idx].second;
+         const bool is_storage = desc.type == VideoCore::TextureCache::BindingType::Storage;
+@@ -3608,6 +3669,17 @@
+         set_write.descriptorCount = array_size;
+         set_write.descriptorType =
+             is_storage ? vk::DescriptorType::eStorageImage : vk::DescriptorType::eSampledImage;
++        if (empty149) {
++            const auto& resource = stage.images[resource149++];
++            const auto sharp = resource.GetSharp(stage);
++            set_write.descriptorType = resource.is_written ? vk::DescriptorType::eStorageImage :
++                                                            vk::DescriptorType::eSampledImage;
++            for (u32 n=0; n<array_size; ++n) {
++                auto& item=image_infos[image_info_idx+n];
++                if (!item.imageView) item.imageView=empty149->View(sharp.GetViewType(resource.is_array),
++                    AmdGpu::IsInteger(sharp.GetNumberFmt()),resource.is_written);
++            }
++        }
+         set_write.pImageInfo = &image_infos[image_info_idx];
+ 
+         image_info_idx += array_size;
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
+@@ -364,6 +364,8 @@
+ private:
+     friend class VideoCore::BufferCache;
+ 
++    struct Empty149;
++    std::unique_ptr<Empty149> empty149;
+     const Instance& instance;
+     Scheduler& scheduler;
+     Runtime& runtime;
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_resource_pool.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_resource_pool.cpp
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_resource_pool.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_resource_pool.cpp
+@@ -180,7 +180,7 @@
+ 
+ void DescriptorHeap::CreateDescriptorPool() {
+     const vk::DescriptorPoolCreateInfo pool_info = {
+-        .flags = vk::DescriptorPoolCreateFlagBits::eUpdateAfterBind,
++        .flags = {}, // sets are fully updated before binding, never after bind
+         .maxSets = descriptor_heap_count,
+         .poolSizeCount = static_cast<u32>(pool_sizes.size()),
+         .pPoolSizes = pool_sizes.data(),
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_scene_resolution.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_scene_resolution.cpp
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scene_resolution.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scene_resolution.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/renderer_vulkan/gow149_sets.h"
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ #include "video_core/renderer_vulkan/vk_scene_resolution.h"
+ #include "video_core/renderer_vulkan/vk_instance.h"
+@@ -326,7 +327,7 @@
+                                    .descriptorType = vk::DescriptorType::eSampledImage,
+                                    .pImageInfo = &infos[1]},
+         };
+-        cmd.pushDescriptorSetKHR(vk::PipelineBindPoint::eGraphics, layout, 0,
++        Vulkan::Sets149::Write(cmd, vk::PipelineBindPoint::eGraphics, layout, 0,
+                                  vk::ArrayProxy<const vk::WriteDescriptorSet>(
+                                      stencil ? 2u : 1u, writes.data()));
+         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline);
+@@ -369,12 +370,12 @@
+                                        vk::ShaderStageFlagBits::eFragment},
+     };
+     resample_set_layout = Check(device.createDescriptorSetLayoutUnique({
+-        .flags = vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
++        .flags = Vulkan::Sets149::Flags(),
+         .bindingCount = u32(bindings.size()), .pBindings = bindings.data(),
+     }));
+     const auto set_layout = *resample_set_layout;
+     const vk::PushConstantRange push{vk::ShaderStageFlagBits::eFragment, 0, sizeof(u32)};
+-    resample_layout = Check(device.createPipelineLayoutUnique({
++    resample_layout = Check(Vulkan::Sets149::Layout(device, {
+         .setLayoutCount = 1, .pSetLayouts = &set_layout,
+         .pushConstantRangeCount = 1, .pPushConstantRanges = &push,
+     }));
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/renderer_vulkan/gow149_sets.h"
+ // SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+@@ -530,6 +531,7 @@
+ 
+     ++vertex_epoch102;
+     current_cmdbuf = command_pool.Commit();
++    Sets149::Recycle(current_cmdbuf);
+     Check(current_cmdbuf.begin(begin_info));
+ 
+     // Invalidate dynamic state so it gets applied to the new command buffer.
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_shader_hle.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_shader_hle.cpp
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_shader_hle.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_shader_hle.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/renderer_vulkan/gow149_sets.h"
+ // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+@@ -59,14 +60,14 @@
+                            .stageFlags = vk::ShaderStageFlagBits::eCompute};
+         }
+         p.set_layout = Check(device.createDescriptorSetLayoutUnique({
+-            .flags = vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
++            .flags = Vulkan::Sets149::Flags(),
+             .bindingCount = static_cast<u32>(bindings.size()),
+             .pBindings = bindings.data(),
+         }));
+         const vk::PushConstantRange range{.stageFlags = vk::ShaderStageFlagBits::eCompute,
+                                           .offset = 0,
+                                           .size = sizeof(u32)};
+-        p.layout = Check(device.createPipelineLayoutUnique({
++        p.layout = Check(Vulkan::Sets149::Layout(device, {
+             .setLayoutCount = 1,
+             .pSetLayouts = &*p.set_layout,
+             .pushConstantRangeCount = 1,
+@@ -123,7 +124,7 @@
+                          .pBufferInfo = &infos[i]};
+         }
+         cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, *pipe.pipeline);
+-        cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, *pipe.layout, 0, writes);
++        Vulkan::Sets149::Write(cmdbuf, vk::PipelineBindPoint::eCompute, *pipe.layout, 0, writes);
+         cmdbuf.pushConstants(*pipe.layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(count),
+                              &count);
+         cmdbuf.dispatch(count, 1, 1);
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
+@@ -33,6 +33,11 @@
+ constexpr u64 PREWARM_BLOCKS = 8;
+ constexpr u64 LARGE_MIN_GRANULARITY = 64_KB;
+ constexpr u64 BLOCK_SIZE = 16_MB;
++
++template<class Retired>
++bool CanLease149(u64 previous, u64 current, Retired retired) {
++    return !previous || previous == current || (previous < current && retired(previous));
++}
+ 
+ u64 RoundAllocationSize(u64 size) {
+     const u64 step = std::max(std::bit_floor(size) / 4, LARGE_MIN_GRANULARITY);
+@@ -71,11 +76,23 @@
+ 
+ StagingBufferRef StagingBufferPool::RequestFromRing(Ring& ring, u64 size, u64 alignment,
+                                                     MemoryType type) {
++    // Isolate upload and tile scratch generations on Arm. Reserve within a tick
++    // is still suballocated, with StreamBuffer watches protecting wraps. No
++    // waiting on the current (possibly unsubmitted) tick or on readback leases.
++    const bool rotate = instance.GetVendorID() == 0x13b5 &&
++        (type == MemoryType::HostUncached || type == MemoryType::DeviceLocal);
++    const u64 generation = scheduler.CurrentTick();
++    if (rotate && !ring.blocks.empty() && ring.generation149 != generation) {
++        ring.current = (ring.current + 1) % ring.blocks.size();
++        ring.generation149 = generation;
++    }
+     Block* best{};
+     u64 best_offset{};
+     for (size_t i = 0; i < ring.blocks.size(); ++i) {
+         const size_t index = (ring.current + i) % ring.blocks.size();
+         Block* block = &ring.blocks[index];
++        if (rotate && !CanLease149(block->buffer->LastTick(), generation,
++                                  [&](u64 t){ return scheduler.IsFree(t); })) continue;
+         if (const auto offset = block->buffer->Reserve(size, alignment, false)) {
+             ring.current = index;
+             best = block;
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.h b/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.h
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_staging_buffer_pool.h
+@@ -58,6 +58,7 @@
+     struct Ring {
+         std::vector<Block> blocks;
+         size_t current = 0;
++        u64 generation149{};
+     };
+ 
+     struct LargeBuffer {
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain.cpp
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/gow140_trace.h"
+ #ifndef __ANDROID__
+ // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+@@ -115,6 +116,7 @@
+     }
+ 
+     auto result = instance.GetDevice().waitIdle();
++    if (result == vk::Result::eErrorDeviceLost) Gow140::Stop("WSI",int(result),0,0);
+     if (result != vk::Result::eSuccess) {
+         LOG_WARNING(ImGui, "Failed to wait for Vulkan device idle on mode change: {}",
+                     vk::to_string(result));
+@@ -131,6 +133,7 @@
+     vk::Result result =
+         device.acquireNextImageKHR(swapchain, std::numeric_limits<u64>::max(),
+                                    image_acquired[frame_index], VK_NULL_HANDLE, &image_index);
++    if (result == vk::Result::eErrorDeviceLost) Gow140::Stop("WSI",int(result),0,0);
+ 
+     switch (result) {
+     case vk::Result::eSuccess:
+@@ -161,6 +164,7 @@
+     };
+ 
+     auto result = instance.GetPresentQueue().presentKHR(present_info);
++    if (result == vk::Result::eErrorDeviceLost) Gow140::Stop("WSI",int(result),0,0);
+     if (result == vk::Result::eErrorOutOfDateKHR || result == vk::Result::eSuboptimalKHR) {
+         needs_recreation = true;
+     } else {
+@@ -250,7 +254,8 @@
+     if (Gow3Settings::Get().vsync == vsync) {
+         return;
+     }
+-    if (const auto result = instance.GetDevice().waitIdle(); result != vk::Result::eSuccess) {
++    if (const auto result = instance.GetDevice().waitIdle();
++    if (result == vk::Result::eErrorDeviceLost) Gow140::Stop("WSI",int(result),0,0); result != vk::Result::eSuccess) {
+         LOG_WARNING(Render_Vulkan, "Failed to wait for the device before a VSync change: {}",
+                     vk::to_string(result));
+     }
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_temporal_upscaler.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_temporal_upscaler.cpp
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_temporal_upscaler.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_temporal_upscaler.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/renderer_vulkan/gow149_sets.h"
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ #include "video_core/renderer_vulkan/vk_temporal_upscaler.h"
+ #include "video_core/renderer_vulkan/vk_gpu_profiler.h"
+@@ -210,7 +211,7 @@
+     if (std::getenv("GOW2018_FSR") && std::getenv("GOW3_ANDROID_PORT")) {
+         gow_bias = gow_profile.materialBias();
+         const auto props = instance.GetPhysicalDevice();
+-        gow_fsr = gow_profile.valid() && instance.MaxPushDescriptors() >= 2 &&
++        gow_fsr = gow_profile.valid() && instance.HostDescriptorLimit() >= 2 &&
+             instance.IsStorageImageWriteWithoutFormatEnabled() &&
+             (props.getFormatProperties(vk::Format::eR16G16B16A16Sfloat).optimalTilingFeatures &
+              vk::FormatFeatureFlagBits::eBlitSrc) &&
+@@ -451,13 +452,13 @@
+     if (!gow_fsr || !res || std::sscanf(res,"%ux%u",&w,&h)!=2 || !w || !h) return 0;
+     const auto device=instance.GetDevice();
+     u32 built=0;
+-    if (std::getenv("GOW2018_GSR2") && instance.MaxPushDescriptors()>=5 &&
++    if (std::getenv("GOW2018_GSR2") && instance.HostDescriptorLimit()>=5 &&
+         (instance.GetPhysicalDevice().getFormatProperties(vk::Format::eR16G16B16A16Sfloat).optimalTilingFeatures &
+          vk::FormatFeatureFlagBits::eSampledImageFilterLinear)) {
+         Gsr129 tmp;
+         if (BuildGsr137(tmp)) built+=2;
+     }
+-    if (instance.MaxPushDescriptors()>=2) {
++    if (instance.HostDescriptorLimit()>=2) {
+         const std::array<vk::DescriptorSetLayoutBinding,3> bindings{{
+             {.binding=0,.descriptorType=vk::DescriptorType::eSampledImage,
+              .descriptorCount=1,.stageFlags=vk::ShaderStageFlagBits::eCompute},
+@@ -467,10 +468,10 @@
+              .descriptorCount=1,.stageFlags=vk::ShaderStageFlagBits::eCompute},
+         }};
+         auto gow_decode_set = Check(device.createDescriptorSetLayoutUnique({
+-            .flags=vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
+-            .bindingCount=instance.MaxPushDescriptors() >= 3 ? 3u : 2u,.pBindings=bindings.data(),
++            .flags=Vulkan::Sets149::Flags(),
++            .bindingCount=instance.HostDescriptorLimit() >= 3 ? 3u : 2u,.pBindings=bindings.data(),
+         }));
+-        auto gow_decode_layout = Check(device.createPipelineLayoutUnique({
++        auto gow_decode_layout = Check(Vulkan::Sets149::Layout(device, {
+             .setLayoutCount=1,.pSetLayouts=&*gow_decode_set,
+         }));
+         const auto words = Gow2018::Decode(w,h);
+@@ -482,7 +483,7 @@
+         device.destroyShaderModule(module);
+         if (made.result != vk::Result::eSuccess) return built;
+         ++built;
+-        if (instance.MaxPushDescriptors()>=3 && instance.IsStorageImageWriteWithoutFormatEnabled()) {
++        if (instance.HostDescriptorLimit()>=3 && instance.IsStorageImageWriteWithoutFormatEnabled()) {
+             const auto spatial=Gow2018::Decode(w,h,true);
+             const auto shader=CompileSPV(spatial,device);
+             auto fused=device.createComputePipelineUnique(hostCache137,vk::ComputePipelineCreateInfo{
+@@ -652,10 +653,10 @@
+              .descriptorCount=1,.stageFlags=vk::ShaderStageFlagBits::eCompute},
+         }};
+         gow_decode_set = Check(device.createDescriptorSetLayoutUnique({
+-            .flags=vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
+-            .bindingCount=instance.MaxPushDescriptors() >= 3 ? 3u : 2u,.pBindings=bindings.data(),
++            .flags=Vulkan::Sets149::Flags(),
++            .bindingCount=instance.HostDescriptorLimit() >= 3 ? 3u : 2u,.pBindings=bindings.data(),
+         }));
+-        gow_decode_layout = Check(device.createPipelineLayoutUnique({
++        gow_decode_layout = Check(Vulkan::Sets149::Layout(device, {
+             .setLayoutCount=1,.pSetLayouts=&*gow_decode_set,
+         }));
+         const auto words = Gow2018::Decode(w,h);
+@@ -669,7 +670,7 @@
+         gow_decode = std::move(made.value);
+         gow_spatial110.reset();
+         gow_decoded110 = 0;
+-        if (instance.MaxPushDescriptors() >= 3 && instance.IsStorageImageWriteWithoutFormatEnabled()) {
++        if (instance.HostDescriptorLimit() >= 3 && instance.IsStorageImageWriteWithoutFormatEnabled()) {
+             const auto spatial = Gow2018::Decode(w,h,true);
+             const auto shader = CompileSPV(spatial,device);
+             auto fused = device.createComputePipelineUnique(hostCache137,vk::ComputePipelineCreateInfo{
+@@ -775,14 +776,14 @@
+                            .stageFlags = vk::ShaderStageFlagBits::eCompute};
+         }
+         layout = Check(device.createDescriptorSetLayoutUnique({
+-            .flags = vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
++            .flags = Vulkan::Sets149::Flags(),
+             .bindingCount = count,
+             .pBindings = bindings.data(),
+         }));
+         const vk::PushConstantRange push{.stageFlags = vk::ShaderStageFlagBits::eCompute,
+                                          .offset = 0,
+                                          .size = push_size};
+-        pipeline_layout = Check(device.createPipelineLayoutUnique({
++        pipeline_layout = Check(Vulkan::Sets149::Layout(device, {
+             .setLayoutCount = 1,
+             .pSetLayouts = &*layout,
+             .pushConstantRangeCount = 1,
+@@ -812,14 +813,14 @@
+                            .stageFlags = vk::ShaderStageFlagBits::eCompute};
+         }
+         merge_desc_layout = Check(device.createDescriptorSetLayoutUnique({
+-            .flags = vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
++            .flags = Vulkan::Sets149::Flags(),
+             .bindingCount = u32(bindings.size()),
+             .pBindings = bindings.data(),
+         }));
+         const vk::PushConstantRange push{.stageFlags = vk::ShaderStageFlagBits::eCompute,
+                                          .offset = 0,
+                                          .size = sizeof(u32)};
+-        merge_pipeline_layout = Check(device.createPipelineLayoutUnique({
++        merge_pipeline_layout = Check(Vulkan::Sets149::Layout(device, {
+             .setLayoutCount = 1,
+             .pSetLayouts = &*merge_desc_layout,
+             .pushConstantRangeCount = 1,
+@@ -841,10 +842,10 @@
+                 .descriptorCount = 1, .stageFlags = vk::ShaderStageFlagBits::eCompute};
+         }
+         taa_desc_layout = Check(device.createDescriptorSetLayoutUnique({
+-            .flags = vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
++            .flags = Vulkan::Sets149::Flags(),
+             .bindingCount = u32(bindings.size()), .pBindings = bindings.data()}));
+         const vk::PushConstantRange push{vk::ShaderStageFlagBits::eCompute, 0, 64};
+-        taa_pipeline_layout = Check(device.createPipelineLayoutUnique({
++        taa_pipeline_layout = Check(Vulkan::Sets149::Layout(device, {
+             .setLayoutCount = 1, .pSetLayouts = &*taa_desc_layout,
+             .pushConstantRangeCount = 1, .pPushConstantRanges = &push}));
+         taa_sampler = Check(device.createSamplerUnique({
+@@ -922,7 +923,7 @@
+             std::printf("TAA diagnostic: reset=%u jitter=%.6f,%.6f mode=%u\n",
+                         params.reset, jitter[0], jitter[1], params.pad);
+     }
+-    cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, *taa_pipeline_layout, 0, writes);
++    Vulkan::Sets149::Write(cmdbuf, vk::PipelineBindPoint::eCompute, *taa_pipeline_layout, 0, writes);
+     cmdbuf.pushConstants(*taa_pipeline_layout, vk::ShaderStageFlagBits::eCompute, 0,
+                          sizeof(params), &params);
+     cmdbuf.dispatch((out_width + 7) / 8, (out_height + 7) / 8, 1);
+@@ -944,7 +945,7 @@
+             sharpen_writes[i] = {.dstBinding = i, .descriptorCount = 1,
+                 .descriptorType = vk::DescriptorType::eStorageImage, .pImageInfo = &sharpen_infos[i]};
+         cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, *taa_sharpen_pipeline);
+-        cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute,
++        Vulkan::Sets149::Write(cmdbuf, vk::PipelineBindPoint::eCompute,
+                                     *taa_sharpen_pipeline_layout, 0, sharpen_writes);
+         cmdbuf.pushConstants(*taa_sharpen_pipeline_layout, vk::ShaderStageFlagBits::eCompute,
+                              0, sizeof(strength), &strength);
+@@ -1034,7 +1035,7 @@
+             .descriptorType = vk::DescriptorType::eStorageImage, .pImageInfo = &infos[i]};
+     cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute,
+                         ldr ? *taa_sharpen_ldr_pipeline : *taa_sharpen_pipeline);
+-    cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, *taa_sharpen_pipeline_layout, 0,
++    Vulkan::Sets149::Write(cmdbuf, vk::PipelineBindPoint::eCompute, *taa_sharpen_pipeline_layout, 0,
+                                 writes);
+     cmdbuf.pushConstants(*taa_sharpen_pipeline_layout, vk::ShaderStageFlagBits::eCompute, 0,
+                          sizeof(extra), &extra);
+@@ -1199,7 +1200,7 @@
+              .pImageInfo = &mask_info},
+         }};
+         cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline);
+-        cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, layout, 0,
++        Vulkan::Sets149::Write(cmdbuf, vk::PipelineBindPoint::eCompute, layout, 0,
+                                     writes);
+         cmdbuf.pushConstants(layout, vk::ShaderStageFlagBits::eCompute, 0,
+                              sizeof(params), params.data());
+@@ -1446,7 +1447,7 @@
+                          : debug_view == Gow3Settings::DebugMotion ? 2
+                                                                  : 0;
+         cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, *merge_pipeline);
+-        cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, *merge_pipeline_layout, 0,
++        Vulkan::Sets149::Write(cmdbuf, vk::PipelineBindPoint::eCompute, *merge_pipeline_layout, 0,
+                                     writes);
+         cmdbuf.pushConstants(*merge_pipeline_layout, vk::ShaderStageFlagBits::eCompute, 0,
+                              sizeof(mode), &mode);
+diff --git a/gpu/shadps4/video_core/texture_cache/blit_helper.cpp b/gpu/shadps4/video_core/texture_cache/blit_helper.cpp
+--- a/gpu/shadps4/video_core/texture_cache/blit_helper.cpp
++++ b/gpu/shadps4/video_core/texture_cache/blit_helper.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/renderer_vulkan/gow149_sets.h"
+ // SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+@@ -114,7 +115,7 @@
+         .descriptorType = vk::DescriptorType::eSampledImage,
+         .pImageInfo = &image_info,
+     };
+-    cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eGraphics, *single_texture_pl_layout, 0U,
++    Vulkan::Sets149::Write(cmdbuf, vk::PipelineBindPoint::eGraphics, *single_texture_pl_layout, 0U,
+                                 texture_write);
+ 
+     const MsPipelineKey key{num_samples, dst_pixel_format, false};
+@@ -215,7 +216,7 @@
+         .descriptorType = vk::DescriptorType::eSampledImage,
+         .pImageInfo = &image_info,
+     };
+-    cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eGraphics, *single_texture_pl_layout, 0U,
++    Vulkan::Sets149::Write(cmdbuf, vk::PipelineBindPoint::eGraphics, *single_texture_pl_layout, 0U,
+                                 texture_write);
+ 
+     const MsPipelineKey key{num_samples, pixel_format, src_msaa};
+@@ -264,7 +265,7 @@
+         .stageFlags = vk::ShaderStageFlagBits::eFragment,
+     };
+     const vk::DescriptorSetLayoutCreateInfo desc_layout_ci = {
+-        .flags = vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
++        .flags = Vulkan::Sets149::Flags(),
+         .bindingCount = 1U,
+         .pBindings = &texture_binding,
+     };
+@@ -279,7 +280,7 @@
+         .pPushConstantRanges = nullptr,
+     };
+     auto [layout_result, pipeline_layout] =
+-        instance.GetDevice().createPipelineLayoutUnique(layout_info);
++        Vulkan::Sets149::Layout(instance.GetDevice(), layout_info);
+     ASSERT_MSG(layout_result == vk::Result::eSuccess,
+                "Failed to create graphics pipeline layout: {}", vk::to_string(layout_result));
+     Vulkan::SetObjectName(instance.GetDevice(), *pipeline_layout, "Single texture pipeline layout");
+diff --git a/gpu/shadps4/video_core/texture_cache/image.cpp b/gpu/shadps4/video_core/texture_cache/image.cpp
+--- a/gpu/shadps4/video_core/texture_cache/image.cpp
++++ b/gpu/shadps4/video_core/texture_cache/image.cpp
+@@ -43,7 +43,7 @@
+             // flag is also used. The exception is multisample images when storage is not supported
+             // (shaderStorageImageMultisample): with ExtendedUsage a driver that cannot store to a
+             // multisample image may return only one supported sample, losing the MSAA render.
+-            if (info.num_samples == 1 || instance.IsMultisampleStorageImageSupported())
++            if (!info.props.color_only149 && (info.num_samples == 1 || instance.IsMultisampleStorageImageSupported()))
+                 usage |= vk::ImageUsageFlagBits::eStorage;
+         }
+     } else {
+@@ -307,6 +307,20 @@
+         }
+     }
+     if (image_format_properties.result == vk::Result::eErrorFormatNotSupported) {
++        // Retry the same compressed layout and usage. The optional flag alone
++        // can prevent PanVK from accepting an otherwise valid BCn image.
++        if (instance.GetVendorID() == 0x13b5 && info.props.is_block &&
++            (flags & vk::ImageCreateFlagBits::eExtendedUsage)) {
++            auto retry = format_info;
++            retry.flags &= ~vk::ImageCreateFlagBits::eExtendedUsage;
++            auto answer = instance.GetPhysicalDevice().getImageFormatProperties2(retry);
++            if (answer.result == vk::Result::eSuccess) {
++                flags = retry.flags;
++                image_format_properties = answer;
++            }
++        }
++    }
++    if (image_format_properties.result == vk::Result::eErrorFormatNotSupported) {
+         LOG_ERROR(Render_Vulkan, "image format {} type {} is not supported (flags {}, usage {})",
+                   vk::to_string(supported_format), vk::to_string(format_info.type),
+                   vk::to_string(format_info.flags), vk::to_string(format_info.usage));
+diff --git a/gpu/shadps4/video_core/texture_cache/image_info.h b/gpu/shadps4/video_core/texture_cache/image_info.h
+--- a/gpu/shadps4/video_core/texture_cache/image_info.h
++++ b/gpu/shadps4/video_core/texture_cache/image_info.h
+@@ -33,6 +33,7 @@
+     u32 is_block : 1;
+     u32 is_depth : 1;
+     u32 has_stencil : 1;
++    u32 color_only149 : 1;
+ };
+ 
+ struct ImageInfo {
+diff --git a/gpu/shadps4/video_core/texture_cache/texture_cache.cpp b/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
+--- a/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
++++ b/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
+@@ -1089,6 +1089,7 @@
+         cached.exact_fmt == exact_fmt && cached.binding == desc.type &&
+         cached.needs_native == desc.needs_native && cached.levels == info.resources.levels && cached.layers == info.resources.layers &&
+         !Gow3Toggle::Disabled(Gow3Toggle::FindImageCache) && cached.image_id &&
++        !(desc.type == BindingType::Storage && slot_images[cached.image_id].info.props.color_only149) &&
+         AcceptLayout57(info,slot_images[cached.image_id].info)) {
+         Image& image = slot_images[cached.image_id];
+         if (image.backing && image.backing->image.image_ci.pNext) image.EnsureView54(desc.view_info.format);
+@@ -1186,9 +1187,22 @@
+             created.reason = "fewer resources";
+         }
+     }
++    // Never expose an attachment-only allocation as storage. ExpandImage copies
++    // current GPU contents and invalidates old bindings, including pending aliases.
++    if (image_id && desc.type == BindingType::Storage &&
++        slot_images[image_id].info.props.color_only149) {
++        auto upgraded = slot_images[image_id].info;
++        upgraded.props.color_only149 = 0;
++        image_id = ExpandImage(upgraded, image_id);
++    }
+     // Create and register a new image
+     if (!image_id) {
+-        image_id = slot_images.insert(instance, runtime, slot_image_views, info);
++        auto allocation = info;
++        allocation.props.color_only149 = instance.GetVendorID() == 0x13b5 &&
++            desc.type == BindingType::RenderTarget && !info.props.is_block &&
++            !info.props.is_depth && !info.props.is_volume && info.num_samples == 1 &&
++            info.type == AmdGpu::ImageType::Color2D && info.num_bits <= 32;
++        image_id = slot_images.insert(instance, runtime, slot_image_views, allocation);
+         RegisterImage(image_id);
+         if (diag) {
+             ++images_created;
+diff --git a/gpu/shadps4/video_core/texture_cache/tile_manager.cpp b/gpu/shadps4/video_core/texture_cache/tile_manager.cpp
+--- a/gpu/shadps4/video_core/texture_cache/tile_manager.cpp
++++ b/gpu/shadps4/video_core/texture_cache/tile_manager.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/renderer_vulkan/gow149_sets.h"
+ // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+@@ -61,7 +62,7 @@
+     }};
+ 
+     const vk::DescriptorSetLayoutCreateInfo desc_layout_ci = {
+-        .flags = vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
++        .flags = Vulkan::Sets149::Flags(),
+         .bindingCount = static_cast<u32>(bindings.size()),
+         .pBindings = bindings.data(),
+     };
+@@ -78,7 +79,7 @@
+         .pushConstantRangeCount = 0U,
+         .pPushConstantRanges = nullptr,
+     };
+-    auto [layout_result, layout] = device.createPipelineLayoutUnique(layout_info);
++    auto [layout_result, layout] = Vulkan::Sets149::Layout(device, layout_info);
+     ASSERT_MSG(layout_result == vk::Result::eSuccess, "Failed to create pipeline layout: {}",
+                vk::to_string(layout_result));
+     pl_layout = std::move(layout);
+@@ -220,7 +221,7 @@
+                 .pBufferInfo = &params,
+             },
+         }};
+-        cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, layout, 0, set_writes);
++        Vulkan::Sets149::Write(cmdbuf, vk::PipelineBindPoint::eCompute, layout, 0, set_writes);
+         cmdbuf.dispatch(dim_x, 1, 1);
+     });
+ }
